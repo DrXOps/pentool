@@ -146,3 +146,8 @@ awesome-catalogs.md
 # Cloudflare API token for deploys/route setup — NEVER commit
 .cfkey
 *.cfkey
+
+# Session-local scratch files (helpers, commit messages) — never part of the repo.
+/.session-*
+/.commitmsg
+/.commitmsg-*
