@@ -1,8 +1,10 @@
 """`--smart` writes an intent row into history immediately (release queue item 6).
 
 Starting with a target launches the browser for about a second; during that window the history is
-empty and reads as "nothing works". The test pins the contract: one row per URL, marked
-`fetch started`, and its comment replaced with the outcome when the fetch finishes.
+empty and reads as "nothing works". The contract now: one placeholder row per URL, and no status
+message in the *comment* column (a comment is user data; writing "fetch started"/"captured" there
+lit the 💬 marker on requests the user never commented on). The placeholders are removed once the
+fetch is over — the real captured requests replace them.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ class _Service:
     def __init__(self) -> None:
         self.stored: list = []
         self.comments: dict[int, str] = {}
+        self.deleted: list[int] = []
         self._next = 1
 
     async def store_request(self, entry):
@@ -26,6 +29,9 @@ class _Service:
 
     async def update_comment(self, row_id: int, comment: str) -> None:
         self.comments[row_id] = comment
+
+    async def delete_request(self, row_id: int) -> None:
+        self.deleted.append(row_id)
 
 
 def _app(service) -> PentoolApp:
@@ -44,20 +50,19 @@ async def test_pending_rows_are_stored_and_marked() -> None:
 
     assert len(rows) == 2, "one intent row per URL"
     assert [entry.url for entry in service.stored] == ["https://example.com", "https://other.test/x"]
-    assert set(service.comments.values()) == {"fetch started"}
+    assert service.comments == {}, "плейсхолдер не должен писать статус в комментарий (это данные пользователя)"
 
 
 @pytest.mark.asyncio
-async def test_pending_rows_get_the_result_in_their_comment() -> None:
+async def test_pending_rows_are_removed_after_the_fetch() -> None:
     service = _Service()
     app = _app(service)
     rows = await app._store_pending_history_rows(["example.com"])
 
-    await app._finalize_pending_history_rows(rows, captured=True)
-    assert service.comments[rows[0]] == "captured"
+    await app._finalize_pending_history_rows(rows)
 
-    await app._finalize_pending_history_rows(rows, captured=False)
-    assert service.comments[rows[0]] == "no response captured"
+    assert service.deleted == rows, "плейсхолдеры убираются: реальные запросы приходят своими строками"
+    assert service.comments == {}, "комментарий остаётся пользовательскими данными"
 
 
 @pytest.mark.asyncio
@@ -67,4 +72,4 @@ async def test_without_a_service_nothing_raises() -> None:
     app._proxy_service = None
 
     assert await app._store_pending_history_rows(["example.com"]) == []
-    await app._finalize_pending_history_rows([], captured=False)
+    await app._finalize_pending_history_rows([])

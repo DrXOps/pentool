@@ -204,11 +204,6 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
         self._meta: dict[str, _TabMeta] = {}  # tab_id → meta
         self._counter: int = 0
         self._generation: int = 0
-        #: Tab id the panel asked to activate and has not seen confirmed yet. An activation
-        #: message for another tab that was queued earlier (Textual posts one per added tab)
-        #: must not steal the focus back — that is how a freshly created tab ended up
-        #: inactive while its pane was already on screen.
-        self._pending_active: str | None = None
 
         # ── Generation guard ────────────────────────────────────────────
         # Protects against stale callbacks when the project changes.
@@ -368,11 +363,7 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
                 self.call_after_refresh(lambda: self._set_active(tc, tab_id, attempts - 1))
             else:
                 logger.warning("tab panel: tab %s has no ContentTab after retries", tab_id)
-                if self._pending_active == tab_id:
-                    self._pending_active = None
             return
-
-        self._pending_active = tab_id
 
         try:
             tc.active = tab_id
@@ -383,8 +374,6 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
             self.call_after_refresh(lambda: self._set_active(tc, tab_id, attempts - 1))
         else:
             logger.warning("tab panel: tab %s never became active", tab_id)
-            if self._pending_active == tab_id:
-                self._pending_active = None
 
     def _activate_after_add(self, tc: TabbedContent, added: object, tab_id: str) -> None:
         """Wait for `add_pane` to finish, then activate the tab."""
@@ -393,7 +382,7 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
             # ("never awaited"), and unit tests build the panel from its constructor.
             self.app  # noqa: B018 - the property raises when the widget is not mounted
         except Exception as exc:
-            logger.debug("tab panel: no app attached (%s), activating now", exc)
+            logger.debug("tab panel: no app attached (%s), activating now", exc, exc_info=True)
             self._set_active(tc, tab_id)
             return
         self.run_worker(
@@ -407,32 +396,33 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
             await added  # type: ignore[misc] - AwaitComplete from Textual
         except Exception:
             logger.warning("tab panel: pane %s not added", tab_id, exc_info=True)
-        if tab_id in self._registry:
-            self._set_active(tc, tab_id)
+        if tab_id not in self._registry:
+            return
+        if self._registry.active_id != tab_id:
+            # Another tab was activated while this pane was being added (a click, a
+            # programmatic switch, the neighbour rule): that request is newer, and pulling
+            # the focus back to this tab would undo it.
+            return
+        self._set_active(tc, tab_id)
 
     def _reinforce_active(self, tc: TabbedContent, tab_id: str) -> None:
         """Keep the tab the panel asked for when a queued activation of an older tab lands."""
         if tab_id not in self._registry:
-            self._pending_active = None
             return
-        if tc.active != tab_id:
-            try:
-                tc.get_tab(tab_id)
-            except (NoMatches, ValueError):
-                # The ContentTab is gone: the panel has nothing to show for this id.
-                self._pending_active = None
-                return
-            try:
-                tc.active = tab_id
-            except (NoMatches, ValueError) as exc:
-                logger.debug("tab panel: reinforce of %s failed: %s", tab_id, exc)
-        # One more frame: the older activation may still be in front of ours in the queue.
-        self.call_after_refresh(self._clear_pending_if_active, tab_id)
-
-    def _clear_pending_if_active(self, tab_id: str) -> None:
-        """Drop the pending flag after the re-assert frame has passed."""
-        if self._pending_active == tab_id:
-            self._pending_active = None
+        if self._registry.active_id != tab_id:
+            # Another tab was activated in the meantime (a click, a programmatic switch, the
+            # neighbour rule after a close): that activation is newer than this request.
+            return
+        if tc.active == tab_id:
+            return
+        try:
+            tc.get_tab(tab_id)
+        except (NoMatches, ValueError):
+            return  # the ContentTab is gone: nothing to show for this id
+        try:
+            tc.active = tab_id
+        except (NoMatches, ValueError) as exc:
+            logger.debug("tab panel: reinforce of %s failed: %s", tab_id, exc)
 
     def _defer_add_pane(self, tc: TabbedContent, pane: TabPane, tab_id: str, attempts: int = 5) -> None:
         """Retry `add_pane` on the next frame until the tab strip exists.
@@ -517,8 +507,6 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
         # The registry hands the active id to the left neighbour by itself.
         self._registry.close(tab_id)
         self._meta.pop(tab_id, None)
-        if self._pending_active == tab_id:
-            self._pending_active = None
         # Switch to the last remaining tab
         new_id = self._registry.active_id
         if new_id is not None:
@@ -665,18 +653,7 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
             return
         new_tab_id = pane.id
         if new_tab_id not in self._registry:
-            self._pending_active = None
             return  # a pane whose state is gone (screen teardown)
-        if self._pending_active is not None and new_tab_id != self._pending_active:
-            # An activation that was queued before the panel asked for another tab:
-            # honouring it would move the focus back to the older tab.
-            logger.debug(
-                "tab panel: activation of %s ignored while %s is pending",
-                new_tab_id,
-                self._pending_active,
-            )
-            return
-        self._pending_active = None
 
         # Deactivate old
         old_id = self._registry.active_id

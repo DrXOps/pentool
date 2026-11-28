@@ -29,6 +29,12 @@ async def test_site_map_starts_directly_under_the_config_row() -> None:
         main_split = app.query_one("#main-split")
 
         assert config_row.size.height <= 2, f"the config row took {config_row.size.height} rows - it must stay thin"
-        assert main_split.region.y <= 3, (
-            f"the site map starts at row {main_split.region.y}: the config row pushed it down"
+        # Absolute rows depend on the shell above (the module header came back: Target's
+        # Scope/Crawl/Export buttons used to be hidden by a protocol bug). The invariant is
+        # that the site map starts right under the screen's own top, i.e. the config row does
+        # not eat space above it.
+        screen = app.module_screen("target")
+        assert main_split.region.y <= screen.region.y + 1, (
+            f"the site map starts at row {main_split.region.y} while the screen starts at "
+            f"{screen.region.y}: the config row pushed it down"
         )

@@ -61,6 +61,11 @@ def test_tab_active_assignments_are_guarded_against_both_exceptions() -> None:
     body = _method_body(PANEL, "_set_active")
     assert "tc.active = tab_id" in body
     rest = source.replace(body, "")
+    reinforce = _method_body(PANEL, "_reinforce_active")
+    assert "except (NoMatches, ValueError)" in reinforce, (
+        "_reinforce_active присваивает active — это должно быть защищено так же"
+    )
+    rest = rest.replace(reinforce, "")
     assert "tc.active = " not in rest.replace("tc.active = new_id", "").replace("``tc.active = tab_id``", ""), (
         "прямое присваивание active вне _set_active снова появится как краш"
     )
