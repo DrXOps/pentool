@@ -982,45 +982,21 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             logger.error("repeater: request not loaded into tab %s", self._active_tab_id, exc_info=True)
 
     def load_request_in_new_tab(self, raw: str) -> None:
-        """Open a new tab and load the request into it.
+        """Open a new tab and load `raw` into it, leaving the current tab alone.
 
-        Used when a request arrives from another module (Proxy, Scanner…)
-        so that the user's current work is not overwritten.
+        The request goes into the *new* tab's state, and the panel's activation path
+        (`_load_request_into`) shows it once the editor body is composed. The previous
+        implementation loaded "into the latest active tab" after a fixed 0.12 s timer: the
+        activation could move the focus first, and the request then landed in the tab the
+        user was working in while the new tab stayed empty — exactly "Send to Repeater opens
+        a tab without the request".
         """
-        self.action_new_tab()
-        # New tab mounts asynchronously — wait via call_after_refresh
-        self.call_after_refresh(self._load_into_latest_tab, raw)
-
-    def _load_into_latest_tab(self, raw: str) -> None:
-        """Load raw into the most recently created tab (used from load_request_in_new_tab)."""
-        if self._active_tab_id is None:
+        tab_id = self._tabs_panel.action_new_tab()
+        state = self._tabs_panel.get_state(tab_id)
+        if state is None:
+            logger.warning("repeater: new tab %s has no state; request not loaded", tab_id)
             return
-        try:
-            editor = self._editor(self._active_tab_id)
-            editor.load_raw(raw)
-        except Exception:  # logging-ok: expected path — retry via timer
-            # Widget not yet mounted — retry with an extra defer
-            logger.debug("repeater: editor not ready, retrying via timer")
-            state = self._get_tab_state(self._active_tab_id)
-            if state is not None:
-                state.request_text = raw
-            self.set_timer(0.12, lambda: self._load_into_latest_tab_retry(raw))
-
-    def _load_into_latest_tab_retry(self, raw: str) -> None:
-        """Retry loading after a delay (widget not yet mounted)."""
-        if self._active_tab_id is None:
-            return
-        try:
-            editor = self._editor(self._active_tab_id)
-            editor.load_raw(raw)
-        except Exception:
-            # The retry failed too: the text is already in state but not on
-            # screen. Silence here would mean "the request got lost" with no trace.
-            logger.warning(
-                "repeater: request still not loaded into tab %s after retry",
-                self._active_tab_id,
-                exc_info=True,
-            )
+        state.request_text = raw
 
     def _set_status(self, msg: str) -> None:
         try:

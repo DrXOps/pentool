@@ -734,21 +734,25 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 )
                 row_id = await self._proxy_service.store_request(entry)
                 if row_id is not None:
-                    await self._proxy_service.update_comment(row_id, "fetch started")
                     rows.append(row_id)
             except Exception:
                 logger.warning("seed: pending history row not stored for %s", url, exc_info=True)
         return rows
 
-    async def _finalize_pending_history_rows(self, rows: list[int], captured: bool) -> None:
+    async def _finalize_pending_history_rows(self, rows: list[int]) -> None:
+        """Drop the placeholder rows that kept the history non-empty during the fetch.
+
+        They were never requests: the real captured traffic lands as its own rows. Writing a
+        status message into their *comment* field (the old behaviour) also lit the 💬 marker on
+        a request the user never commented on — "a comment appeared out of nowhere".
+        """
         if self._proxy_service is None or not rows:
             return
-        note = "captured" if captured else "no response captured"
         for row_id in rows:
             try:
-                await self._proxy_service.update_comment(row_id, note)
+                await self._proxy_service.delete_request(row_id)
             except Exception:
-                logger.debug("seed: pending row %s not updated", row_id, exc_info=True)
+                logger.debug("seed: placeholder row %s not removed", row_id, exc_info=True)
 
     async def _seed_pending_urls(self, urls: list[str]) -> None:
         """Seed targets from --url flag into Target/SiteMap."""
@@ -882,9 +886,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
                 err(exc, "--real fetch failed", self, severity="warning")
             finally:
-                await self._finalize_pending_history_rows(
-                    pending_rows, captured=bool(self._proxy and self._proxy.is_running)
-                )
+                await self._finalize_pending_history_rows(pending_rows)
 
         proxy_ready = proxy_started or bool(self._proxy and self._proxy.is_running)
         ready = "proxy on, ready to audit" if proxy_ready else "ready to audit"

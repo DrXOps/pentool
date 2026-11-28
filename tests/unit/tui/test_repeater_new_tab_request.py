@@ -111,3 +111,31 @@ async def test_switching_to_a_tab_whose_state_is_not_ready_is_a_no_op() -> None:
         screen._save_current_tab_state()
 
         assert state.request_text == before, "an unbuilt tab reported its request as empty and overwrote it"
+
+
+@pytest.mark.asyncio
+async def test_send_to_repeater_puts_the_request_into_the_new_tab() -> None:
+    """The reported bug: "Send to Repeater" opened a tab without the request.
+
+    The request must land in the *new* tab (the user's current tab keeps its own text), even
+    though the tab body mounts asynchronously — the editor is filled by the tab's activation
+    path, not by a timer that races with it.
+    """
+    app = PentoolApp()
+    app._skip_project_guard = True
+    raw = "GET /from-proxy HTTP/1.1\r\nHost: target.example\r\n\r\n"
+    async with app.run_test(size=(120, 30)) as pilot:
+        screen = await _open_repeater(pilot)
+        await _wait_text(screen, pilot, DEFAULT_REQUEST)
+        screen._editor().load_raw("GET /mine HTTP/1.1\r\nHost: me.example\r\n\r\n")
+        first_id = screen._tabs[0].tab_id
+
+        screen.load_request_in_new_tab(raw)
+        text = await _wait_text(screen, pilot, "GET /from-proxy")
+        assert text.startswith("GET /from-proxy"), f"the new tab opened without the request: {text!r}"
+
+        # The tab the user was working in still holds their own request.
+        screen._tabs_w.active = first_id
+        await pilot.pause()
+        first = await _wait_text(screen, pilot, "GET /mine")
+        assert first.startswith("GET /mine"), f"the user's tab was overwritten: {first!r}"
