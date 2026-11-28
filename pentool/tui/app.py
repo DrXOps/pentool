@@ -2031,7 +2031,11 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         try:
             target = self._get_target_screen()
             if target is None:
-                return  # quiet no-op — Target screen not mounted; do NOT log each call
+                # Target is lazy: the user works in Proxy/Dashboard most of the time, and the
+                # site map used to stop growing exactly then (the owner's report). Feed the map
+                # through the API instead — TargetScreen reads the same DB on mount.
+                self._add_request_to_sitemap(msg.req)
+                return
             target.add_request_from_proxy(msg.req)
         except NoMatches as e:
             # The Target tree is not mounted yet — quiet, as above.
@@ -2041,6 +2045,74 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # Target with live traffic in Proxy, and there is no other trace.
             logger.exception("on_send_to_target: request not added to sitemap")
 
+    # ── Site map without the Target screen ────────────────────────────────────
+
+    def _sitemap_api_for_project(self):
+        """A `TargetAPI` bound to the open project, independent of the Target screen.
+
+        The site map is part of the project database, not of a widget: keeping one API
+        instance lets captured traffic feed it while Target is unmounted (the screen is
+        created lazily and reads the same table on mount).
+        """
+        db = str(getattr(self, "db_path", "") or "")
+        if not db:
+            return None
+        cached = getattr(self, "_sitemap_api_cache", None)
+        if cached is not None and getattr(self, "_sitemap_db", "") == db:
+            return cached
+        if cached is not None:
+            try:
+                self.run_worker(
+                    cached.close(), exclusive=False, exit_on_error=False, name="sitemap-close"
+                )
+            except Exception:
+                logger.warning("sitemap: previous project API not closed", exc_info=True)
+        from pentool.api.target_api import TargetAPI
+
+        self._sitemap_api_cache = TargetAPI(db_path=db)
+        self._sitemap_db = db
+        return self._sitemap_api_cache
+
+    def _add_request_to_sitemap(self, req) -> bool:
+        """Add one captured request to the site map when the Target screen is absent."""
+        try:
+            api = self._sitemap_api_for_project()
+            if api is None:
+                return False
+            from pentool.utils.parser import ParsedRequest
+
+            parsed = (
+                req
+                if isinstance(req, ParsedRequest)
+                else ParsedRequest(method=req.method, url=req.url, headers=req.headers, body=req.body)
+            )
+            api.add_request(parsed)
+            self._schedule_sitemap_save(api)
+            return True
+        except Exception:
+            # Live traffic but an empty Target tree has no other visible symptom.
+            logger.exception("sitemap: captured request not added (Target screen unmounted)")
+            return False
+
+    def _schedule_sitemap_save(self, api) -> None:
+        """Persist the map in one debounced batch instead of a write per request."""
+        if getattr(self, "_sitemap_save_timer", None) is not None:
+            return
+
+        def _flush() -> None:
+            self._sitemap_save_timer = None
+            current = getattr(self, "_sitemap_api_cache", None)
+            target_api = current if current is not None else api
+            try:
+                self.run_worker(target_api.save(), exclusive=False, exit_on_error=False, name="sitemap-save")
+            except Exception:
+                logger.exception("sitemap: batch not saved")
+
+        try:
+            self._sitemap_save_timer = self.set_timer(2.0, _flush)
+        except Exception:
+            logger.warning("sitemap: save timer not scheduled", exc_info=True)
+
     def _add_raw_to_target(self, raw: str) -> None:
         try:
             from pentool.utils.parser import parse_http_request
@@ -2048,6 +2120,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             req = parse_http_request(raw)
             target = self._get_target_screen()
             if target is None:
+                # Same reason as `on_send_to_target`: the map must grow even when the
+                # Target screen is not mounted.
+                if req is not None:
+                    self._add_request_to_sitemap(req)
                 return
             target.add_request_from_proxy(req)
         except NoMatches as e:

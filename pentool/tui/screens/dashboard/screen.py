@@ -521,13 +521,32 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             logger.debug("dashboard: subscription card not mounted: %s", exc)
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
+    def _live_proxy_state(self) -> tuple[bool, int]:
+        """What the proxy does right now, not what was pushed while this screen was away.
+
+        `update_proxy_status` is pushed from the app, and it used to be a no-op whenever
+        the Dashboard was unmounted (lazy screens) — the header then kept saying "○ Proxy"
+        while the proxy was running (the owner saw "stopped" on the dashboard while it was up).
+        Reading the live proxy object makes the header right on the first paint.
+        """
+        app = getattr(self, "app", None)
+        proxy = getattr(app, "_proxy", None)
+        if proxy is None:
+            return self._header_proxy
+        running = bool(getattr(proxy, "is_running", False))
+        port = int(getattr(proxy, "port", 0) or 0)
+        if not port:
+            cfg = getattr(app, "_cfg", None)
+            port = int(getattr(cfg, "proxy_port", 8080) or 8080)
+        return running, port
+
     def header_spec(self) -> HeaderSpec:
         """Dashboard header: what runs right now, and the live request rate.
 
         No sub-tabs and no actions of its own — the dashboard is a read-only
         overview, so the second row carries only state and counters.
         """
-        running, port = self._header_proxy
+        running, port = self._live_proxy_state()
         scanning, progress = self._header_scan
         state = (
             HeaderAction(
@@ -582,10 +601,13 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         self._fit_matrix()
 
     def on_show(self) -> None:
-        """On show — resync the AI status."""
+        """On show — resync the AI status and the proxy state."""
         self._update_ai_status()
         self._refresh_subscription()
         self._fit_matrix()
+        # The proxy may have been started/stopped while this screen was unmounted; the
+        # header must show the live state, not the last pushed one.
+        self.refresh_header()
 
     def _fit_matrix(self) -> None:
         """Hide the vulnerability matrix when the window has no room for it.

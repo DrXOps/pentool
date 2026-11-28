@@ -90,6 +90,45 @@ _ATTACK_DESCRIPTIONS = {
     AttackType.CLUSTER_BOMB: "Cartesian product of all sets",
 }
 
+#: Header values that are never injection points. `Host` is the routing target — marking it
+#: produced `Host: §example.com§`, i.e. an attack against a host that does not exist (the
+#: owner's bug report); the rest are computed or enforced by the HTTP stack and a marker
+#: there only breaks the request.
+_HEADERS_WITHOUT_MARKERS = frozenset(
+    {
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "accept-encoding",
+    }
+)
+
+
+def mark_header_values(lines: list[str]) -> list[str]:
+    """Wrap every header value in §…§ except the infrastructure ones.
+
+    Returns a new list: the request line, the blank line and the body are left as they were.
+    The cookie header is skipped here on purpose — cookies have their own `key=value` branch.
+    """
+    result = list(lines)
+    for index in range(1, len(result)):
+        line = result[index]
+        if not line.strip():
+            break  # end of the header block
+        if line.lower().startswith("cookie:"):
+            continue
+        if ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        if name.strip().lower() in _HEADERS_WITHOUT_MARKERS:
+            continue
+        value_stripped = value.strip()
+        if value_stripped and "§" not in value_stripped:
+            result[index] = f"{name}: §{value_stripped}§"
+    return result
+
+
 _RESULTS_COL_NAMES = ["#", "Payload(s)", "Status", "Length", "Time(ms)", "Error"]
 
 _PAYLOAD_LIST_PREVIEW_LIMIT = 500
@@ -399,10 +438,10 @@ class IntruderScreen(
             Label("Payload set:"),
             ToolbarButton("Set 1 ▼", self._wid(tab_id, _TabId.BTN_PAYLOAD_SET)),
             ToolbarButton("Add", self._wid(tab_id, _TabId.BTN_PAYLOAD_ADD)),
-            ToolbarButton("Rem", self._wid(tab_id, _TabId.BTN_PAYLOAD_REMOVE)),
-            ToolbarButton("Clr", self._wid(tab_id, _TabId.BTN_PAYLOAD_CLEAR)),
+            ToolbarButton("Remove", self._wid(tab_id, _TabId.BTN_PAYLOAD_REMOVE)),
+            ToolbarButton("Clear", self._wid(tab_id, _TabId.BTN_PAYLOAD_CLEAR)),
             ToolbarButton("Load", self._wid(tab_id, _TabId.BTN_PAYLOAD_LOAD)),
-            ToolbarButton("Gen", self._wid(tab_id, _TabId.BTN_PAYLOAD_GENERATE)),
+            ToolbarButton("Generate", self._wid(tab_id, _TabId.BTN_PAYLOAD_GENERATE)),
             ToolbarButton("Smart", self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART), classes="pro-locked"),
             id=self._wid(tab_id, _TabId.PAYLOAD_BUTTONS_TOOLBAR),
         )
@@ -1084,12 +1123,21 @@ class IntruderScreen(
             logger.debug("_sync_ai_ui: %s", exc)
 
     def _sync_ai_ui_for_tab(self, tab_id: str, ai_on: bool) -> None:
-        """Apply the AI visibility to one tab's gated controls, if it is mounted."""
+        """Apply the AI state to one tab's gated control, if it is mounted.
+
+        The Smart button stays **visible** in both modes: hiding it made the feature look
+        removed, and the user cannot discover what to enable. With AI off it is disabled and
+        its tooltip says where to turn AI on.
+        """
         try:
             button = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART)}", ToolbarButton)
         except NoMatches:
             return  # tab UI is being (re)built; on_mount will call back
-        button.display = ai_on
+        button.display = True
+        button.disabled = not ai_on
+        button.tooltip = (
+            "Generate payloads with AI" if ai_on else "Smart generation needs AI: enable it in Settings → AI"
+        )
 
     def _sync_attack_type_ui(self, tab: _IntruderTabState) -> None:
         """Bring the attack-type button and its description to ``tab.attack_type``.
@@ -1829,16 +1877,7 @@ class IntruderScreen(
 
                     lines[i] = prefix + re.sub(r"([^;=\s]+)=([^;§\s]+)", mark_cookie_val, rest)
         if options is None or options.get("header", True):
-            for i, line in enumerate(lines):
-                if i == 0:
-                    continue
-                if line.strip() == "":
-                    break
-                if ":" in line and not line.lower().startswith("cookie:"):
-                    name, _, val = line.partition(":")
-                    val_stripped = val.strip()
-                    if val_stripped and "§" not in val_stripped:
-                        lines[i] = f"{name}: §{val_stripped}§"
+            lines = mark_header_values(lines)
         _xml_selected = options is None or options.get("xml_tags", False) or options.get("xml_content", False)
         if _xml_selected and "xml" in content_type and body_lines_start is not None:
             body_text = "\n".join(lines[body_lines_start:])

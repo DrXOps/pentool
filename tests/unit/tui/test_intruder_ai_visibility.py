@@ -63,17 +63,22 @@ def test_control_id_is_per_tab() -> None:
     assert looked_up == ["#btn-payload-smart-abc"]
 
 
-def test_visibility_follows_ai_mode() -> None:
-    """On -> shown, off -> hidden."""
+def test_availability_follows_ai_mode() -> None:
+    """The button stays visible (hiding it looked like the feature was removed) and is
+    disabled with a hint when AI is off."""
     screen = _bare_screen([])
-    button = types.SimpleNamespace(display=True)
+    button = types.SimpleNamespace(display=False, disabled=False, tooltip="")
     screen.query_one = lambda *a, **k: button  # type: ignore[method-assign]
 
     screen._sync_ai_ui_for_tab("abc", False)
-    assert button.display is False
+    assert button.display is True, "кнопка должна оставаться на месте, а не исчезать"
+    assert button.disabled is True
+    assert "Settings" in button.tooltip, "подсказка говорит, где включить ИИ"
 
     screen._sync_ai_ui_for_tab("abc", True)
     assert button.display is True
+    assert button.disabled is False
+    assert "AI" in button.tooltip
 
 
 def test_unmounted_tab_is_skipped_not_crashing() -> None:
