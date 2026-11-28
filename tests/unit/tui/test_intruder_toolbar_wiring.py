@@ -164,6 +164,13 @@ class TestLayoutPiecesSurviveTheTabPort:
         app = _App()
         async with app.run_test(size=(200, 60)) as pilot:
             _, tid, pane = await _mounted(pilot)
+            # The pane's body mounts in stages (pane → body → results/settings). Wait for
+            # the concrete widget instead of assuming one frame is enough: on 3.11 CI the
+            # fixed pause ran before it existed.
+            for _ in range(120):
+                if pane.query(f"#payloads-panel-{tid}"):
+                    break
+                await pilot.pause()
             panel = pane.query_one(f"#payloads-panel-{tid}")
             order = [child.id for child in panel.children]
             counter = f"payload-count-label-{tid}"

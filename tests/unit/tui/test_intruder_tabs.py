@@ -408,6 +408,12 @@ class TestIntruderTabContent:
                 panel = screen._tc_panel
                 tid = panel.active_tab_id
                 pane = panel.tabs_content.get_pane(tid)
+                # The tab body mounts in stages after the pane exists; wait for the concrete
+                # table instead of assuming one frame (3.11 CI was slower than the pause).
+                for _ in range(120):
+                    if pane.query(f"#results-table-{tid}"):
+                        break
+                    await pilot.pause()
 
                 # Results table + progress in the tab (query_one raises NoMatches
                 # when the widget is missing — so this check is a real one).
