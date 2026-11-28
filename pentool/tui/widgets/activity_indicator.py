@@ -323,16 +323,27 @@ class ActivityIndicator(Widget):
                     widget.set_class(True, "idle")
             return
         self._blink_cleared = False
-        if blink_on is None:
-            # int(now * _BLINK_HZ) alternates 0/1 every half-cycle.
-            blink_on = int(time.monotonic() * _BLINK_HZ * 2) % 2 == 0
-        for t in self._checkers:
+        explicit_phase = blink_on is not None
+        # int(now * _BLINK_HZ * 2) alternates 0/1 every half-cycle.
+        base_tick = int(time.monotonic() * _BLINK_HZ * 2)
+        for index, t in enumerate(self._checkers):
             try:
                 widget = self.query_one(f"#activity-{t.key}", Static)
             except NoMatches as exc:
                 logger.debug("activity: blink glyph %s not found: %s", t.key, exc)
                 continue
             active = self._active_state.get(t.key, False)
+            # Each glyph blinks with a one-half-cycle offset from its neighbour. When every
+            # active glyph blinked in step the strip read as one synchronized alarm ("they
+            # all flash together"), not as separate processes: the owner's words were
+            # "мигают равномерно, то есть в раз". The offset keeps the same rhythm but the
+            # phases differ, so two running modules never flash at the same instant.
+            # An explicit `blink_on` (snapshot mode) stays uniform: the baseline must be
+            # deterministic, not a function of the clock.
+            if explicit_phase:
+                phase_on = bool(blink_on)
+            else:
+                phase_on = (base_tick + index) % 2 == 0
             widget.set_class(not active, "idle")
-            widget.set_class(active and blink_on, "active-on")
-            widget.set_class(active and not blink_on, "active-off")
+            widget.set_class(active and phase_on, "active-on")
+            widget.set_class(active and not phase_on, "active-off")
