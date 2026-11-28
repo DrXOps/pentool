@@ -1,8 +1,8 @@
 """The activity strip must not blink in unison: each glyph has its own phase.
 
-The owner: "Индикаторы активности мигают равномерно то есть в раз — это создаёт ощущение
-какое-то неправильное." All active glyphs used one clock phase, so with the proxy + scanner
-running the whole strip flashed together like one alarm. The glyphs now keep the same 2 Hz
+The owner reported that the activity indicators blink in unison, which reads as one synchronized
+alarm rather than as separate processes. All active glyphs used one clock phase, so with the
+proxy + scanner running the whole strip flashed together. The glyphs now keep the same 2 Hz
 rhythm with a one-half-cycle offset per glyph; the explicit (snapshot) phase stays uniform so
 the baseline remains deterministic.
 

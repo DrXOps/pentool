@@ -335,9 +335,9 @@ class ActivityIndicator(Widget):
             active = self._active_state.get(t.key, False)
             # Each glyph blinks with a one-half-cycle offset from its neighbour. When every
             # active glyph blinked in step the strip read as one synchronized alarm ("they
-            # all flash together"), not as separate processes: the owner's words were
-            # "мигают равномерно, то есть в раз". The offset keeps the same rhythm but the
-            # phases differ, so two running modules never flash at the same instant.
+            # all flash together"), not as separate processes (the owner's report). The
+            # offset keeps the same rhythm but the phases differ, so two running modules
+            # never flash at the same instant.
             # An explicit `blink_on` (snapshot mode) stays uniform: the baseline must be
             # deterministic, not a function of the clock.
             if explicit_phase:
