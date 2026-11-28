@@ -52,7 +52,24 @@ def test_paste_uses_powershell_when_running_under_wsl(monkeypatch) -> None:
 
 
 def test_paste_falls_through_when_the_windows_clipboard_is_empty(monkeypatch) -> None:
-    """An empty Windows clipboard must not be mistaken for no clipboard: the chain continues."""
+    """An empty Windows clipboard must not be mistaken for no clipboard: the chain continues.
+
+    The GUI fallbacks are disabled on purpose: under WSLg tkinter opens a real X display and
+    `clipboard_get()` returns whatever the developer has in the Windows clipboard, so the test
+    would pass or fail depending on the machine's clipboard content (it failed locally with
+    the owner's notes). The chain under test is PowerShell → (no GUI) → pyperclip.
+    """
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _no_tkinter(name, *args, **kwargs):
+        if name == "tkinter":
+            raise ImportError("tkinter disabled in this hermetic test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_tkinter)
+    monkeypatch.setattr(copy_as, "_x11_display_ok", lambda: False)
     monkeypatch.setattr(copy_as, "_is_wsl", lambda: True)
 
     def only_powershell(args, **kwargs):
