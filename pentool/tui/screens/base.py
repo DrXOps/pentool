@@ -39,3 +39,12 @@ class BaseModuleScreen(TabRenameMixin, Widget):
     def _apply_tab_rename(self, tab_id: str, new_name: str) -> None:
         """Default: nothing to write. A screen with tab state overrides it."""
         _log.debug("BaseModuleScreen: rename of %r ignored (no state hook)", tab_id)
+
+    def header_tab_selected(self, tab_id: str) -> None:
+        """Default: the screen has no header sub-tabs of its own.
+
+        Part of the `HeaderProvider` protocol (see `pentool.tui.header`). Without this
+        method a screen that describes a header with `header_spec` is not recognised as a
+        provider and the app hides the whole header row — Recon lost its Start/Stop that
+        way. Screens with real header sub-tabs override it.
+        """

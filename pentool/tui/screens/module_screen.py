@@ -123,3 +123,12 @@ class ModuleScreen(AppMixin, NotifyMixin, Widget):
         handler()
         if self.refresh_after_action:
             self.refresh_header()
+
+    def header_tab_selected(self, tab_id: str) -> None:
+        """Default: the screen has no header sub-tabs of its own.
+
+        Part of the `HeaderProvider` protocol. A screen that defines `header_spec` but
+        misses this method is **not** a provider (`isinstance` is False), and the app then
+        hides its whole header row — including the buttons the spec described. Screens with
+        real sub-tabs override it.
+        """

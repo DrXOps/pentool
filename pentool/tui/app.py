@@ -1506,6 +1506,18 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         """Draw the header from the active screen's `HeaderSpec` (or hide it)."""
         screen = self.module_screen(self._active_module)
         provider = screen if isinstance(screen, HeaderProvider) else None
+        if provider is None and screen is not None and hasattr(screen, "header_spec"):
+            # A screen that *describes* a header but misses one protocol method is silently
+            # treated as "no header": every button disappears. That is how Recon lost its
+            # Start/Stop — `header_tab_selected` was missing, so it is not a HeaderProvider.
+            missing = [
+                name for name in ("header_spec", "header_action", "header_tab_selected") if not hasattr(screen, name)
+            ]
+            logger.warning(
+                "header: %s is not a HeaderProvider (missing: %s) — its header buttons are hidden",
+                type(screen).__name__,
+                ", ".join(missing) or "?",
+            )
         spec = provider.header_spec() if provider is not None else None
         self._header_provider = provider
 
