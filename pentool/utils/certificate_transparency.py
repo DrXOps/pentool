@@ -26,6 +26,12 @@ import aiohttp
 logger = logging.getLogger(__name__)
 
 CRT_SH_URL = "https://crt.sh/?q=%25.{domain}&output=json"
+
+
+def _describe(exc: BaseException) -> str:
+    """`Type: message` — several HTTP client errors have an empty message."""
+    message = str(exc).strip()
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 # Rate-limit: crt.sh has no documented limit but will throttle heavy usage.
 # 10 req/min is a safe default for casual use.
 MAX_REQUESTS_PER_MINUTE = 10
@@ -105,27 +111,31 @@ class CertTransparencyClient:
                 result.subdomains = {s for s in subdomains if s.endswith(f".{domain}") or s == domain}
                 return result
 
-            except aiohttp.ClientError as exc:
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                # A timeout is as transient as a connection error; it used to fall into the
+                # generic branch below and killed the lookup on the first attempt.
                 logger.warning(
                     "crt.sh attempt %d/%d for %s: %s",
                     attempt,
                     self._retries,
                     domain,
-                    exc,
+                    _describe(exc),
                 )
                 if attempt < self._retries:
                     delay = 2.0 * attempt  # 2, 4, 6 seconds
                     logger.debug("retrying crt.sh in %.0fs", delay)
                     await asyncio.sleep(delay)
                 else:
-                    result.error = str(exc)
+                    result.error = _describe(exc)
             except json.JSONDecodeError as exc:
                 logger.warning("crt.sh JSON decode error for %s: %s", domain, exc)
                 result.error = f"JSON decode: {exc}"
                 return result  # no retry for bad JSON
             except Exception as exc:
-                logger.error("crt.sh unexpected error for %s: %s", domain, exc)
-                result.error = str(exc)
+                # Some client errors carry an empty message; the type name is then the only
+                # fact that survives ("crt.sh unexpected error for github.com: ").
+                logger.error("crt.sh unexpected error for %s: %s", domain, _describe(exc))
+                result.error = _describe(exc)
                 return result
 
         return result

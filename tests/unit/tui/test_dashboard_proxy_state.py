@@ -56,3 +56,20 @@ def test_without_an_app_the_last_pushed_state_is_used(monkeypatch) -> None:
     spec = screen.header_spec()
 
     assert "8081" in spec.state[0].label
+
+def test_running_scan_is_shown_from_the_activity_registry(monkeypatch) -> None:
+    """Scan state is a push too: the registry is the live source, so a scan started while the
+    Dashboard was unmounted still shows up."""
+    from pentool.core.activity import get_activity_state
+
+    screen = _screen((False, 8080))
+    state = get_activity_state()
+    state.set("scanner", True)
+    try:
+        spec = screen.header_spec()
+    finally:
+        state.set("scanner", False)
+
+    assert any("scan" in counter for counter in spec.counters), (
+        f"запущенный скан не виден в шапке дашборда: {spec.counters}"
+    )

@@ -547,7 +547,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         overview, so the second row carries only state and counters.
         """
         running, port = self._live_proxy_state()
-        scanning, progress = self._header_scan
+        scanning, progress = self._live_scan_state()
         state = (
             HeaderAction(
                 "proxy",
@@ -599,6 +599,22 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
     def on_resize(self) -> None:
         """Re-decide whether the vulnerability matrix fits."""
         self._fit_matrix()
+
+    def _live_scan_state(self) -> tuple[bool, int]:
+        """Live scan flag from the activity registry, progress from the last push.
+
+        Like the proxy state above: `update_scan_status` is a push, and it was lost while the
+        Dashboard was unmounted. The registry is the event-driven source of truth for "is a
+        scan running"; the percentage stays whatever the last push reported.
+        """
+        scanning, progress = self._header_scan
+        try:
+            from pentool.core.activity import get_activity_state
+
+            scanning = bool(get_activity_state().is_active("scanner"))
+        except Exception:
+            logger.debug("dashboard: scanner activity not read", exc_info=True)
+        return scanning, progress
 
     def on_show(self) -> None:
         """On show — resync the AI status and the proxy state."""

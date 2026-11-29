@@ -1686,13 +1686,15 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # API themselves in on_mount.
             kwargs["proxy_service"] = self._proxy_service
         screen = screen_class(id=f"{SCREEN_ID_PREFIX}{module_id}", **kwargs)
+        # Hidden *before* mounting. A child mounted as visible is painted over the current
+        # screen for a frame — ContentSwitcher only hides the children it knows about on
+        # its next refresh — which is the startup flash/overlay the owner saw on the
+        # Dashboard (a background mount of Target/Proxy while the seed runs). The switcher
+        # reveals the screen when `show_module` makes it current.
+        screen.display = False
         await switcher.mount(screen)
-        if switcher.current != screen.id:
-            # Mounted to be filled with data, not to be looked at (the user is in
-            # another module). ContentSwitcher only hides children it knows about
-            # when `current` changes, so hide the newcomer explicitly — otherwise
-            # it would be drawn on top of the current screen.
-            screen.display = False
+        if switcher.current == screen.id:
+            screen.display = True
         logger.info("screens: mounted %s", module_id)
         return screen
 
@@ -2062,9 +2064,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             return cached
         if cached is not None:
             try:
-                self.run_worker(
-                    cached.close(), exclusive=False, exit_on_error=False, name="sitemap-close"
-                )
+                self.run_worker(cached.close(), exclusive=False, exit_on_error=False, name="sitemap-close")
             except Exception:
                 logger.warning("sitemap: previous project API not closed", exc_info=True)
         from pentool.api.target_api import TargetAPI
