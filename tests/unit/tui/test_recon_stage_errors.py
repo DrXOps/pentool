@@ -68,3 +68,34 @@ def test_results_are_not_marked_as_empty() -> None:
     screen._display_results(report)
 
     assert not any("no results" in line for line in logged)
+
+
+def test_partial_results_are_painted_after_a_cancel() -> None:
+    """Leaving the module cancels the run; what it already found must not be thrown away."""
+    from types import SimpleNamespace as _NS
+
+    screen, logged = _screen()
+    partial = _NS(errors=[], subdomains=[object()], endpoints=[], param_fuzz=[], real_ips=[])
+    screen._runner = _NS(last_report=partial)
+    painted: list = []
+    screen._display_results = lambda report: painted.append(report)  # type: ignore[method-assign]
+
+    screen._show_partial_results()
+
+    assert painted == [partial]
+    assert any("partial results" in line for line in logged)
+
+
+def test_no_partial_paint_when_nothing_was_found() -> None:
+    from types import SimpleNamespace as _NS
+
+    screen, _logged = _screen()
+    screen._runner = _NS(
+        last_report=_NS(errors=[], subdomains=[], endpoints=[], param_fuzz=[], real_ips=[])
+    )
+    painted: list = []
+    screen._display_results = lambda report: painted.append(report)  # type: ignore[method-assign]
+
+    screen._show_partial_results()
+
+    assert painted == []
