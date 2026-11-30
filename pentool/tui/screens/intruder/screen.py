@@ -1145,11 +1145,9 @@ class IntruderScreen(
             button = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART)}", ToolbarButton)
         except NoMatches:
             return  # tab UI is being (re)built; on_mount will call back
-        button.display = True
-        button.disabled = not ai_on
-        button.tooltip = (
-            "Generate payloads with AI" if ai_on else "Smart generation needs AI: enable it in Settings → AI"
-        )
+        from pentool.tui.ai_gate import apply_ai_gate
+
+        apply_ai_gate(button, ai_on, on_tooltip="Generate payloads with AI")
 
     def _sync_attack_type_ui(self, tab: _IntruderTabState) -> None:
         """Bring the attack-type button and its description to ``tab.attack_type``.
