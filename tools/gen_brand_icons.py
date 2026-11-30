@@ -1,7 +1,9 @@
-"""Ten different Pentool marks — different geometry and idea, not recolours.
+"""Ideas for the Pentool mark — different geometry, not recolours.
 
 Each function draws its own concept; the shared part is only the palette.
-Output: docs/icons/ — PNG 512 + SVG for every concept.
+Output: docs/icons/ — PNG 512 + SVG. By default only the shipped mark
+(`FINAL`: 14-radar-terminal and its compact twin) is written; `--all` writes every
+candidate 01–14 for the next design round.
 
 01 hex-caret     — hexagon cell + terminal caret + AI core (network terminal)
 02 graph-p       — letter P built from graph nodes (data structure)
@@ -13,17 +15,23 @@ Output: docs/icons/ — PNG 512 + SVG for every concept.
 08 glitch-shield — armour shield cut by glitch slashes, prompt inside
 09 neural-spark  — five connected nodes as a spark (neural network)
 10 radar-sweep   — radar rings with a sweep wedge and a target blip
+11 ai-terminal-radar  — terminal frame over radar rings with an AI core
+12 radar-caret   — radar rings whose gap is a terminal caret
+13 neural-console — console frame with a neural tree and a prompt
+14 radar-terminal — the shipped mark: radar rings, terminal frame, caret, tree
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 import cairosvg
 
-OUT = Path("/mnt/d/PROJECTS/pentool/docs/icons")
-OUT.mkdir(parents=True, exist_ok=True)
+#: Repository-relative on purpose: the old absolute `/mnt/d/...` hardcode made the
+#: tool WSL-only.
+OUT = Path(__file__).resolve().parents[1] / "docs" / "icons"
 
 INK = "#080b10"
 PLATE = "#101722"
@@ -509,11 +517,29 @@ CONCEPTS = {
     "14-radar-terminal-compact": lambda: c14_radar_terminal(compact=True),
 }
 
-for name, builder in CONCEPTS.items():
-    svg = builder()
-    (OUT / f"mark-{name}.svg").write_text(svg, encoding="utf-8")
-    cairosvg.svg2png(
-        bytestring=svg.encode("utf-8"), write_to=str(OUT / f"mark-{name}.png"), output_width=512, output_height=512
-    )
-    size = (OUT / f"mark-{name}.png").stat().st_size
-    print(f"  mark-{name}.png  {size:6d} bytes")
+#: The mark the project ships. Concepts 01–13 were candidates: they stay here as
+#: source (the geometry is the design history) but are not written to `docs/icons/`
+#: any more — the owner picked 14 on 2026-12-01, and only that pair is referenced by
+#: the site (favicon, og:image, brand mark). `--all` writes the candidates too, into
+#: the same directory, for the next design round.
+FINAL = ("14-radar-terminal", "14-radar-terminal-compact")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    names = list(CONCEPTS) if "--all" in args else list(FINAL)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        svg = CONCEPTS[name]()
+        (OUT / f"mark-{name}.svg").write_text(svg, encoding="utf-8")
+        cairosvg.svg2png(
+            bytestring=svg.encode("utf-8"), write_to=str(OUT / f"mark-{name}.png"), output_width=512, output_height=512
+        )
+        size = (OUT / f"mark-{name}.png").stat().st_size
+        print(f"  mark-{name}.png  {size:6d} bytes")
+    print(f"written to {OUT} ({len(names)} concepts)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
