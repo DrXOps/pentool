@@ -151,3 +151,7 @@ awesome-catalogs.md
 /.session-*
 /.commitmsg
 /.commitmsg-*
+
+# Internal working notes (plans, audits, DONE, wiki) — local only, never in the public repo.
+/develop/
+/wiki/
