@@ -210,6 +210,20 @@ class TestMouse:
         assert h.dragging is False
 
 
+class TestFixedPartners:
+    def test_a_one_row_pane_refuses_the_gesture(self) -> None:
+        """A log/status line next to a panel is not a resize partner (the collapse bug)."""
+        h = _handle(vertical=True)
+        left, right = _panel(30), _panel(1)
+        _with_panels(h, left, right)
+        try:
+            h.on_mouse_down(_mouse_down(sy=10))
+        finally:
+            for patcher in h._panel_patchers:  # type: ignore[attr-defined]
+                patcher.stop()
+
+        assert h.dragging is False
+
 class TestKeyboard:
     def test_nudge_moves_the_divider(self) -> None:
         h = _handle()

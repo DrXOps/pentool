@@ -189,6 +189,10 @@ class ResizeHandle(Widget):
         if panels is None:
             return
         left, right = panels
+        if not self._pair_is_resizable(left, right):
+            # A status/log line that happens to sit next to a panel is not a resize partner:
+            # growing it to half the screen is what made the whole layout collapse.
+            return
         self._adopt_row()
 
         self._start_pointer = event.screen_y if self._vertical else event.screen_x
@@ -343,6 +347,10 @@ class ResizeHandle(Widget):
             except NoMatches:
                 continue
         return None
+
+    def _pair_is_resizable(self, left: Widget, right: Widget) -> bool:
+        """Both sides must already be big enough to give at least one cell away."""
+        return self._size_of(left) > self._min_left and self._size_of(right) > self._min_right
 
     def _size_of(self, widget: Widget) -> int:
         """Outer size — with the border, the same cells the user sees."""

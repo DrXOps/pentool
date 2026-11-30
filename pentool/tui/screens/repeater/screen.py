@@ -386,14 +386,11 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             classes="req-resp-row",
             id=f"req-resp-row-{tab_id}",
         )
+        # No divider between the editors and the log line: the log is one row tall by design,
+        # and a resize gesture there only stole the whole height from the editors (the screen
+        # "collapsed" on the first drag).
         body = Vertical(
             row,
-            ResizeHandle(
-                f"req-resp-row-{tab_id}",
-                f"log-area-{tab_id}",
-                vertical=True,
-                id=f"resize-bottom-{tab_id}",
-            ),
             Static("", classes="log-area", id=f"log-area-{tab_id}"),
             classes="tab-body",
         )
