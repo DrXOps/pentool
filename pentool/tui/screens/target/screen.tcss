@@ -3,19 +3,6 @@ TargetScreen {
     width: 1fr;
     height: 1fr;
 }
-TargetScreen #tgt-config-row {
-    /* A row of controls, not a pane: without a height it defaulted to 1fr and took
-       half the screen, pushing the Site Map card down (seen in the app by the owner). */
-    height: auto;
-    align-vertical: middle;
-}
-TargetScreen #ai-crawl-box {
-    /* The box stays in both AI modes now (the checkbox inside is gated), so it needs a
-       thin height: without one the config row defaulted to a pane and took the screen. */
-    width: auto;
-    height: 1;
-    align-vertical: middle;
-}
 TargetScreen #main-split {
     layout: horizontal;
     height: 1fr;

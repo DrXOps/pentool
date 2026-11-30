@@ -23,7 +23,6 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.safe_query import safe_query_one
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
-from pentool.tui.widgets.nice_checkbox import NiceCheckbox as Checkbox
 from pentool.tui.widgets.resize_handle import ResizeHandle
 
 _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
@@ -165,15 +164,32 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         "clear": "action_clear",
         "export": "action_export_json",
         "recon": "_header_open_recon",
+        "ai": "_toggle_use_ai",
     }
 
+    #: "Use AI" for the crawl (a header toggle now, not a checkbox in its own row).
+    _use_ai: bool = False
+
+    def _toggle_use_ai(self) -> None:
+        """Header "AI: ON/OFF" toggle (the action is disabled while AI mode is off)."""
+        from pentool.core.config import get_config
+
+        if not bool(get_config().ai_enabled):
+            return
+        self._use_ai = not self._use_ai
+
     def header_spec(self) -> HeaderSpec:
-        """Scope and crawl actions; the "Use AI" setting stays in the config row."""
+        """Scope, crawl and the "Use AI" toggle — one row of buttons, no extra row."""
+        from pentool.core.config import get_config
+
+        ai_on = bool(getattr(get_config(), "ai_enabled", False))
+        ai_label = f"🤖 AI: {'ON' if self._use_ai else 'OFF'}"
         return HeaderSpec(
             actions=(
                 HeaderAction("add_scope", "★ Add to Scope"),
                 HeaderAction("remove_scope", "✖ Remove from Scope"),
                 HeaderAction("scope_rules", "⚙ Scope"),
+                HeaderAction("ai", ai_label, enabled=ai_on),
                 HeaderAction("crawl_scope", "🕷 Crawl Scope"),
                 HeaderAction("crawl_host", "🕷 Crawl Host"),
                 HeaderAction("export", "📄 Export JSON"),
@@ -183,17 +199,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         )
 
     def compose(self) -> ComposeResult:
-        # A setting, not an action: it lives in its own row under the module header.
-        with Horizontal(id="tgt-config-row"):
-            # The box stays visible in both AI modes: the checkbox inside is gated.
-            with Horizontal(id="ai-crawl-box"):
-                yield Checkbox(
-                    "🤖 Use AI",
-                    id="cfg-ai-use",
-                    value=False,
-                    tooltip="When set, Spider adds AI-suggested endpoints after crawling",
-                )
-
         with Horizontal(id="main-split"):
             yield Tree("Site Map", id="site-tree")
             yield ResizeHandle("site-tree", "detail-panel", id="target-resize-h")
@@ -270,26 +275,19 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 logger.exception("on_unmount: spider_crawl_finished failed")
 
     def _sync_ai_ui(self) -> None:
-        """Apply the shared AI gate to the crawl checkbox.
+        """AI turned off: the crawl must not keep asking for AI endpoints.
 
-        The section used to disappear with AI off, which read as "the feature is gone"
-        (same complaint as the Intruder Smart button). Now the checkbox stays on screen,
-        disabled, with the reason in its tooltip.
+        The control itself is a header button now: it stays in the row (disabled with AI off),
+        so there is nothing to hide — only the state to clamp.
         """
         try:
             from pentool.core.config import get_config
-            from pentool.tui.ai_gate import apply_ai_gate
 
-            ai_on = bool(get_config().ai_enabled)
-            checkbox = self.query_one("#cfg-ai-use", Checkbox)
-            apply_ai_gate(
-                checkbox,
-                ai_on,
-                on_tooltip="When set, Spider adds AI-suggested endpoints after crawling",
-            )
-        except Exception as exc:
-            # The only place where the AI block is gated from the global setting.
-            logger.debug("target: AI UI not synced: %s", exc)
+            if not bool(get_config().ai_enabled) and self._use_ai:
+                self._use_ai = False
+            self.refresh_header()
+        except Exception:
+            logger.warning("target: AI UI not synced", exc_info=True)
 
     def project_export(self) -> dict:
         """Site map data for the JSON project file."""
@@ -898,16 +896,9 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # user sees a minute of silence with no sign of work. A traceback
             # because the on-screen counter now diverges from reality for good.
             logger.exception("target: spider indicator not started")
-        # "🤖 Use AI" toolbar checkbox — when set, add AI-suggested endpoints
-        # after each host's crawl.
-        use_ai = False
-        try:
-            use_ai = self.query_one("#cfg-ai-use", Checkbox).value
-        except NoMatches as exc:
-            # Assume "off" — that is safe, but with the checkbox actually on
-            # the AI suggestions simply will not appear.
-            logger.debug("target: AI checkbox not read, assuming off: %s", exc)
-        logger.info("action_crawl_scope: use_ai=%s (AI-enabled checkbox)", use_ai)
+        # "🤖 AI" header toggle — when on, add AI-suggested endpoints after each crawl.
+        use_ai = bool(self._use_ai)
+        logger.info("action_crawl_scope: use_ai=%s (header toggle)", use_ai)
         total_pages = 0
         total_endpoints = 0
         total_js = 0

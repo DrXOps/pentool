@@ -21,7 +21,6 @@ GATED_FILES = {
     "scanner screen": PRO / "pentool/tui/screens/scanner/screen.py",
     "checks dialog": PRO / "pentool/tui/dialogs/checks_dialog.py",
     "scanner exports": PRO / "pentool/tui/screens/scanner/screen.py",
-    "target screen": ROOT / "pentool/tui/screens/target/screen.py",
 }
 
 
