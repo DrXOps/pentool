@@ -379,15 +379,29 @@ class ResizeHandle(Widget):
         for panel in panels:
             self._set_size(panel, self._size_of(panel))
 
+    def _available(self) -> int:
+        """Space the parent actually has along the divider's axis.
+
+        The pair's outer sizes are not it: they include borders/paddings, and when the sum was
+        larger than the parent's own height the right panel got more cells than fit — the
+        parent overflowed, the base block collapsed and cut off what sat below it.
+        """
+        parent = self.parent
+        if parent is None:
+            return self._pair_total
+        size = parent.size
+        available = size.height if self._vertical else size.width
+        return int(available) or self._pair_total
+
     def _move_to(self, new_left: int) -> None:
         panels = self._panels()
         if panels is None:
             return
         left, right = panels
-        total = self._pair_total
+        total = self._available()
         limit = max(self._min_left, total - self._min_right)
         new_left = max(self._min_left, min(int(new_left), limit))
-        new_right = total - new_left
+        new_right = max(self._min_right, total - new_left)
         if new_left == self._size_of(left) and new_right == self._size_of(right):
             return
         self._set_size(left, new_left)

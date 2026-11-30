@@ -91,6 +91,8 @@ def _with_panels(h: ResizeHandle, left: MagicMock, right: MagicMock) -> None:
     parent = MagicMock()
     parent.children = [left, right]
     parent.region = types.SimpleNamespace(x=0, y=0, width=80, height=20)
+    # The handle clamps the pair to the parent's own space, not to the pair's outer sizes.
+    parent.size = types.SimpleNamespace(width=40, height=40)
     patchers = [
         patch.object(ResizeHandle, "screen", new=property(lambda _self: host)),
         patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)),

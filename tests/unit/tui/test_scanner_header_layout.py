@@ -43,4 +43,4 @@ def test_the_css_keeps_the_target_input_short() -> None:
     assert ".tab-controls-row {" in css and "layout: horizontal;" in css
     assert ".scan-target-area" not in css
     assert ".tab-target-input {" in css and "width: 24;" in css
-    assert ".tab-stats-area {" in css and "width: 28;" in css
+    assert ".tab-stats-area {" in css and "width: 1fr;" in css, "карточки должны быть равной ширины"
