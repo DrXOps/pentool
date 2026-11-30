@@ -3,7 +3,6 @@ HistoryFilterBar {
        сверху и снизу, поэтому высота — по содержимому блока. */
     height: auto;
     layout: horizontal;
-    background: transparent;
 }
 /* Два логических ряда (поля / действия) лежат в ряд, пока влезают; на узкой
    полосе класс `.-two-rows` (его ставит сам виджет по своей ширине) меняет
@@ -28,14 +27,12 @@ HistoryFilterBar Input {
     height: 1;
     border-left: solid $primary-darken-1;
     border-right: solid $primary-darken-1;
-    background: transparent;
     padding: 0 1;
     color: $text;
 }
 HistoryFilterBar Input:focus {
     border-left: solid $primary;
     border-right: solid $primary;
-    background: transparent;
 }
 HistoryFilterBar #fb-host   { width: 8; }
 HistoryFilterBar #fb-url    { width: 10; }
@@ -61,7 +58,6 @@ HistoryFilterBar #fb-reset {
     height: 1;
     width: auto;
     min-width: 7;
-    background: transparent;
     border: none;
     padding: 0;
 }
@@ -79,7 +75,6 @@ HistoryFilterBar OptionCycler {
        shows the default "Any ▼" without clipping. */
     width: 7;
     min-width: 7;
-    background: transparent;
     color: $text;
     padding: 0 1;
     pointer: pointer;
@@ -92,7 +87,6 @@ HistoryFilterBar ToolbarButton {
     width: auto;
     min-width: 3;
     padding: 0 1;
-    background: transparent;
     color: $text-muted;
     pointer: pointer;
 }
@@ -105,6 +99,5 @@ HistoryFilterBar ToolbarButton.-active {
 }
 HistoryFilterBar ToolbarButton.disabled {
     color: $text-disabled;
-    background: transparent;
     opacity: 0.5;
 }

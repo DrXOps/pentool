@@ -203,13 +203,24 @@ Tabs:focus Tab.-active {
    сливалось с фоном: не видно ни границы поля, ни того, куда печатать. Даём
    ему ту же «поверхность», что у всплывающих блоков, и подсветку на фокусе.
    Высота не меняется (рамка не добавляется — она съела бы строку в тулбарах). */
+/* Fields must read as fields (owner request 2026-11-30): on a transparent toolbar an input
+   blended into the background — no boundary, no cue where you are typing. A lighter surface
+   and a tinted focus state give it a "field" look; the height stays one row (compact inputs in
+   toolbars must not grow). */
 Input {
-    background: $surface;
+    background: $boost;
     color: $text;
+    padding: 0 1;
 }
 
 Input:focus {
-    background: $surface-lighten-1;
+    background: $accent 25%;
+    color: $text;
+    text-style: bold;
+}
+
+Input.-invalid {
+    background: $error 25%;
 }
 
 /* Текстовые области внутри карточек — наоборот, прозрачные: их поверхность
