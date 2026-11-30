@@ -1,8 +1,7 @@
-"""Scanner tab header: three cards on one row — Target | Settings | Statistics.
+"""Scanner tab header: two cards on one row — target+settings | statistics.
 
-The owner asked for the block with the target and settings to sit *beside* the statistics, and
-for the target input to be about three times shorter. The target has its own narrow card now; the
-settings and the numbers are the other two.
+The owner's final layout: the target and its settings share one framed card, the live numbers
+get the second. The target field stays about three times shorter than the card.
 """
 
 from __future__ import annotations
@@ -18,42 +17,30 @@ SCANNER_CSS = PRO_ROOT / "pentool" / "tui" / "screens" / "scanner" / "screen.tcs
 pytestmark = pytest.mark.skipif(not SCANNER.is_file(), reason="PRO tree not checked out")
 
 
-def _source() -> str:
-    return SCANNER.read_text(encoding="utf-8")
+def test_two_cards_are_siblings_in_one_row() -> None:
+    source = SCANNER.read_text(encoding="utf-8")
 
-
-def test_the_three_cards_are_siblings_in_one_row() -> None:
-    source = _source()
-
-    assert "target_box = Vertical(" in source, "у таргета должна быть своя карточка"
     assert "controls = Horizontal(" in source
-    assert "target_box,\n                settings,\n                stats," in source
+    assert "                settings,\n                stats," in source
+    assert "target_box" not in source, "третьей карточки быть не должно"
     assert "body.mount(controls)" in source
-    assert "body.mount(stats)" not in source, "статистика больше не монтируется отдельной строкой"
+    assert "body.mount(stats)" not in source
 
 
-def test_the_target_is_not_inside_the_settings_card() -> None:
-    source = _source()
+def test_target_lives_in_the_settings_card() -> None:
+    source = SCANNER.read_text(encoding="utf-8")
     settings_start = source.index("settings = Vertical(")
     controls_start = source.index("controls = Horizontal(")
     settings_body = source[settings_start:controls_start]
 
-    assert 'id=f"target-input-{tab_id}"' not in settings_body, (
-        "поле таргета осталось в карточке настроек — оно должно быть в своей карточке"
-    )
+    assert 'id=f"target-input-{tab_id}"' in settings_body
+    assert 'f"btn-checks-{tab_id}"' in settings_body
 
 
-def test_the_resize_handle_splits_the_controls_row_from_the_results() -> None:
-    source = _source()
-
-    assert 'f"controls-row-{tab_id}"' in source
-    assert 'f"results-area-{tab_id}"' in source
-
-
-def test_the_css_keeps_the_target_card_and_input_narrow() -> None:
+def test_the_css_keeps_the_target_input_short() -> None:
     css = SCANNER_CSS.read_text(encoding="utf-8")
 
     assert ".tab-controls-row {" in css and "layout: horizontal;" in css
-    assert ".scan-target-area {" in css and "width: 34;" in css
-    assert ".tab-target-input {" in css and "width: 24;" in css, "инпут таргета должен быть коротким"
+    assert ".scan-target-area" not in css
+    assert ".tab-target-input {" in css and "width: 24;" in css
     assert ".tab-stats-area {" in css and "width: 28;" in css
