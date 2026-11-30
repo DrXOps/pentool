@@ -38,13 +38,3 @@ ResizeHandle.-vertical.-dragging {
     color: $accent;
     pointer: grabbing;
 }
-
-/* Dash-dot marker that follows the pointer while a divider is dragged: it shows where the
-   divider will land, without resizing anything (see ResizeHandle._mount_ghost). */
-.resize-ghost {
-    position: absolute;
-    width: 1;
-    height: 1;
-    color: $accent;
-    text-style: bold;
-}

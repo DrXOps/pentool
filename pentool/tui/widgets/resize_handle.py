@@ -279,6 +279,9 @@ class ResizeHandle(Widget):
             else _GHOST_HORIZONTAL * max(1, region.width),
             classes="resize-ghost",
         )
+        ghost.styles.position = "absolute"
+        ghost.styles.width = 1
+        ghost.styles.height = max(1, region.height) if not self._vertical else 1
         try:
             self.screen.mount(ghost)
         except Exception:

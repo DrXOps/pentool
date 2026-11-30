@@ -429,3 +429,15 @@ Screen.narrow ProxyScreen InspectorPanel.-visible {
 #module-header ToolbarButton.hdr-more {
     display: none;
 }
+
+/* Dash-dot marker that follows the pointer while a divider is dragged (ResizeHandle).
+   Mounted on the Screen, so the rule must live here — a widget's own DEFAULT_CSS only
+   applies to that widget and its descendants. `position: absolute` + offset puts it on
+   top of the panels it is previewing. */
+.resize-ghost {
+    position: absolute;
+    width: 1;
+    height: 1;
+    color: $accent;
+    text-style: bold;
+}
