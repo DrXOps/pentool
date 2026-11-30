@@ -43,8 +43,9 @@ can start auditing immediately. No lag, no heavy setup.
 
 - **💥 Intruder**  
   Run automated payload attacks with four strategies: Sniper, Battering Ram, Pitchfork, Cluster Bomb.  
-  **Turbo Mode** (PRO) reuses connections instead of opening one per request, so a large attack
-  does not spend its time on TCP and TLS handshakes.
+  **Adaptive limits** (PRO) tune threads and delay to the target on their own — AIMD slows down on
+  429/`Retry-After`, speeds up again when the server recovers, and never exceeds the licensed
+  thread budget (up to 200).
 
 - **🔍 Scanner**  
   Active and passive vulnerability analysis: SQLi, XSS, SSTI, LFI, RCE, SSRF, XXE, CORS, JWT flaws, and more.  
