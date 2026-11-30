@@ -449,7 +449,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
                     with Vertical(id="status-panel"):
                         yield Static("┌─ STATUS ─", id="status-panel-title")
                         yield Static(
-                            "[dim]●[/dim] Proxy: [dim]STOPPED[/dim]",
+                            self._proxy_led_markup(),
                             id="led-proxy-bar",
                             classes="led-item",
                         )
@@ -621,8 +621,9 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         self._update_ai_status()
         self._refresh_subscription()
         self._fit_matrix()
-        # The proxy may have been started/stopped while this screen was unmounted; the
-        # header must show the live state, not the last pushed one.
+        # The proxy may have been started/stopped while this screen was unmounted; both
+        # the header and the status card must show the live state, not the last push.
+        self._refresh_proxy_led()
         self.refresh_header()
 
     def _fit_matrix(self) -> None:
@@ -880,6 +881,24 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             # The single place the dashboard writes everything that happens to.
             # A miss here means "the feed is silent although events are flowing".
             logger.debug("dashboard: feed write failed: %s", exc)
+
+    def _proxy_led_markup(self) -> str:
+        """The status card's proxy line, computed from the live proxy (not a push).
+
+        The card is composed before any `update_proxy_status` push, so a hard-coded
+        "STOPPED" stayed on screen while the header (which reads the proxy object) said
+        the proxy was running — two places, two truths.
+        """
+        running, port = self._live_proxy_state()
+        if running:
+            return f"[bold green]●[/bold green] Proxy: [bold green]:{port}[/bold green]"
+        return "[dim]●[/dim] Proxy: [dim]STOPPED[/dim]"
+
+    def _refresh_proxy_led(self) -> None:
+        try:
+            self.query_one("#led-proxy-bar", Static).update(self._proxy_led_markup())
+        except NoMatches as exc:
+            logger.debug("dashboard: proxy LED not refreshed: %s", exc)
 
     def _set_led_bar(self, widget_id: str, color: str, label: str) -> None:
         try:

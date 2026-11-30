@@ -41,11 +41,11 @@ async def test_the_limit_and_its_reason_are_shown_per_tab() -> None:
         screen._on_limit_change(LimitDecision(threads=4, delay_ms=200, reason="429 ×3"), tab)
         await _settle(pilot)
 
-        assert tab.limit_note == "4 потоков, 200 мс — 429 ×3"
+        assert tab.limit_note == "4 threads, 200 ms — 429 ×3"
         control = str(screen.query_one("#intruder-limit", Static).content)
-        assert "4 потоков" in control, "строка управления должна показывать текущий лимит"
+        assert "4 threads" in control, "строка управления должна показывать текущий лимит"
         row = str(screen.query_one(f"#{screen._wid(tab.tab_id, _TabId.LIMIT_LABEL)}", Static).content)
-        assert "лимит:" in row and "429 ×3" in row, "причина должна быть в строке результатов"
+        assert "limit:" in row and "429 ×3" in row, "причина должна быть в строке результатов"
 
         screen._clear_limit_note(tab)
         await _settle(pilot)

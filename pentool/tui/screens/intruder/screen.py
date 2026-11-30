@@ -228,6 +228,8 @@ class _IntruderTabState:
     stop_requested: bool = False
     #: Last adaptive-limit note (PRO), e.g. ``8 threads, 120 ms - 429 x3``.
     limit_note: str = ""
+    #: Request handed over by "Send to Intruder" before this tab's editor existed.
+    pending_raw: str = ""
     payload_load_in_progress: bool = False
     last_payload_sets: list | None = None
     # This tab's attack — isolated and able to run in parallel (IntruderAttack).
@@ -262,6 +264,12 @@ class IntruderScreen(
 
     # RequestContextMenuMixin config
     _cm_show_copy_url = False
+    # SortableTableMixin keeps the arrow state on the instance; a class default keeps
+    # the very first header click working when a screen skips the mixin __init__
+    # (that was `AttributeError: 'IntruderScreen' object has no attribute '_sort_col'`).
+    _sort_col: int | None = None
+    _sort_reverse: bool = False
+
     _cm_show_send_repeater = True
     _cm_show_send_intruder = False
     _cm_show_send_scanner = False
@@ -704,10 +712,10 @@ class IntruderScreen(
 
     def _on_limit_change(self, decision, tab: _IntruderTabState) -> None:
         """A request signal moved the adaptive limit: show why, in this tab's own place."""
-        tab.limit_note = f"{decision.threads} потоков, {decision.delay_ms} мс — {decision.reason}"
+        tab.limit_note = f"{decision.threads} threads, {decision.delay_ms} ms — {decision.reason}"
         try:
             self.query_one(f"#{self._wid(tab.tab_id, _TabId.LIMIT_LABEL)}", Static).update(
-                f"[dim]лимит: {tab.limit_note}[/dim]"
+                f"[dim]limit: {tab.limit_note}[/dim]"
             )
         except NoMatches as exc:
             logger.debug("intruder: limit label not found for %s: %s", tab.tab_id, exc)
@@ -928,6 +936,10 @@ class IntruderScreen(
         if tab is not None:
             self._sync_attack_type_ui(tab)
             self._update_payload_select()
+            # A request handed over by "Send to Intruder" arrived before this body
+            # existed (lazy mount): apply it now, in the same pass that fills the tab.
+            if tab.pending_raw:
+                self._apply_pending_raw(tab)
         self._rebuild_table_data()
 
     def _save_current_tab_state(self) -> None:
@@ -2684,22 +2696,42 @@ class IntruderScreen(
         return process_payload(payload, ops)
 
     def load_request(self, raw: str) -> None:
+        """Put a request from another module into the active tab.
+
+        The screen is mounted lazily and its tab body a frame later, so at the moment
+        "Send to Intruder" runs the editor usually does not exist yet. The request is kept
+        on the tab state and applied by `_load_active_tab_content` once the body mounts —
+        previously it was dropped silently and Intruder opened empty.
+        """
         tab = self._active_tab
         if tab is None:
             return
+        tab.pending_raw = raw
         try:
             self._clear_results()
         except Exception:
             logger.warning("intruder: old results not cleared on request load", exc_info=True)
+        self._apply_pending_raw(tab)
+
+    def _apply_pending_raw(self, tab: _IntruderTabState) -> bool:
+        """Apply the pending hand-over request, if this tab's editor is mounted now."""
+        if not tab.pending_raw:
+            return False
         try:
-            editor = self._template_editor()
+            editor = self._template_editor(tab)
             w = editor.content_widget
-            if isinstance(w, TextArea):
-                _load_into_textarea(w, raw, ["§"])
-                self._update_payload_select()
+            if not isinstance(w, TextArea):
+                return False
+            _load_into_textarea(w, tab.pending_raw, ["§"])
+            tab.pending_raw = ""
+            self._update_payload_select(tab)
+            if tab is self._active_tab:
                 self._highlight_nth_marker(self._active_set_idx)
+            return True
         except Exception:
-            logger.error("intruder: template not loaded into tab", exc_info=True)
+            # Not mounted yet (or unmounted mid-flight): the next mount applies it.
+            logger.debug("intruder: pending request not applied yet", exc_info=True)
+            return False
 
     def get_intruder_export(self) -> dict:
         api = getattr(self, "_api", None)
