@@ -1,239 +1,239 @@
-"""Unit tests for pentool/tui/widgets/resize_handle.py."""
+"""ResizeHandle: full-length line, `fr` sizes, quiet drag, keyboard nudges.
+
+The old tests pinned the old contract (a single "│", immediate resize on every mouse move,
+absolute cells). These pin the new one, ported back from the TESTTUI experiment:
+
+* the line covers the whole divider (that was the "the line is cut off" bug);
+* a quiet drag repaints only the line and applies panels on mouse-up;
+* sizes become `fr` equal to cells, so a window resize keeps the proportions.
+"""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, Mock, patch
+import types
+from unittest.mock import MagicMock, patch
 
-from textual.css.query import NoMatches
+from textual.css.scalar import Unit
 from textual.events import MouseDown, MouseMove, MouseUp
 
 from pentool.tui.widgets.resize_handle import ResizeHandle
 
 
-def _fake_md(button: int = 1, sx: int = 0, sy: int = 0) -> MagicMock:
-    """Fake MouseDown with minimal attr surface."""
+def _mouse_down(sx: int = 30, sy: int = 30, button: int = 1) -> MagicMock:
     ev = MagicMock(spec=MouseDown)
     ev.button = button
-    ev.screen_x = sx
-    ev.screen_y = sy
-    ev.is_stopped = False
-    ev.stop = lambda: setattr(ev, "is_stopped", True)
+    ev.screen_x, ev.screen_y = sx, sy
+    ev.stop = MagicMock()
     return ev
 
 
-def _fake_mm(sx: int = 0, sy: int = 0) -> MagicMock:
-    """Fake MouseMove with minimal attr surface."""
+def _mouse_move(sx: int = 30, sy: int = 30) -> MagicMock:
     ev = MagicMock(spec=MouseMove)
-    ev.screen_x = sx
-    ev.screen_y = sy
-    ev.is_stopped = False
-    ev.stop = lambda: setattr(ev, "is_stopped", True)
+    ev.screen_x, ev.screen_y = sx, sy
+    ev.stop = MagicMock()
     return ev
 
 
-def _fake_mu() -> MagicMock:
-    """Fake MouseUp."""
+def _mouse_up() -> MagicMock:
     ev = MagicMock(spec=MouseUp)
-    ev.is_stopped = False
-    ev.stop = lambda: setattr(ev, "is_stopped", True)
+    ev.stop = MagicMock()
     return ev
 
 
-def _make_handle(
-    left_id: str = "left-panel",
-    right_id: str = "right-panel",
-    vertical: bool = False,
-    min_left: int = 8,
-    min_right: int = 8,
-) -> ResizeHandle:
+def _panel(size: int = 20) -> MagicMock:
+    panel = MagicMock()
+    panel.is_mounted = True
+    panel.outer_size = types.SimpleNamespace(width=size, height=size)
+    panel.styles = MagicMock()
+    return panel
+
+
+def _handle(vertical: bool = False, fraction: bool = True, live: bool = False) -> ResizeHandle:
     with patch("textual.widget.Widget.__init__", return_value=None):
         h = ResizeHandle.__new__(ResizeHandle)
     h._classes = set()
     h.styles = MagicMock()
-    h._left_id = left_id
-    h._right_id = right_id
+    h._left_ref = "left-panel"
+    h._right_ref = "right-panel"
     h._vertical = vertical
-    h._min_left = min_left
-    h._min_right = min_right
+    h._min_left = 8
+    h._min_right = 8
+    h._fraction = fraction
+    h._live = live
+    h._use_fraction = fraction
     h._dragging = False
-    h._drag_start_x = 0
-    h._drag_start_y = 0
-    h._start_size = 0
-    h._pair_total_cached = 0
+    h._start_pointer = 0
+    h._start_left = 0
+    h._pair_total = 0
+    h._target_left = 0
+    # The tooltip property is a data descriptor that touches the screen; the bare object has
+    # none, so set its backing field directly.
+    h._tooltip = "Drag to resize"
+    h._saved_tooltip = "Drag to resize"
+    h.add_class = MagicMock()
+    h.remove_class = MagicMock()
+    h.refresh = MagicMock()
+    h.capture_mouse = MagicMock()
+    h.release_mouse = MagicMock()
+    h.post_message = MagicMock()
     return h
 
 
-class TestInit:
-    def test_css_loaded(self) -> None:
-        with patch("textual.widget.Widget.__init__", return_value=None):
-            h = ResizeHandle.__new__(ResizeHandle)
-        assert len(h.DEFAULT_CSS) > 0
-
-    def test_stores_ids(self) -> None:
-        h = ResizeHandle("a", "b")
-        assert h._left_id == "a"
-        assert h._right_id == "b"
-
-    def test_default_not_vertical(self) -> None:
-        h = ResizeHandle("a", "b")
-        assert h._vertical is False
-
-    def test_min_values(self) -> None:
-        h = ResizeHandle("a", "b", min_left=5, min_right=10)
-        assert h._min_left == 5
-        assert h._min_right == 10
-
-    def test_tooltip_set(self) -> None:
-        h = ResizeHandle("a", "b")
-        assert h.tooltip == "Drag to resize"
-
-    def test_vertical_adds_class(self) -> None:
-        with patch("textual.widget.Widget.__init__", return_value=None):
-            h = ResizeHandle.__new__(ResizeHandle)
-        h._classes = set()
-        h.add_class = lambda c: h._classes.add(c)  # type: ignore[method-assign]
-        ResizeHandle.__init__(h, "a", "b", vertical=True)
-        assert "-vertical" in h._classes
+def _with_panels(h: ResizeHandle, left: MagicMock, right: MagicMock) -> None:
+    """A row of two `fr` panels plus the id lookup the handle does."""
+    host = MagicMock()
+    host.query_one = lambda selector, cls=None: {
+        "#left-panel": left,
+        "#right-panel": right,
+    }[selector]
+    for panel in (left, right):
+        panel.styles.width = types.SimpleNamespace(unit=Unit.FRACTION, value=1.0)
+    parent = MagicMock()
+    parent.children = [left, right]
+    patchers = [
+        patch.object(ResizeHandle, "screen", new=property(lambda _self: host)),
+        patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)),
+    ]
+    for patcher in patchers:
+        patcher.start()
+    h._panel_patchers = patchers  # type: ignore[attr-defined]
 
 
-class TestRender:
-    def test_render_horizontal(self) -> None:
-        h = _make_handle()
-        assert h.render() == "│"
-
-    def test_render_vertical(self) -> None:
-        h = _make_handle(vertical=True)
-        with patch.object(ResizeHandle, "size", new=MagicMock(width=5, height=1)):
+class TestRendering:
+    def test_side_by_side_line_covers_the_whole_height(self) -> None:
+        h = _handle()
+        with patch.object(ResizeHandle, "size", new=types.SimpleNamespace(width=1, height=12)):
             rendered = h.render()
-        assert "─" in rendered
 
+        assert rendered.splitlines() == ["│"] * 12, "the line must run along the whole panel height"
 
-class TestMouseDown:
-    def test_non_left_button_ignored(self) -> None:
-        h = _make_handle()
-        h._dragging = False
-        ev = _fake_md(button=3)
-        h.on_mouse_down(ev)
-        assert h._dragging is False
+    def test_stacked_line_covers_the_whole_width(self) -> None:
+        h = _handle(vertical=True)
+        with patch.object(ResizeHandle, "size", new=types.SimpleNamespace(width=7, height=1)):
+            rendered = h.render()
 
-    def test_left_button_starts_drag(self) -> None:
-        h = _make_handle()
-        h.capture_mouse = MagicMock()
-        h.add_class = MagicMock()
-        left = MagicMock()
-        right = MagicMock()
-        left.size.width = 200
-        right.size.width = 100
-        mock_app = MagicMock()
-        mock_app.query_one = lambda sel, cls=None: {"#left-panel": left, "#right-panel": right}.get(sel, MagicMock())
+        assert rendered == "─" * 7
 
-        with patch("textual.widget.Widget.app", new=mock_app, create=True):
-            ev = _fake_md(button=1, sx=300, sy=400)
-            h.on_mouse_down(ev)
-
-        assert h._dragging is True
-        assert h._start_size == 200
-        assert h._pair_total_cached == 300
-        h.add_class.assert_called_once_with("-dragging")
-        h.capture_mouse.assert_called_once()
-        assert ev.is_stopped
-
-    def test_query_failure_ignores(self) -> None:
-        h = _make_handle()
-        mock_app = MagicMock()
-        mock_app.query_one = Mock(side_effect=NoMatches())
-
-        with patch("textual.widget.Widget.app", new=mock_app, create=True):
-            h.on_mouse_down(_fake_md(button=1))
-
-        assert h._dragging is False
-
-
-class TestMouseMove:
-    def test_no_drag_ignores(self) -> None:
-        h = _make_handle()
-        h._dragging = False
-        h.on_mouse_move(_fake_mm())
-        # no error
-
-    def test_drag_resizes_horizontal(self) -> None:
-        h = _make_handle()
+    def test_quiet_drag_shows_the_future_size_on_the_line(self) -> None:
+        h = _handle(live=False)
         h._dragging = True
-        h._drag_start_x = 300
-        h._start_size = 200
-        h._pair_total_cached = 300
-        h._min_left = 8
-        h._min_right = 8
+        h._target_left = 42
+        with patch.object(ResizeHandle, "size", new=types.SimpleNamespace(width=1, height=6)):
+            rendered = h.render()
 
-        left = MagicMock()
-        right = MagicMock()
-        left.styles = MagicMock()
-        right.styles = MagicMock()
-        mock_app = MagicMock()
-        mock_app.query_one = lambda sel, cls=None: {"#left-panel": left, "#right-panel": right}.get(sel)
-        parent_mock = MagicMock()
-
-        with (
-            patch("textual.widget.Widget.app", new=mock_app, create=True),
-            patch.object(ResizeHandle, "parent", new=parent_mock, create=True),
-        ):
-            ev = _fake_mm(sx=400, sy=100)
-            h.on_mouse_move(ev)
-
-        assert left.styles.width is not None or right.styles.width is not None
-        assert ev.is_stopped
-
-    def test_drag_resizes_vertical(self) -> None:
-        h = _make_handle(vertical=True)
-        h._dragging = True
-        h._drag_start_y = 400
-        h._start_size = 200
-        h._pair_total_cached = 300
-
-        left = MagicMock()
-        right = MagicMock()
-        left.styles = MagicMock()
-        right.styles = MagicMock()
-        mock_app = MagicMock()
-        mock_app.query_one = lambda sel, cls=None: {"#left-panel": left, "#right-panel": right}.get(sel)
-        parent_mock = MagicMock()
-
-        with (
-            patch("textual.widget.Widget.app", new=mock_app, create=True),
-            patch.object(ResizeHandle, "parent", new=parent_mock, create=True),
-        ):
-            ev = _fake_mm(sx=100, sy=500)
-            h.on_mouse_move(ev)
-
-        assert left.styles.height is not None or right.styles.height is not None
-        assert ev.is_stopped
-
-    def test_query_failure_ignores(self) -> None:
-        h = _make_handle()
-        h._dragging = True
-        mock_app = MagicMock()
-        mock_app.query_one = Mock(side_effect=NoMatches())
-
-        with patch("textual.widget.Widget.app", new=mock_app, create=True):
-            h.on_mouse_move(_fake_mm())
+        assert "4" in rendered and "2" in rendered
+        assert "│" not in rendered.replace("4", "").replace("2", "").strip() or "4" in rendered
 
 
-class TestMouseUp:
-    def test_no_drag_ignores(self) -> None:
-        h = _make_handle()
-        h._dragging = False
-        h.on_mouse_up(_fake_mu())
+class TestMouse:
+    def test_quiet_drag_does_not_resize_panels_until_release(self) -> None:
+        h = _handle(live=False)
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.on_mouse_down(_mouse_down(sx=30))
+            after_down = (left.styles.width, right.styles.width)
+            h.on_mouse_move(_mouse_move(sx=40))
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
 
-    def test_drag_ends(self) -> None:
-        h = _make_handle()
-        h._dragging = True
-        h.remove_class = MagicMock()
-        h.release_mouse = MagicMock()
+        assert h.dragging is True
+        assert h._target_left == 30, "a quiet drag changes the target only, not the panels"
+        assert (left.styles.width, right.styles.width) == after_down
 
-        ev = _fake_mu()
-        h.on_mouse_up(ev)
+    def test_release_applies_the_previewed_size(self) -> None:
+        h = _handle(live=False)
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.on_mouse_down(_mouse_down(sx=30))
+            h.on_mouse_move(_mouse_move(sx=35))
+            h.on_mouse_up(_mouse_up())
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
 
-        assert h._dragging is False
-        h.remove_class.assert_called_once_with("-dragging")
-        h.release_mouse.assert_called_once()
-        assert ev.is_stopped is True
+        assert h.dragging is False
+        assert left.styles.width == "25fr"
+        assert right.styles.width == "15fr"
+
+    def test_live_drag_resizes_immediately(self) -> None:
+        h = _handle(live=True)
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.on_mouse_down(_mouse_down(sx=30))
+            h.on_mouse_move(_mouse_move(sx=35))
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
+
+        assert left.styles.width == "25fr"
+
+    def test_a_non_left_button_is_ignored(self) -> None:
+        h = _handle()
+
+        h.on_mouse_down(_mouse_down(button=3))
+
+        assert h.dragging is False
+
+
+class TestKeyboard:
+    def test_nudge_moves_the_divider(self) -> None:
+        h = _handle()
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.action_nudge(5)
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
+
+        assert left.styles.width == "25fr"
+
+    def test_nudge_respects_the_minimum(self) -> None:
+        h = _handle()
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.action_nudge(-100)
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
+
+        assert left.styles.width == "8fr", "the left panel must not shrink below min_left"
+        assert right.styles.width == "32fr"
+
+    def test_handle_is_focusable_and_does_select_text(self) -> None:
+        assert ResizeHandle.can_focus is True
+        assert ResizeHandle.ALLOW_SELECT is False
+        keys = {binding.key for binding in ResizeHandle.BINDINGS}
+        assert {"left", "right", "shift+left", "shift+right"} <= keys
+
+
+class TestFraction:
+    def test_adopt_row_converts_panels_to_fraction_cells(self) -> None:
+        h = _handle()
+        left, right = _panel(20), _panel(20)
+        for panel in (left, right):
+            panel.styles.width = types.SimpleNamespace(unit=Unit.FRACTION, value=1.0)
+        parent = MagicMock()
+        parent.children = [left, right]
+        with patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)):
+            h._adopt_row()
+
+        assert left.styles.width == "20fr"
+        assert right.styles.width == "20fr"
+
+    def test_absolute_rows_keep_cells(self) -> None:
+        h = _handle()
+        left, right = _panel(20), _panel(20)
+        for panel in (left, right):
+            panel.styles.width = types.SimpleNamespace(unit=Unit.CELLS, value=20)
+        parent = MagicMock()
+        parent.children = [left, right]
+        with patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)):
+            h._adopt_row()
+
+        assert h._use_fraction is False

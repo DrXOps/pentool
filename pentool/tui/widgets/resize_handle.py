@@ -1,11 +1,36 @@
-"""ResizeHandle — draggable divider between two panels."""
+"""ResizeHandle — draggable divider between two panels.
+
+Ported back from the TESTTUI experiment (2026-11-30), which fixed what was wrong here:
+
+* **the line is drawn for the whole panel.** `render()` used to return a single "│" for the
+  side-by-side divider, so the line filled one row and the rest looked cut off. It now repeats
+  the glyph for the widget's height (or width, for a stacked divider);
+* **sizes are kept in `fr` equal to cells.** After the first drag the panels become `34fr`,
+  `16fr` (sum = row size), so dragging moves in whole cells and the proportions survive a
+  window resize. Absolute cells — the old behaviour — fell apart as soon as the terminal was
+  resized;
+* **quiet drag (`live=False`, the default).** While the pointer moves only the line is
+  repainted (it shows the future size); the panels are resized once, on mouse-up. Every layout
+  change in Textual costs a full-screen frame (measured ~6900 cells vs a dozen for one line), and
+  that is why dragging used to lag and why neighbouring panels visibly reacted on each move;
+* **dragging does not select text** (`ALLOW_SELECT = False` + `clear_selection`) and the tooltip
+  does not pop up under the pointer mid-drag;
+* **keyboard access**: the divider is focusable and moves with ←/→ (↑/↓ for a stacked one),
+  Shift moves five cells;
+* **`Resized` message** with the final sizes, so a heavy panel can re-lay out its table once the
+  gesture is over instead of on every pixel.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
+from textual import events
+from textual.binding import Binding
 from textual.css.query import NoMatches
-from textual.events import MouseDown, MouseMove, MouseUp
+from textual.css.scalar import Unit
+from textual.message import Message
 from textual.widget import Widget
 
 from pentool.core.logging import get_logger
@@ -14,125 +39,291 @@ logger = get_logger(__name__)
 
 _CSS = (Path(__file__).parent / "resize_handle.tcss").read_text(encoding="utf-8")
 
+Orientation = Literal["vertical", "horizontal"]
+
 
 class ResizeHandle(Widget):
-    """Draggable divider between two panels (no gaps, total cached on mousedown)."""
+    """Thin divider between two panels; drag it with the mouse or nudge it with keys.
+
+    Example::
+
+        with Horizontal(id="row"):
+            with Vertical(id="left", classes="card"):
+                ...
+            yield ResizeHandle("left", "right")
+            with Vertical(id="right", classes="card"):
+                ...
+    """
 
     DEFAULT_CSS = _CSS
 
+    can_focus = True
+    ALLOW_SELECT = False
+
+    BINDINGS = [
+        Binding("left", "nudge(-1)", "Narrower", show=False),
+        Binding("right", "nudge(1)", "Wider", show=False),
+        Binding("up", "nudge(-1)", "Narrower", show=False),
+        Binding("down", "nudge(1)", "Wider", show=False),
+        Binding("shift+left", "nudge(-5)", "Narrower", show=False),
+        Binding("shift+right", "nudge(5)", "Wider", show=False),
+        Binding("shift+up", "nudge(-5)", "Narrower", show=False),
+        Binding("shift+down", "nudge(5)", "Wider", show=False),
+    ]
+
+    class Resized(Message):
+        """The divider moved: new outer sizes of the two panels, in cells."""
+
+        ALLOW_SELECTOR_MATCH = True
+
+        def __init__(self, handle: "ResizeHandle", left: int, right: int) -> None:
+            super().__init__()
+            self.handle = handle
+            self.left = left
+            self.right = right
+
+        @property
+        def control(self) -> "ResizeHandle":
+            """Lets handlers match by selector: `@on(ResizeHandle.Resized, "#h1")`."""
+            return self.handle
+
     def __init__(
         self,
-        left_id: str,
-        right_id: str,
+        left_id: Widget | str,
+        right_id: Widget | str,
         vertical: bool = False,
         min_left: int = 8,
         min_right: int = 8,
+        *,
+        fraction: bool = True,
+        live: bool = False,
+        thickness: int | None = None,
         **kwargs,
     ) -> None:
+        """
+        Args:
+            left_id / right_id: the panels on either side — widgets or their CSS ids.
+            vertical: `True` stacks the panels (horizontal line), `False` puts them side by side.
+            min_left / min_right: smallest outer size of a panel, in cells.
+            fraction: keep sizes in `fr` (proportional, survives window resize) or in cells.
+            live: `True` resizes panels during the drag; `False` (default) moves only the line
+                and applies the sizes on mouse-up — much cheaper, and it is what makes dragging
+                feel immediate on slow terminals.
+            thickness: grab strip in cells; `None` reads `resize_handle_thickness` from config.
+        """
         super().__init__(**kwargs)
-        self._left_id = left_id
-        self._right_id = right_id
-        self._vertical = vertical
-        self._min_left = min_left
-        self._min_right = min_right
-        self._dragging = False
-        self._drag_start_x: int = 0
-        self._drag_start_y: int = 0
-        self._start_size: int = 0
-        self._pair_total_cached: int = 0
+        self._left_ref = left_id
+        self._right_ref = right_id
+        self._vertical = bool(vertical)
+        self._min_left = max(1, int(min_left))
+        self._min_right = max(1, int(min_right))
+        self._fraction = fraction
+        self._live = live
+        self._use_fraction = fraction
 
         self.tooltip = "Drag to resize"
-        if vertical:
+        if self._vertical:
             self.add_class("-vertical")
 
-        # Thickness comes from config and applies to BOTH orientations: it used
-        # to differ by definition (width in columns vs. height in rows) and looked
-        # like "different thicknesses" — which is exactly what got reported.
-        try:
-            from pentool.core.config import get_config
+        if thickness is None:
+            try:
+                from pentool.core.config import get_config
 
-            thickness = int(getattr(get_config(), "resize_handle_thickness", 1) or 1)
-        except Exception:
-            logger.debug("resize handle: thickness not read, using 1", exc_info=True)
-            thickness = 1
-        thickness = max(1, min(3, thickness))
-        try:
-            if vertical:
-                self.styles.height = thickness
-            else:
-                self.styles.width = thickness
-        except Exception:
-            logger.debug("resize handle: thickness not applied", exc_info=True)
+                thickness = int(getattr(get_config(), "resize_handle_thickness", 1) or 1)
+            except Exception:
+                logger.debug("resize handle: thickness not read, using 1", exc_info=True)
+                thickness = 1
+        strip = max(1, min(3, int(thickness)))
+        pad = (strip - 1) // 2
+        if self._vertical:
+            self.styles.height = strip
+            if pad:
+                self.styles.padding = (pad, 0)
+        else:
+            self.styles.width = strip
+            if pad:
+                self.styles.padding = (0, pad)
+
+        #: Drag state: pointer position, left panel size and the unchanged pair total.
+        self._dragging = False
+        self._start_pointer = 0
+        self._start_left = 0
+        self._pair_total = 0
+        #: Where the left panel should end up, in cells (shown on the line while dragging).
+        self._target_left = 0
+        self._saved_tooltip = self.tooltip
+
+    # ── Rendering ────────────────────────────────────────────────────────────
 
     def render(self) -> str:
-        """Render the divider character instead of default text."""
+        """The divider across the whole panel; during a quiet drag — with the future size."""
         if self._vertical:
-            return "─" * (self.size.width or 1)
-        return "│"
+            width = max(1, self.size.width or 1)
+            line = "─" * width
+            if self._dragging and not self._live:
+                digits = str(max(0, self._target_left))[:width]
+                start = max(0, (width - len(digits)) // 2)
+                line = "─" * start + digits + "─" * max(0, width - start - len(digits))
+            return line
 
-    def on_mouse_down(self, event: MouseDown) -> None:
-        if event.button != 1:
-            return
-        try:
-            left = self.app.query_one(f"#{self._left_id}")
-            right = self.app.query_one(f"#{self._right_id}")
-        except NoMatches as exc:
-            # One of the panels is not mounted — dragging silently never starts
-            # (or never continues), and the divider looks dead.
-            logger.debug("resize handle: panel %s/%s missing: %s", self._left_id, self._right_id, exc)
-            return
+        height = max(1, self.size.height or 1)
+        lines = ["│"] * height
+        if self._dragging and not self._live:
+            digits = str(max(0, self._target_left))
+            start = max(0, (height - len(digits)) // 2)
+            for offset, digit in enumerate(digits[:height]):
+                lines[start + offset] = digit
+        return "\n".join(lines)
 
+    # ── Mouse ────────────────────────────────────────────────────────────────
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        if event.button != 1 or self._dragging:
+            return
+        panels = self._panels()
+        if panels is None:
+            return
+        left, right = panels
+        self._adopt_row()
+
+        self._start_pointer = event.screen_y if self._vertical else event.screen_x
+        self._start_left = self._size_of(left)
+        self._pair_total = self._start_left + self._size_of(right)
+        self._target_left = self._start_left
         self._dragging = True
-        self._drag_start_x = event.screen_x
-        self._drag_start_y = event.screen_y
-
-        if self._vertical:
-            self._start_size = left.size.height
-            self._pair_total_cached = left.size.height + right.size.height
-        else:
-            self._start_size = left.size.width
-            self._pair_total_cached = left.size.width + right.size.width
-
         self.add_class("-dragging")
         self.capture_mouse()
+        try:
+            self.screen.clear_selection()
+        except Exception:
+            # The screen may be closing mid-gesture: the selection stays, the drag does not.
+            logger.debug("resize handle: selection not cleared", exc_info=True)
+        self._saved_tooltip = self.tooltip
+        self.tooltip = None
+        self.refresh()
         event.stop()
 
-    def on_mouse_move(self, event: MouseMove) -> None:
+    def on_mouse_move(self, event: events.MouseMove) -> None:
         if not self._dragging:
             return
-        try:
-            left = self.app.query_one(f"#{self._left_id}")
-            right = self.app.query_one(f"#{self._right_id}")
-        except NoMatches as exc:
-            # A panel vanished mid-drag — further movement stays silent and the
-            # divider remains "stuck" with no feedback.
-            logger.debug("resize handle: panel gone during drag: %s", exc)
-            return
-
-        delta = event.screen_y - self._drag_start_y if self._vertical else event.screen_x - self._drag_start_x
-        total = self._pair_total_cached
-
-        new_left = self._start_size + delta
-        new_left = max(self._min_left, min(new_left, total - self._min_right))
-        new_right = total - new_left
-
-        if self._vertical:
-            left.styles.height = new_left
-            right.styles.height = new_right
+        pointer = event.screen_y if self._vertical else event.screen_x
+        target = self._start_left + (pointer - self._start_pointer)
+        if self._live:
+            self._move_to(target)
         else:
-            left.styles.width = new_left
-            right.styles.width = new_right
-
-        # Force immediate layout recalculation
-        if self.parent is not None:
-            self.parent.refresh(layout=True)
-
+            self._preview(target)
         event.stop()
 
-    def on_mouse_up(self, event: MouseUp) -> None:
+    def on_mouse_up(self, event: events.MouseUp) -> None:
         if not self._dragging:
             return
         self._dragging = False
         self.remove_class("-dragging")
         self.release_mouse()
+        if not self._live:
+            self._move_to(self._target_left)
+        self.tooltip = self._saved_tooltip
+        self.refresh()
+        self._post_resized()
         event.stop()
+
+    # ── Keyboard ─────────────────────────────────────────────────────────────
+
+    def action_nudge(self, delta: int) -> None:
+        """Move the divider by *delta* cells (keys and Shift+keys)."""
+        panels = self._panels()
+        if panels is None:
+            return
+        left, right = panels
+        self._adopt_row()
+        self._start_left = self._size_of(left)
+        self._pair_total = self._start_left + self._size_of(right)
+        self._move_to(self._start_left + delta)
+        self._post_resized()
+
+    # ── State ────────────────────────────────────────────────────────────────
+
+    @property
+    def dragging(self) -> bool:
+        return self._dragging
+
+    @property
+    def live(self) -> bool:
+        return self._live
+
+    # ── Quiet drag ───────────────────────────────────────────────────────────
+
+    def _preview(self, target: int) -> None:
+        """Remember the target and repaint one line — no layout change at all."""
+        limit = max(self._min_left, self._pair_total - self._min_right)
+        self._target_left = max(self._min_left, min(int(target), limit))
+        self.refresh()
+
+    # ── Internals ────────────────────────────────────────────────────────────
+
+    def _panels(self) -> tuple[Widget, Widget] | None:
+        left = self._resolve(self._left_ref)
+        right = self._resolve(self._right_ref)
+        if left is None or right is None:
+            return None
+        return left, right
+
+    def _resolve(self, ref: Widget | str) -> Widget | None:
+        if isinstance(ref, Widget):
+            return ref if ref.is_mounted else None
+        for host in (getattr(self, "screen", None), getattr(self, "app", None)):
+            if host is None:
+                continue
+            try:
+                return host.query_one(f"#{ref}", Widget)
+            except NoMatches:
+                continue
+        return None
+
+    def _size_of(self, widget: Widget) -> int:
+        """Outer size — with the border, the same cells the user sees."""
+        size = widget.outer_size
+        return size.height if self._vertical else size.width
+
+    def _adopt_row(self) -> None:
+        """Turn the row's panels into `fr` equal to cells after the first gesture."""
+        parent = self.parent
+        if parent is None or not self._fraction:
+            self._use_fraction = False
+            return
+        panels = [child for child in parent.children if not isinstance(child, ResizeHandle)]
+        units = [child.styles.height if self._vertical else child.styles.width for child in panels]
+        all_fraction = bool(panels) and all(u is not None and u.unit is Unit.FRACTION for u in units)
+        self._use_fraction = all_fraction
+        if not all_fraction:
+            return
+        for panel in panels:
+            self._set_size(panel, self._size_of(panel))
+
+    def _move_to(self, new_left: int) -> None:
+        panels = self._panels()
+        if panels is None:
+            return
+        left, right = panels
+        total = self._pair_total
+        limit = max(self._min_left, total - self._min_right)
+        new_left = max(self._min_left, min(int(new_left), limit))
+        new_right = total - new_left
+        if new_left == self._size_of(left) and new_right == self._size_of(right):
+            return
+        self._set_size(left, new_left)
+        self._set_size(right, new_right)
+
+    def _set_size(self, widget: Widget, cells: int) -> None:
+        value: str | int = f"{int(cells)}fr" if self._use_fraction else int(cells)
+        if self._vertical:
+            widget.styles.height = value
+        else:
+            widget.styles.width = value
+
+    def _post_resized(self) -> None:
+        panels = self._panels()
+        if panels is None:
+            return
+        left, right = panels
+        self.post_message(self.Resized(self, self._size_of(left), self._size_of(right)))
