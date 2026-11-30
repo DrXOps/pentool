@@ -9,8 +9,8 @@ Ported back from the TESTTUI experiment (2026-11-30), which fixed what was wrong
   `16fr` (sum = row size), so dragging moves in whole cells and the proportions survive a
   window resize. Absolute cells — the old behaviour — fell apart as soon as the terminal was
   resized;
-* **quiet drag (`live=False`, the default).** While the pointer moves only the line is
-  repainted (it shows the future size); the panels are resized once, on mouse-up. Every layout
+* **quiet drag (`live=False`, the default).** While the pointer moves a dash-dot marker
+  follows it, showing where the divider will land; the panels are resized once, on mouse-up. Every layout
   change in Textual costs a full-screen frame (measured ~6900 cells vs a dozen for one line), and
   that is why dragging used to lag and why neighbouring panels visibly reacted on each move;
 * **dragging does not select text** (`ALLOW_SELECT = False` + `clear_selection`) and the tooltip
@@ -40,6 +40,17 @@ logger = get_logger(__name__)
 _CSS = (Path(__file__).parent / "resize_handle.tcss").read_text(encoding="utf-8")
 
 Orientation = Literal["vertical", "horizontal"]
+
+#: Dash-dot marker drawn where the divider will land. The digits that used to sit on the line
+#: said nothing a user wants to know mid-gesture; a marker that follows the pointer shows the
+#: future position directly.
+_GHOST_VERTICAL = "┊"
+_GHOST_HORIZONTAL = "┄"
+
+
+def _dash_dot_horizontal(width: int) -> str:
+    """`╌╌·`-style pattern across *width* cells."""
+    return "".join(_GHOST_HORIZONTAL if index % 3 != 2 else "·" for index in range(max(1, width)))
 
 
 class ResizeHandle(Widget):
@@ -149,31 +160,25 @@ class ResizeHandle(Widget):
         self._start_pointer = 0
         self._start_left = 0
         self._pair_total = 0
-        #: Where the left panel should end up, in cells (shown on the line while dragging).
+        #: Where the left panel should end up, in cells.
         self._target_left = 0
         self._saved_tooltip = self.tooltip
+        #: Dash-dot marker that follows the pointer during a quiet drag.
+        self._ghost: Widget | None = None
 
     # ── Rendering ────────────────────────────────────────────────────────────
 
     def render(self) -> str:
-        """The divider across the whole panel; during a quiet drag — with the future size."""
+        """The divider across the whole panel; dash-dot while it is being dragged."""
         if self._vertical:
             width = max(1, self.size.width or 1)
-            line = "─" * width
-            if self._dragging and not self._live:
-                digits = str(max(0, self._target_left))[:width]
-                start = max(0, (width - len(digits)) // 2)
-                line = "─" * start + digits + "─" * max(0, width - start - len(digits))
-            return line
+            if self._dragging:
+                return _dash_dot_horizontal(width)
+            return "─" * width
 
         height = max(1, self.size.height or 1)
-        lines = ["│"] * height
-        if self._dragging and not self._live:
-            digits = str(max(0, self._target_left))
-            start = max(0, (height - len(digits)) // 2)
-            for offset, digit in enumerate(digits[:height]):
-                lines[start + offset] = digit
-        return "\n".join(lines)
+        glyph = "┊" if self._dragging else "│"
+        return "\n".join([glyph] * height)
 
     # ── Mouse ────────────────────────────────────────────────────────────────
 
@@ -200,6 +205,7 @@ class ResizeHandle(Widget):
             logger.debug("resize handle: selection not cleared", exc_info=True)
         self._saved_tooltip = self.tooltip
         self.tooltip = None
+        self._mount_ghost(event.screen_x, event.screen_y)
         self.refresh()
         event.stop()
 
@@ -212,6 +218,7 @@ class ResizeHandle(Widget):
             self._move_to(target)
         else:
             self._preview(target)
+            self._move_ghost(event.screen_x, event.screen_y)
         event.stop()
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
@@ -220,6 +227,7 @@ class ResizeHandle(Widget):
         self._dragging = False
         self.remove_class("-dragging")
         self.release_mouse()
+        self._drop_ghost()
         if not self._live:
             self._move_to(self._target_left)
         self.tooltip = self._saved_tooltip
@@ -250,6 +258,59 @@ class ResizeHandle(Widget):
     @property
     def live(self) -> bool:
         return self._live
+
+    # ── Drag marker ──────────────────────────────────────────────────────────
+
+    def _row_region(self):
+        """The row the divider belongs to, in screen coordinates."""
+        parent = self.parent
+        return parent.region if parent is not None else None
+
+    def _mount_ghost(self, screen_x: int, screen_y: int) -> None:
+        """Mount the dash-dot marker that shows where the divider will land."""
+        from textual.widgets import Static
+
+        region = self._row_region()
+        if region is None:
+            return
+        ghost = Static(
+            _GHOST_VERTICAL * max(1, region.height)
+            if not self._vertical
+            else _GHOST_HORIZONTAL * max(1, region.width),
+            classes="resize-ghost",
+        )
+        try:
+            self.screen.mount(ghost)
+        except Exception:
+            logger.debug("resize handle: drag marker not mounted", exc_info=True)
+            return
+        self._ghost = ghost
+        self._move_ghost(screen_x, screen_y)
+
+    def _move_ghost(self, screen_x: int, screen_y: int) -> None:
+        """Put the marker under the pointer, inside the row bounds."""
+        ghost = self._ghost
+        region = self._row_region()
+        if ghost is None or region is None:
+            return
+        try:
+            if self._vertical:
+                y = max(region.y, min(int(screen_y), region.y + region.height - 1))
+                ghost.styles.offset = (region.x, y)
+            else:
+                x = max(region.x, min(int(screen_x), region.x + region.width - 1))
+                ghost.styles.offset = (x, region.y)
+        except Exception:
+            logger.debug("resize handle: drag marker not moved", exc_info=True)
+
+    def _drop_ghost(self) -> None:
+        ghost, self._ghost = self._ghost, None
+        if ghost is None:
+            return
+        try:
+            ghost.remove()
+        except Exception:
+            logger.debug("resize handle: drag marker not removed", exc_info=True)
 
     # ── Quiet drag ───────────────────────────────────────────────────────────
 

@@ -90,6 +90,7 @@ def _with_panels(h: ResizeHandle, left: MagicMock, right: MagicMock) -> None:
         panel.styles.width = types.SimpleNamespace(unit=Unit.FRACTION, value=1.0)
     parent = MagicMock()
     parent.children = [left, right]
+    parent.region = types.SimpleNamespace(x=0, y=0, width=80, height=20)
     patchers = [
         patch.object(ResizeHandle, "screen", new=property(lambda _self: host)),
         patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)),
@@ -114,15 +115,45 @@ class TestRendering:
 
         assert rendered == "─" * 7
 
-    def test_quiet_drag_shows_the_future_size_on_the_line(self) -> None:
+    def test_quiet_drag_draws_a_dash_dot_line_without_digits(self) -> None:
         h = _handle(live=False)
         h._dragging = True
-        h._target_left = 42
         with patch.object(ResizeHandle, "size", new=types.SimpleNamespace(width=1, height=6)):
             rendered = h.render()
 
-        assert "4" in rendered and "2" in rendered
-        assert "│" not in rendered.replace("4", "").replace("2", "").strip() or "4" in rendered
+        assert rendered.splitlines() == ["┊"] * 6, "во время тяги линия штрихпунктирная"
+        assert not any(char.isdigit() for char in rendered), "цифры на линии не нужны"
+
+    def test_dash_dot_marker_follows_the_pointer(self) -> None:
+        h = _handle()
+        h._target_left = 30
+        ghost = MagicMock()
+        ghost.styles = MagicMock()
+        h._ghost = ghost
+        region = types.SimpleNamespace(x=10, y=5, width=80, height=20)
+        with patch.object(ResizeHandle, "parent", new=property(lambda _self: types.SimpleNamespace(region=region))):
+            h._move_ghost(screen_x=42, screen_y=9)
+
+        assert ghost.styles.offset == (42, 5), "маркер должен стоять под курсором, в границах ряда"
+
+    def test_drag_mounts_and_drops_the_marker(self) -> None:
+        h = _handle(live=False)
+        h._mount_ghost = MagicMock()
+        h._move_ghost = MagicMock()
+        h._drop_ghost = MagicMock()
+        left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        try:
+            h.on_mouse_down(_mouse_down(sx=30))
+            h.on_mouse_move(_mouse_move(sx=40))
+            h.on_mouse_up(_mouse_up())
+        finally:
+            for p in h._panel_patchers:  # type: ignore[attr-defined]
+                p.stop()
+
+        h._mount_ghost.assert_called_once()
+        h._move_ghost.assert_called_with(40, 30)
+        h._drop_ghost.assert_called_once()
 
 
 class TestMouse:
