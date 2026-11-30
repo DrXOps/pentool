@@ -147,15 +147,17 @@ class TestProxyScreen:
             screen._proxy_service.get_full_entry = AsyncMock(side_effect=fake_get_full_entry)
             screen._proxy_service.is_storage_ready = lambda: True
 
-            # Spy on the paint so we can assert which entry was actually drawn.
+            # Spy on the paint so we can assert which entry was actually drawn. The HTTP and
+            # WS panes are painted by one shared renderer now (step 6.4), so the spy takes
+            # the tab kind and only records HTTP entries.
             painted: list[int] = []
-            real_paint = screen._load_entry_details
+            real_paint = screen._render_entry_details
 
-            def spy_paint(entry: dict) -> None:
+            def spy_paint(entry: dict, kind: str = "http") -> None:
                 painted.append(entry.get("id"))
-                real_paint(entry)
+                real_paint(entry, kind)
 
-            screen._load_entry_details = spy_paint
+            screen._render_entry_details = spy_paint
 
             # Click A, then immediately click B.
             screen._select_row(0)  # id=1 (slow)

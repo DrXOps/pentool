@@ -667,75 +667,132 @@ class ProxyScreen(
         logger.warning("proxy: table %s did not mount in %.1fs — history not painted", selector, timeout)
         return None
 
+    #: Everything that differs between the two history tables. They were two copies of one
+    #: pipeline and drifted (HTTP reversed the page for a log-tail view, WS did not; only WS
+    #: added the `is_websocket` predicate; HTTP repainted its counter inside one batch). The
+    #: differences are data here, the pipeline is one method.
+    _HISTORY_VIEWS: dict[str, dict[str, object]] = {
+        "http": {
+            "log_name": "_reload_table",
+            "table_id": "#request-list",
+            "cache": "_rows_cache",
+            "total": "_history_total",
+            "offset": "_history_oldest_offset",
+            "filters": "_current_filters",
+            "reverse": True,
+            "cursor": "last",
+            "batch": True,
+            "only_websocket": False,
+        },
+        "ws": {
+            "log_name": "_reload_ws_table",
+            "table_id": "#ws-request-list",
+            "cache": "_ws_rows_cache",
+            "total": "_ws_history_total",
+            "offset": "_ws_history_oldest_offset",
+            "filters": "_ws_current_filters",
+            "reverse": False,
+            "cursor": "first",
+            "batch": False,
+            "only_websocket": True,
+        },
+    }
+
+    async def _reload_history(
+        self,
+        kind: str,
+        filters: FilterSpec | None = None,
+        order_by: str | None = None,
+        order_dir: str = "desc",
+    ) -> None:
+        """Load/reload the newest page of one history table from storage.
+
+        Storage returns newest-first; HTTP History shows the page as a log tail
+        (oldest at the top, newest at the bottom), WS History keeps the storage order.
+        Older rows are loaded by `_load_more_history` / `_load_more_ws_history`.
+        """
+        view = self._HISTORY_VIEWS[kind]
+        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
+            return
+        try:
+            query_filters = filters
+            if view["only_websocket"] and not (filters and not filters.is_empty):
+                query_filters = FilterSpec(
+                    predicates=[
+                        FilterPredicate("is_websocket", FilterOp.EQ, True),
+                    ]
+                )
+            logger.info(
+                "PROXY SCREEN: %s called, predicates=%s order_by=%s %s",
+                view["log_name"],
+                "none" if not query_filters else f"{len(query_filters.predicates)} predicates",
+                order_by or "id",
+                order_dir,
+            )
+            total = await self._proxy_service.count_history(filters=query_filters)
+            newest_first_rows = await self._proxy_service.get_history(
+                limit=_HISTORY_PAGE_SIZE,
+                filters=query_filters,
+                order_by=order_by,
+                desc=(order_dir == "desc"),
+            )
+            rows = list(reversed(newest_first_rows)) if view["reverse"] else list(newest_first_rows)
+            logger.debug(
+                "PROXY SCREEN: %s loaded %d/%d rows (kind=%s)",
+                view["log_name"],
+                len(rows),
+                total,
+                kind,
+            )
+            setattr(self, str(view["cache"]), rows)
+            setattr(self, str(view["total"]), total)
+            setattr(self, str(view["offset"]), max(total - len(rows), 0))
+            setattr(self, str(view["filters"]), filters)
+            arrow = _rows_to_arrow(rows)
+            table = await self._table_or_wait(str(view["table_id"]))
+            if table is None:
+                return
+            if view["batch"]:
+                # One layout pass for the whole update instead of one per widget.
+                with self.app.batch_update():
+                    table.set_data(arrow)
+                    # Column widths are owned by the table itself (ProxyDataTable.fit_columns).
+                    table._clear_caches()
+                    table._require_update_dimensions = True
+                    table.refresh()
+                    if rows:
+                        table.move_cursor(row=len(rows) - 1)
+                    if kind == "http":
+                        self._update_history_count_label()
+            else:
+                if kind == "ws":
+                    self._update_ws_history_count_label()
+                table.set_data(arrow)
+                table._clear_caches()
+                table._require_update_dimensions = True
+                table.refresh()
+                if rows:
+                    table.move_cursor(row=0)
+        except Exception:
+            logger.error("%s failed (kind=%s)", view["log_name"], kind, exc_info=True)
+
     async def _reload_table(
         self,
         filters: FilterSpec | None = None,
         order_by: str | None = None,
         order_dir: str = "desc",
     ) -> None:
-        """Load/reload data into the DataTable from storage.
+        """HTTP History: the shared pipeline with the HTTP view configuration."""
+        await self._reload_history("http", filters, order_by, order_dir)
 
-        Loads the most recent _HISTORY_PAGE_SIZE rows (newest page) and
-        displays them oldest-first/newest-last, matching how live traffic
-        is appended (see _append_row_to_table) and scrolled (auto-scroll to
-        bottom on new arrivals, like a log viewer). Older rows beyond the
-        page are not loaded here — see _load_more_history() for scroll-up
-        pagination.
-
-        Args:
-            filters: optional FilterSpec
-            order_by: column name for SQL ORDER BY (None = default = id)
-            order_dir: "asc" or "desc"
-        """
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        try:
-            logger.info(
-                "PROXY SCREEN: _reload_table called, filters=%s order_by=%s %s",
-                "none" if not filters else f"{len(filters.predicates)} predicates",
-                order_by or "id",
-                order_dir,
-            )
-            newest_first_rows = await self._proxy_service.get_history(
-                limit=_HISTORY_PAGE_SIZE,
-                filters=filters,
-                order_by=order_by,
-                desc=(order_dir == "desc"),
-            )
-            total = await self._proxy_service.count_history(filters=filters)
-            logger.debug(
-                "PROXY SCREEN: _reload_table loaded %d/%d rows",
-                len(newest_first_rows),
-                total,
-            )
-            # Storage returns newest-first (DESC); display wants oldest-first
-            # (top) / newest-last (bottom), like a log tail.
-            rows = list(reversed(newest_first_rows))
-            self._rows_cache = rows
-            self._current_filters = filters
-            self._history_total = total
-            self._history_oldest_offset = max(total - len(rows), 0)
-            arrow = _rows_to_arrow(rows)
-            table = await self._table_or_wait("#request-list")
-            if table is None:
-                return
-            # One layout pass for the whole update instead of one per widget:
-            # `set_data`, the cursor move and the counter each mark the screen
-            # dirty on their own (measured: 6-8 full passes per action).
-            with self.app.batch_update():
-                table.set_data(arrow)
-                # Column widths are owned by the table itself
-                # (ProxyDataTable.fit_columns): Host and URL share whatever the
-                # fixed columns leave, so no horizontal scrollbar is needed.
-                table._clear_caches()
-                table._require_update_dimensions = True
-                table.refresh()
-                # Scroll to the last row — newest requests are at the bottom
-                if rows:
-                    table.move_cursor(row=len(rows) - 1)
-                self._update_history_count_label()
-        except Exception as exc:
-            logger.error("_reload_table failed: %s", exc, exc_info=True)
+    async def _reload_ws_table(
+        self,
+        filters: FilterSpec | None = None,
+        order_by: str | None = None,
+        order_dir: str = "desc",
+    ) -> None:
+        """WS History: the shared pipeline with the WS view configuration."""
+        await self._reload_history("ws", filters, order_by, order_dir)
 
     def _update_history_count_label(self) -> None:
         """HTTP History counter (the rule lives in proxy/history_view.py).
@@ -889,65 +946,6 @@ class ProxyScreen(
             logger.error("_load_more_ws_history failed", exc_info=True)
         finally:
             self._ws_history_loading_more = False
-
-    async def _reload_ws_table(
-        self,
-        filters: FilterSpec | None = None,
-        order_by: str | None = None,
-        order_dir: str = "desc",
-    ) -> None:
-        """Load/reload WebSocket requests into the WS History table.
-
-        Args:
-            filters: optional FilterSpec
-            order_by: column name for SQL ORDER BY (None = default = id)
-            order_dir: "asc" or "desc"
-        """
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        try:
-            if filters and not filters.is_empty:
-                ws_filters = filters
-            else:
-                ws_filters = FilterSpec(
-                    predicates=[
-                        FilterPredicate("is_websocket", FilterOp.EQ, True),
-                    ]
-                )
-            logger.info(
-                "PROXY SCREEN: _reload_ws_table called, predicates=%d order_by=%s %s",
-                len(ws_filters.predicates),
-                order_by or "id",
-                order_dir,
-            )
-            total = await self._proxy_service.count_history(filters=ws_filters)
-            rows = await self._proxy_service.get_history(
-                limit=_HISTORY_PAGE_SIZE,
-                filters=ws_filters,
-                order_by=order_by,
-                desc=(order_dir == "desc"),
-            )
-            logger.info("PROXY SCREEN: _reload_ws_table loaded %d/%d WS rows", len(rows), total)
-            self._ws_rows_cache = rows
-            self._ws_history_total = total
-            self._ws_history_oldest_offset = max(total - len(rows), 0)
-            self._ws_current_filters = filters
-            self._update_ws_history_count_label()
-            arrow = _rows_to_arrow(rows)
-            # Same race as HTTP history: on a rebuilt WS sub-tab the table mounts a frame
-            # later, and giving up left "Showing N of M" describing rows nobody could see.
-            table = await self._table_or_wait("#ws-request-list")
-            if table is None:
-                return
-            table.set_data(arrow)
-            # Same as the HTTP table: widths are fitted by the table itself.
-            table._clear_caches()
-            table._require_update_dimensions = True
-            table.refresh()
-            if rows:
-                table.move_cursor(row=0)
-        except Exception:
-            logger.error("_reload_ws_table failed", exc_info=True)
 
     def _setup_tooltips(self) -> None:
         # The module toolbar moved to the header (see header_spec): those buttons
@@ -1437,7 +1435,7 @@ class ProxyScreen(
         # longer matches the highlighted row. Drop it if the target id moved.
         if self._selected_req_id is not None and row_id != self._selected_req_id:
             return
-        self.call_after_refresh(self._load_entry_details, entry)
+        self.call_after_refresh(self._render_entry_details, entry, "http")
 
     async def _load_ws_row_details(self, row_id: int) -> None:
         if self._proxy_service is None or not self._proxy_service.is_storage_ready():
@@ -1449,53 +1447,7 @@ class ProxyScreen(
         # but keyed on the WS table's own selection (see _selected_ws_req_id).
         if self._selected_ws_req_id is not None and row_id != self._selected_ws_req_id:
             return
-        self.call_after_refresh(self._load_ws_entry_details, entry)
-
-    def _load_ws_entry_details(self, entry: dict) -> None:
-        # Selection race guard (second layer) — skip drawing a stale entry
-        # if the highlighted row changed after the async load finished.
-        entry_id = entry.get("id")
-        if self._selected_ws_req_id is not None and entry_id is not None and entry_id != self._selected_ws_req_id:
-            return
-        from pentool.utils.parser import ParsedRequest
-
-        # Stash comment for the comment dialog — same pattern as _load_row_details
-        self._current_comment = entry.get("comment", "") or ""
-
-        req_headers = entry.get("request_headers") or {}
-        parsed_req = ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=req_headers if isinstance(req_headers, dict) else {},
-            body=entry.get("request_body", "") or "",
-        )
-        try:
-            from pentool.utils.parser import build_http_request
-
-            raw_req = build_http_request(parsed_req)
-            self.query_one("#ws-req-editor", HttpView).load_raw_http(raw_req)
-        except Exception:
-            # The WS frame's request panel still holds the previous frame — that is,
-            # it shows someone else's request under the selected row.
-            logger.warning("proxy: WS request panel not filled", exc_info=True)
-
-        resp_headers = entry.get("response_headers") or {}
-        status = entry.get("status_code")
-        resp_body = entry.get("response_body", "") or ""
-        try:
-            view = self.query_one("#ws-resp-viewer", HttpView)
-            if status is not None:
-                headers_text = "\r\n".join(
-                    f"{k}: {v}" for k, v in (resp_headers if isinstance(resp_headers, dict) else {}).items()
-                )
-                raw = f"HTTP/1.1 {status}\r\n{headers_text}\r\n\r\n{resp_body}"
-                view.load_raw_http(raw)
-            else:
-                view.load_raw_http("(no response)")
-        except Exception:
-            # Same problem on the other side: the response panel keeps a foreign
-            # response, and the difference from the selected frame is unexplained.
-            logger.warning("proxy: WS response panel not filled", exc_info=True)
+        self.call_after_refresh(self._render_entry_details, entry, "ws")
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         order_by_map = {
@@ -1840,13 +1792,30 @@ class ProxyScreen(
         except Exception as exc:
             logger.error("Delete failed: %s", exc)
 
-    def _load_entry_details(self, entry: dict) -> None:
-        # Second layer of the selection race guard: the deferred paint may
-        # run after the user has already moved to another row, so re-check
-        # that this entry still matches the current selection before drawing.
+    #: Detail panes per history kind: (request editor, response viewer, inspector or None).
+    _DETAIL_PANES: dict[str, tuple[str, str, str | None]] = {
+        "http": ("#req-editor", "#resp-viewer", "#inspector-panel"),
+        "ws": ("#ws-req-editor", "#ws-resp-viewer", None),
+    }
+
+    def _selected_entry_id(self, kind: str) -> int | None:
+        """The highlighted row id of that tab — the race guard is keyed per table."""
+        return self._selected_req_id if kind == "http" else self._selected_ws_req_id
+
+    def _render_entry_details(self, entry: dict, kind: str = "http") -> None:
+        """Paint one history entry into the detail panes of its own tab.
+
+        HTTP History and WS History kept a copy of this each, and the copies drifted: the WS
+        one had no inspector, the comment was stashed at a different moment, and the log
+        messages described different symptoms. The panes differ only by ids, so the ids are
+        data (`_DETAIL_PANES`) and the painting is one function.
+        """
         entry_id = entry.get("id")
-        if self._selected_req_id is not None and entry_id is not None and entry_id != self._selected_req_id:
+        selected = self._selected_entry_id(kind)
+        if selected is not None and entry_id is not None and entry_id != selected:
             return
+        req_editor_id, resp_viewer_id, inspector_id = self._DETAIL_PANES[kind]
+
         from pentool.utils.parser import ParsedRequest, ParsedResponse
 
         req_headers = entry.get("request_headers") or {}
@@ -1856,27 +1825,25 @@ class ProxyScreen(
             headers=req_headers if isinstance(req_headers, dict) else {},
             body=entry.get("request_body", "") or "",
         )
-
         try:
             from pentool.utils.parser import build_http_request
 
             raw_req = build_http_request(parsed_req)
-            self.query_one("#req-editor", HttpView).load_raw_http(raw_req)
+            self.query_one(req_editor_id, HttpView).load_raw_http(raw_req)
         except Exception:
-            # The editor keeps the previous request — so under the selected row a
-            # foreign one is shown. The worst of the silent outcomes here.
-            logger.warning("proxy: request panel not filled for entry %s", entry_id, exc_info=True)
+            # The editor keeps the previous request — so under the selected row a foreign
+            # one is shown. The worst of the silent outcomes here.
+            logger.warning("proxy: %s request panel not filled for entry %s", kind, entry_id, exc_info=True)
 
-        # Comment is no longer shown in a persistent field — stash it so the
-        # "View/Edit Comment" dialog (opened via context menu or 💬 click)
-        # has the current value without a re-query.
+        # The comment is not a persistent field: stash it so the "View/Edit Comment" dialog
+        # has the current value without re-querying.
         self._current_comment = entry.get("comment", "") or ""
 
         resp_headers = entry.get("response_headers") or {}
         status = entry.get("status_code")
         resp_body = entry.get("response_body", "") or ""
         try:
-            view = self.query_one("#resp-viewer", HttpView)
+            view = self.query_one(resp_viewer_id, HttpView)
             if status is not None:
                 headers_text = "\r\n".join(
                     f"{k}: {v}" for k, v in (resp_headers if isinstance(resp_headers, dict) else {}).items()
@@ -1887,10 +1854,12 @@ class ProxyScreen(
                 view.load_raw_http("(no response)")
         except Exception:
             # Same asymmetry as with the request: the response panel keeps a foreign one.
-            logger.warning("proxy: response panel not filled for entry %s", entry_id, exc_info=True)
+            logger.warning("proxy: %s response panel not filled for entry %s", kind, entry_id, exc_info=True)
 
+        if inspector_id is None:
+            return
         try:
-            panel = self.query_one("#inspector-panel", InspectorPanel)
+            panel = self.query_one(inspector_id, InspectorPanel)
             parsed_resp_for_inspector = None
             if status is not None:
                 parsed_resp_for_inspector = ParsedResponse(
@@ -1900,8 +1869,8 @@ class ProxyScreen(
                 )
             panel.load(parsed_req, parsed_resp_for_inspector)
         except Exception:
-            # The inspector shows the analysis of the previous row — with the panel
-            # open that is outright misleading.
+            # The inspector shows the analysis of the previous row — with the panel open
+            # that is outright misleading.
             logger.warning("proxy: inspector not loaded for entry %s", entry_id, exc_info=True)
 
     def action_load_history(self) -> None:
