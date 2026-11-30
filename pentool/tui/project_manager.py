@@ -476,6 +476,7 @@ class ProjectManager:
         # for the thread to exit so we don't open a new SQLite connection
         # while the old proxy loop might still be writing to it.
         await self._app._stop_proxy_async()
+        logger.info("switch: proxy stopped")
 
         # 1. Ensure schema exists (safe for both new and existing DBs)
         await self._init_new_db(path)
@@ -483,6 +484,7 @@ class ProjectManager:
         # 2. Switch HttpStorage to the new DB — sequential, no races
         if self._proxy_service is not None:
             await self._proxy_service.switch_db(path)
+            logger.info("switch: storage switched")
             logger.info("_do_switch: storage switched to %s", path)
 
         # 3. Clear in-memory proxy requests for a new project
@@ -509,7 +511,9 @@ class ProjectManager:
 
         # 5. Reload the remaining screens concurrently — independent of
         # each other and of the flag above.
+        logger.info("switch: screens reload begin")
         await self._reload_project_screens(path, is_new=is_new)
+        logger.info("switch: screens reloaded")
         logger.info("_do_switch: all screens reloaded")
 
     async def _reload_project_screens(self, path: str, is_new: bool = False) -> None:

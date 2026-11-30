@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 from unittest.mock import MagicMock
 
 import pytest
@@ -67,11 +68,20 @@ class TestApi:
         assert c.intercept_enabled is True
         assert c.scope == ["a.com"]
 
-    def test_is_running_polls_daemon(self):
-        c = _make_client()
-        c._proc = MagicMock()
-        c._command = MagicMock(return_value={"running": True})
+    def test_is_running_uses_the_cached_state(self) -> None:
+        """No IPC per read: the state is cached and liveness comes from Popen.poll()."""
+        c = ProxyClient()
+        c._proc = types.SimpleNamespace(poll=lambda: None)
+        c._running = True
+
         assert c.is_running is True
+
+    def test_is_running_notices_a_dead_daemon_process(self) -> None:
+        c = ProxyClient()
+        c._proc = types.SimpleNamespace(poll=lambda: 1)
+        c._running = True
+
+        assert c.is_running is False
 
     def test_set_intercept_sends_command(self):
         c = _make_client()

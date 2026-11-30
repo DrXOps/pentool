@@ -3,10 +3,18 @@
 import os
 import sys
 import threading
+import time
 
 from pentool.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+#: Wall clock from process start: startup phases land in the same log as the app's ones.
+_PROCESS_STARTED = time.perf_counter()
+
+
+def _startup_mark(phase: str) -> None:
+    logger.info("startup: main %s at %.2fs", phase, time.perf_counter() - _PROCESS_STARTED)
 
 # Escape hatch for local development: let the TUI start even when the
 # installed PRO package is stale/version-mismatched (see
@@ -215,13 +223,17 @@ def _start_tui(open_last: bool = False) -> None:
     except Exception:
         logger.debug("AI setup dialog failed", exc_info=True)
 
+    _startup_mark("orphan cleanup start")
     _kill_orphaned_pentool()
+    _startup_mark("orphan cleanup done")
 
     from pentool.tui.app import PentoolApp
 
     _app: PentoolApp | None = None
     try:
+        _startup_mark("App constructed")
         _app = PentoolApp()
+        _startup_mark("App instance ready")
         _app.run()
     except (KeyboardInterrupt, SystemExit):
         _log_exit_reason("signal/SystemExit")

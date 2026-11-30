@@ -358,6 +358,22 @@ class ProxyClient:
 
     @property
     def is_running(self) -> bool:
+        """Cached running state — no socket roundtrip.
+
+        This property is read on every header/status repaint and by the activity checkers;
+        asking the daemon over IPC each time made the UI pay a socket command per frame (and
+        spammed ERRORs once the daemon was gone). The state is maintained by `_apply_status`
+        (start/stop responses) plus the cheap `Popen.poll()` liveness check below.
+        """
+        if self._proc is None:
+            return False
+        if self._running and self._proc.poll() is not None:
+            # The daemon process exited: nothing to talk to any more.
+            self._running = False
+        return self._running
+
+    def refresh_status(self) -> bool:
+        """Explicitly ask the daemon for its state (only where freshness matters)."""
         if self._proc is None:
             return False
         try:
@@ -517,7 +533,14 @@ class ProxyClient:
             msg = f"proxy daemon closed the command socket while sending '{cmd.get('cmd')}'"
             if detail:
                 msg += f": {detail}"
-            logger.error("%s (%s)", msg, exc)
+            # One warning per dead-daemon episode: the UI reads the running state many times a
+            # second, and every call used to log a full ERROR line for the same event.
+            self._running = False
+            if not getattr(self, "_daemon_gone_reported", False):
+                self._daemon_gone_reported = True
+                logger.warning("%s (%s)", msg, exc)
+            else:
+                logger.debug("%s (%s)", msg, exc)
             raise RuntimeError(msg) from exc
         with self._lock:
             data = b""
