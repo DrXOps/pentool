@@ -452,3 +452,9 @@ Screen.narrow ProxyScreen InspectorPanel.-visible {
     color: $accent;
     text-style: bold;
 }
+
+/* Tables must not butt against the filter bar / toolbar above them: one blank row reads as
+   separation, and the same rule fixes Proxy, Intruder and Scanner at once (owner request). */
+DataTable {
+    margin-top: 1;
+}
