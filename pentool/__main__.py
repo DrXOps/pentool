@@ -3,18 +3,24 @@
 import os
 import sys
 import threading
-import time
 
+from pentool._startup_clock import mark as _clock_mark
 from pentool.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-#: Wall clock from process start: startup phases land in the same log as the app's ones.
-_PROCESS_STARTED = time.perf_counter()
-
 
 def _startup_mark(phase: str) -> None:
-    logger.info("startup: main %s at %.2fs", phase, time.perf_counter() - _PROCESS_STARTED)
+    """Write `startup: main <phase>` on the one clock the package uses.
+
+    The marks are written by `pentool._startup_clock` so they share an origin
+    with the `startup:` lines of the package import and of `on_mount` — one
+    timeline, read top to bottom. The clock is armed in `pentool/__init__.py`,
+    i.e. *before* the version read and the PRO bootstrap, so the first line of
+    the log already covers the part of the launch that used to be invisible.
+    """
+    _clock_mark(f"main: {phase}")
+
 
 # Escape hatch for local development: let the TUI start even when the
 # installed PRO package is stale/version-mismatched (see
@@ -227,13 +233,15 @@ def _start_tui(open_last: bool = False) -> None:
     _kill_orphaned_pentool()
     _startup_mark("orphan cleanup done")
 
+    _startup_mark("app import begin")
     from pentool.tui.app import PentoolApp
+
+    _startup_mark("app module imported")
 
     _app: PentoolApp | None = None
     try:
-        _startup_mark("App constructed")
         _app = PentoolApp()
-        _startup_mark("App instance ready")
+        _startup_mark("app constructed")
         _app.run()
     except (KeyboardInterrupt, SystemExit):
         _log_exit_reason("signal/SystemExit")
@@ -309,6 +317,7 @@ def _dump_threads_and_exit() -> None:
 
 
 def main() -> None:
+    _startup_mark("main begin")
     # The unsafe flag is removed from argv before CLI dispatch because
     # click would reject the unknown option; _ensure_pro_compatible must
     # receive the skip flag as an explicit argument.
@@ -333,11 +342,31 @@ def main() -> None:
 
         cli()
     else:
+        # Logging before anything else, and only on this branch: the startup
+        # marks are written through the log, and until `setup_logging()` runs
+        # there is no file handler — which is why the marks added on 2026-12-01
+        # never appeared in pentool.log. The CLI path configures logging itself
+        # (cli/main.py) *after* it reads `--config`, and must stay the one that
+        # decides where the log goes; `setup_logging` clears handlers, so the
+        # later call in `on_mount` wins and nothing is written twice.
+        try:
+            from pentool.core.config import get_config
+            from pentool.core.logging import setup_logging
+
+            _cfg = get_config()
+            setup_logging(_cfg.log_file, _cfg.log_level)
+        except Exception:
+            # A broken config must not block the app; on_mount configures
+            # logging again, and the marks simply land without a file handler.
+            logger.warning("main: early logging setup failed", exc_info=True)
+        _startup_mark("logging ready")
+
         _ensure_pro_compatible(
             unsafe_skip=unsafe_skip_pro_check,
             auto_update=auto_update,
             no_check=no_check_updates,
         )
+        _startup_mark("pro compatibility checked")
         _start_tui(open_last="--last" in sys.argv)
 
 

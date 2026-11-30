@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from textual import on
 from textual.app import App, ComposeResult, InvalidThemeError
@@ -20,7 +20,7 @@ from textual.widget import Widget
 from textual.widgets import Checkbox, ContentSwitcher, Static
 
 from pentool import __version__
-from pentool.api.proxy_api import InterceptedRequest, ProxyAPI, ProxyServer
+from pentool.api.proxy_api import InterceptedRequest, ProxyAPI
 from pentool.core.activity import set_activity
 from pentool.core.config import get_config
 from pentool.core.event_bus import get_event_bus
@@ -63,11 +63,17 @@ from pentool.tui.mixins.project_autosave import ProjectAutoSaveMixin
 from pentool.tui.mixins.proxy_runtime import ProxyRuntimeMixin
 from pentool.tui.screen_lifecycle import SCREEN_ID_PREFIX, LazyScreenManager, ScreenNotMounted
 from pentool.tui.screen_registry import get_screen_class
-from pentool.tui.screens import DashboardScreen, IntruderScreen, ProxyScreen, RepeaterScreen, TargetScreen
+from pentool.tui.screens import DashboardScreen
 from pentool.tui.widgets.keyhintbar import SCOPE_GLOBAL, SCOPE_MODULE, module_label, render_global_entry
 from pentool.tui.widgets.module_tabs import ModuleTabs
 from pentool.tui.widgets.statusbar import StatusBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
+
+if TYPE_CHECKING:
+    # Annotation-only: the in-process proxy is imported on demand (see
+    # `pentool/api/proxy_api.py`) because the default daemon engine never needs
+    # it in this process.
+    from pentool.api.proxy_api import ProxyServer
 
 logger = get_logger(__name__)
 
@@ -512,12 +518,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             logger.debug("gc: freeze failed", exc_info=True)
 
     async def on_mount(self) -> None:
-        import time as _time
-
-        _startup_t0 = _time.perf_counter()
-
-        def _startup_mark(phase: str) -> None:
-            logger.info("startup: %s at %.2fs", phase, _time.perf_counter() - _startup_t0)
+        # Same clock as the package import and `__main__`: the log then reads as
+        # one timeline from "process started" to "first paint", which is what the
+        # 10-seconds-to-dashboard complaint needs in order to be attributed.
+        from pentool._startup_clock import mark as _startup_mark
 
         _startup_mark("on_mount begin")
         setup_logging(self._cfg.log_file, self._cfg.log_level)
@@ -554,7 +558,11 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             )
         else:
             # Legacy fallback: in-process ProxyServer on a daemon thread.
-            self._proxy = ProxyServer(
+            # Built through the API layer, which is the only layer allowed to
+            # import `modules.proxy` — and which imports it lazily, because it
+            # pulls aiohttp and `pentool.utils.cert` (cryptography) into the
+            # process while the default daemon engine needs neither.
+            self._proxy = self._proxy_api.create_proxy(
                 host=self._cfg.proxy_host,
                 port=self._cfg.proxy_port,
                 cert_dir=self._cfg.cert_dir,
@@ -1027,7 +1035,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
     def _refresh_target_tree(self) -> None:
         try:
-            target = self.require_module_screen("target", TargetScreen)
+            target = self.require_module_screen("target")
             target._refresh_tree()
         except Exception as exc:
             # The Target screen is built lazily: during a --url run it may not exist
@@ -1217,7 +1225,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         try:
             # Get-or-mount: the hotkey may be the first thing the user presses,
             # so the Proxy screen can legitimately not exist yet.
-            proxy_screen = await self.ensure_module_screen("proxy", ProxyScreen)
+            proxy_screen = await self.ensure_module_screen("proxy")
             if proxy_screen is None:
                 logger.debug("proxy_tab %s: proxy screen unavailable", tab_id)
                 return
@@ -1296,7 +1304,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         if self._active_module != "repeater":
             return
         try:
-            repeater = self.require_module_screen("repeater", RepeaterScreen)
+            repeater = self.require_module_screen("repeater")
             repeater.action_send()
         except NoMatches as exc:
             # The Repeater screen is not in the tree — the active module and the DOM
@@ -1735,15 +1743,23 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         `query_one(SCREEN_X, X)` ask for the screen and get None when the user is
         in another module. That is a no-op, not an error — the screen reloads
         from storage when it is mounted again.
+
+        ``expect`` defaults to the class the registry mounts for this id, so the
+        sanity check survives without every caller importing a screen just to
+        pass it (importing four screens at module level used to put the whole
+        widget tree, pyarrow included, on the launch path).
         """
         screen = self._screens.screen(module_id)
-        if screen is not None and expect is not None and not isinstance(screen, expect):
+        if screen is None:
+            return None
+        expected = expect if expect is not None else get_screen_class(module_id)
+        if expected is not None and not isinstance(screen, expected):
             logger.debug(
                 "screens: #%s%s is %s, expected %s",
                 SCREEN_ID_PREFIX,
                 module_id,
                 type(screen).__name__,
-                expect.__name__,
+                expected.__name__,
             )
             return None
         return screen
@@ -1949,13 +1965,13 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
     def _get_proxy_screen(self):
         """Cached Proxy screen; re-resolves every interval. None = not mounted."""
-        return self._get_cached_screen("proxy", ProxyScreen, "_proxy_screen")
+        return self._get_cached_screen("proxy", "_proxy_screen")
 
     def _get_target_screen(self):
         """Cached Target screen; re-resolves every interval. None = not mounted."""
-        return self._get_cached_screen("target", TargetScreen, "_target_screen")
+        return self._get_cached_screen("target", "_target_screen")
 
-    def _get_cached_screen(self, module_id: str, cls, cache_attr: str):
+    def _get_cached_screen(self, module_id: str, cache_attr: str):
         _ts_attr = f"_screen_resolve_{cache_attr}"
         _last = getattr(self, _ts_attr, 0.0)
         now = time.monotonic()
@@ -1967,7 +1983,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # answers None without raising. Cache that None so we DON'T re-hunt on
         # every request — this is the anti-spam that stops the
         # query_one→NoMatches→log loop under load.
-        screen = self.module_screen(module_id, cls)
+        screen = self.module_screen(module_id)
         setattr(self, cache_attr, screen)
         return screen
 
@@ -2151,7 +2167,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # Get-or-mount: the user may never have opened Repeater in this run,
             # and "Send to Repeater" must still work — that is what the helper is
             # for. The switch right after only reveals it.
-            repeater = await self.ensure_module_screen("repeater", RepeaterScreen)
+            repeater = await self.ensure_module_screen("repeater")
             if repeater is None:
                 self.notify("Repeater is unavailable", severity="error")
                 return
@@ -2168,7 +2184,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     @on(SendToIntruder)
     async def on_send_to_intruder(self, msg: SendToIntruder) -> None:
         try:
-            intruder = await self.ensure_module_screen("intruder", IntruderScreen)
+            intruder = await self.ensure_module_screen("intruder")
             if intruder is None:
                 self.notify("Intruder is unavailable", severity="error")
                 return
@@ -2184,7 +2200,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     @on(SyncScopeToTarget)
     def on_sync_scope_to_target(self, msg: SyncScopeToTarget) -> None:
         try:
-            target = self.require_module_screen("target", TargetScreen)
+            target = self.require_module_screen("target")
             api = target._get_api()
             api.sitemap.set_in_scope(msg.host, msg.in_scope)
             # Rebuild the tree from the in-memory sitemap only — NOT
@@ -2246,7 +2262,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # project's own project_settings row said on the next project
             # switch (see ProxyScreen._load_scope_setting).
             try:
-                proxy_screen = self.require_module_screen("proxy", ProxyScreen)
+                proxy_screen = self.require_module_screen("proxy")
                 self.run_worker(proxy_screen.save_scope_setting(list(proxy.scope)))
             except NoMatches as e:
                 # The Proxy screen is not in the tree — persisting to the project was
@@ -2257,7 +2273,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 from pentool.tui.widgets.proxy_filter_bar import ProxyFilterBar
                 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
-                proxy_screen = self.require_module_screen("proxy", ProxyScreen)
+                proxy_screen = self.require_module_screen("proxy")
                 st = proxy_screen.query_one("#filter-bar", ProxyFilterBar).query_one("#fb-scope", ToolbarButton)
                 if not bool(proxy.scope):
                     st.add_class("disabled")
@@ -2398,7 +2414,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         try:
             # The `--url` seed lands here; Target must exist even though the user
             # has not opened it, or the URL would be silently dropped.
-            target = await self.ensure_module_screen("target", TargetScreen)
+            target = await self.ensure_module_screen("target")
             if target is None:
                 logger.warning("on_send_url_to_target: Target screen unavailable")
                 return
@@ -2417,7 +2433,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def on_proxy_load_project(self, msg: ProxyLoadProject) -> None:
         """Reload the ProxyScreen table after loading a project."""
         try:
-            screen = self.require_module_screen("proxy", ProxyScreen)
+            screen = self.require_module_screen("proxy")
             screen.load_from_project()
         except NoMatches as e:
             # The Proxy screen is not in the tree — there is nothing to load, the
@@ -2488,7 +2504,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
     def _update_dashboard_proxy_status(self, running: bool) -> None:
         try:
-            dashboard = self.require_module_screen("dashboard", DashboardScreen)
+            dashboard = self.require_module_screen("dashboard")
             dashboard.update_proxy_status(running)
         except Exception as exc:
             # The proxy is already started/stopped; the dashboard will be left with
@@ -2528,7 +2544,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def _update_proxy_screen_labels(self) -> None:
         try:
             if self._active_module == "proxy":
-                screen = self.require_module_screen("proxy", ProxyScreen)
+                screen = self.require_module_screen("proxy")
                 running = bool(self._proxy and self._proxy.is_running)
                 port = self._proxy.port if self._proxy else self._cfg.proxy_port
                 screen.update_proxy_label(running, port)
@@ -2575,7 +2591,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def _on_bus_finding_discovered(self, event: FindingDiscovered) -> None:
         """Finding from active or passive scanner → Dashboard."""
         try:
-            dashboard = self.require_module_screen("dashboard", DashboardScreen)
+            dashboard = self.require_module_screen("dashboard")
             dashboard.add_finding(event.finding)
         except Exception as exc:
             # Dashboard is always there, so a refusal here is not "not built yet"
@@ -2585,7 +2601,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def _on_bus_scan_started(self, event: ScanStarted) -> None:
         """Scan started → update status on Dashboard."""
         try:
-            dashboard = self.require_module_screen("dashboard", DashboardScreen)
+            dashboard = self.require_module_screen("dashboard")
             dashboard.update_scan_status(True, 0)
         except Exception as exc:
             logger.debug("bus: scan-started status not shown: %s", exc)
@@ -2593,7 +2609,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def _on_bus_scan_finished(self, event: ScanFinished) -> None:
         """Scan finished → reset status on Dashboard."""
         try:
-            dashboard = self.require_module_screen("dashboard", DashboardScreen)
+            dashboard = self.require_module_screen("dashboard")
             dashboard.update_scan_status(False, 100)
         except Exception as exc:
             # The scan is over while the indicator keeps running — the most
@@ -2607,7 +2623,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def _on_bus_passive_toggled(self, event: PassiveScanToggled) -> None:
         """Passive scan enabled/disabled — update LED on Dashboard."""
         try:
-            dashboard = self.require_module_screen("dashboard", DashboardScreen)
+            dashboard = self.require_module_screen("dashboard")
             dashboard.update_passive_status(event.enabled)
         except Exception as exc:
             logger.debug("bus: passive LED not updated: %s", exc)

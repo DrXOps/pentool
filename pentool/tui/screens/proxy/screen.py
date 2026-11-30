@@ -671,32 +671,54 @@ class ProxyScreen(
     #: pipeline and drifted (HTTP reversed the page for a log-tail view, WS did not; only WS
     #: added the `is_websocket` predicate; HTTP repainted its counter inside one batch). The
     #: differences are data here, the pipeline is one method.
+    #:
+    #: The newer-page pipeline is `_reload_history(kind)`; the older-page pipeline is
+    #: `_load_more_history(kind)`. Both read the same table, so a difference between the two
+    #: tables can only be expressed here — that is the point of the dict.
     _HISTORY_VIEWS: dict[str, dict[str, object]] = {
         "http": {
-            "log_name": "_reload_table",
+            "log_name": "http-history",
             "table_id": "#request-list",
             "cache": "_rows_cache",
             "total": "_history_total",
             "offset": "_history_oldest_offset",
             "filters": "_current_filters",
+            "arrow": "_rows_arrow",
+            "loading_more": "_history_loading_more",
+            "counter": "_update_history_count_label",
             "reverse": True,
             "cursor": "last",
             "batch": True,
             "only_websocket": False,
         },
         "ws": {
-            "log_name": "_reload_ws_table",
+            "log_name": "ws-history",
             "table_id": "#ws-request-list",
             "cache": "_ws_rows_cache",
             "total": "_ws_history_total",
             "offset": "_ws_history_oldest_offset",
             "filters": "_ws_current_filters",
+            "arrow": "_ws_rows_arrow",
+            "loading_more": "_ws_history_loading_more",
+            "counter": "_update_ws_history_count_label",
             "reverse": False,
             "cursor": "first",
             "batch": False,
             "only_websocket": True,
         },
     }
+
+    def _history_query_filters(self, kind: str, filters: FilterSpec | None) -> FilterSpec | None:
+        """Filters as they go to storage for one history table.
+
+        WS History is "the websocket rows of the same history": when the user has not
+        narrowed anything down, it adds the `is_websocket` predicate itself. Explicit
+        filters are passed through untouched — the user asked for those rows.
+        """
+        view = self._HISTORY_VIEWS[kind]
+        if view["only_websocket"] and not (filters and not filters.is_empty):
+            return FilterSpec(predicates=[FilterPredicate("is_websocket", FilterOp.EQ, True)])
+        return filters
 
     async def _reload_history(
         self,
@@ -709,19 +731,13 @@ class ProxyScreen(
 
         Storage returns newest-first; HTTP History shows the page as a log tail
         (oldest at the top, newest at the bottom), WS History keeps the storage order.
-        Older rows are loaded by `_load_more_history` / `_load_more_ws_history`.
+        Older rows are loaded by `_load_more_history(kind)`.
         """
         view = self._HISTORY_VIEWS[kind]
         if self._proxy_service is None or not self._proxy_service.is_storage_ready():
             return
         try:
-            query_filters = filters
-            if view["only_websocket"] and not (filters and not filters.is_empty):
-                query_filters = FilterSpec(
-                    predicates=[
-                        FilterPredicate("is_websocket", FilterOp.EQ, True),
-                    ]
-                )
+            query_filters = self._history_query_filters(kind, filters)
             logger.info(
                 "PROXY SCREEN: %s called, predicates=%s order_by=%s %s",
                 view["log_name"],
@@ -748,6 +764,11 @@ class ProxyScreen(
             setattr(self, str(view["total"]), total)
             setattr(self, str(view["offset"]), max(total - len(rows), 0))
             setattr(self, str(view["filters"]), filters)
+            # The caches were just replaced: whatever snapshot the table had describes
+            # rows that are no longer loaded. Dropping it before painting means an early
+            # return below leaves "no snapshot" (rebuild from cache) instead of "wrong
+            # snapshot" (prepend onto rows the user cannot see).
+            setattr(self, str(view["arrow"]), None)
             arrow = _rows_to_arrow(rows)
             table = await self._table_or_wait(str(view["table_id"]))
             if table is None:
@@ -762,19 +783,27 @@ class ProxyScreen(
                     table.refresh()
                     if rows:
                         table.move_cursor(row=len(rows) - 1)
-                    if kind == "http":
-                        self._update_history_count_label()
+                    getattr(self, str(view["counter"]))()
             else:
-                if kind == "ws":
-                    self._update_ws_history_count_label()
+                getattr(self, str(view["counter"]))()
                 table.set_data(arrow)
                 table._clear_caches()
                 table._require_update_dimensions = True
                 table.refresh()
                 if rows:
                     table.move_cursor(row=0)
+            # Snapshot for the "load older rows" path: it prepends a page to this
+            # table instead of rebuilding it from the cache. Anything that appends
+            # to the table afterwards invalidates the snapshot (see
+            # `_invalidate_history_arrow`), because a snapshot that no longer
+            # matches the cache would silently drop live rows on the next prepend.
+            setattr(self, str(view["arrow"]), arrow)
         except Exception:
             logger.error("%s failed (kind=%s)", view["log_name"], kind, exc_info=True)
+
+    def _invalidate_history_arrow(self, kind: str) -> None:
+        """Forget the Arrow snapshot of *kind* — the table moved on without it."""
+        setattr(self, str(self._HISTORY_VIEWS[kind]["arrow"]), None)
 
     async def _reload_table(
         self,
@@ -821,131 +850,106 @@ class ProxyScreen(
             more_available=self._ws_history_oldest_offset > 0,
         )
 
-    async def _load_more_history(self) -> None:
-        """Load one older page of history when the user scrolls to the top.
+    #: How long the older-page loader waits for its table before giving up. The table is
+    #: normally mounted (it is the widget that reported the scroll), so the wait only
+    #: covers a tab switch that happened between the event and the worker.
+    _LOAD_MORE_TABLE_TIMEOUT = 0.5
 
-        Prepends older rows to _rows_cache/table without touching the rows
-        already displayed — cursor position and any already-scrolled state
-        are preserved by re-anchoring the scroll offset after the prepend.
+    async def _load_more_history(self, kind: str = "http") -> None:
+        """Load one older page of one history table when the user scrolls to the top.
+
+        One pipeline for both tables (step 6.1 of the TUI unification): everything that
+        differed between the two copies — table, caches, counters, re-entry flag, and the
+        `is_websocket` predicate — is data in `_HISTORY_VIEWS`. Older rows are prepended to
+        the loaded ones without touching what is already on screen; the scroll offset is
+        re-anchored by the number of prepended rows so the user stays where they were.
         """
-        if self._history_loading_more or self._history_oldest_offset <= 0:
+        view = self._HISTORY_VIEWS[kind]
+        loading_attr = str(view["loading_more"])
+        offset_attr = str(view["offset"])
+        cache_attr = str(view["cache"])
+        if getattr(self, loading_attr) or getattr(self, offset_attr) <= 0:
             return
         if self._proxy_service is None or not self._proxy_service.is_storage_ready():
             return
-        self._history_loading_more = True
+        setattr(self, loading_attr, True)
         try:
-            page_offset, page_limit = page_window(self._history_oldest_offset, _HISTORY_PAGE_SIZE)
+            page_offset, page_limit = page_window(getattr(self, offset_attr), _HISTORY_PAGE_SIZE)
             if page_limit <= 0:
                 return
             older_newest_first = await self._proxy_service.get_history(
                 offset=page_offset,
                 limit=page_limit,
-                filters=self._current_filters,
+                filters=self._history_query_filters(kind, getattr(self, str(view["filters"]))),
             )
             if not older_newest_first:
                 return
-            merged = merge_older(self._rows_cache, older_newest_first)
-            older_rows = merged[: len(merged) - len(self._rows_cache)]
-            self._rows_cache = merged
-            self._history_oldest_offset = page_offset
-            try:
-                table = self.query_one("#request-list", DataTable)
-                # Only the new page is converted; the rest is the Arrow table we already
-                # have. Measured: 534 ms (rebuild 200k) vs 1 ms (page + concat).
-                import pyarrow as pa
-
-                if self._rows_arrow is not None:
-                    arrow = pa.concat_tables([_rows_to_arrow(older_rows), self._rows_arrow])
-                else:
-                    arrow = _rows_to_arrow(self._rows_cache)
-                self._rows_arrow = arrow
-                self._ws_rows_arrow = arrow
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-                # Keep the view anchored where the user was — after
-                # prepending N rows, scroll down by N rows worth so the
-                # previously-visible row stays in view instead of jumping
-                # back to the very top.
-                table.scroll_to(y=table.scroll_y + len(older_rows), animate=False)
-            except Exception:
-                logger.warning("proxy: history rows not shown after load", exc_info=True)
-            self._update_history_count_label()
+            current_rows = getattr(self, cache_attr)
+            merged = merge_older(current_rows, older_newest_first)
+            older_rows = merged[: len(merged) - len(current_rows)]
+            setattr(self, cache_attr, merged)
+            setattr(self, offset_attr, page_offset)
+            await self._prepend_history_rows(kind, older_rows)
+            getattr(self, str(view["counter"]))()
             logger.info(
-                "PROXY SCREEN: _load_more_history loaded %d older rows, oldest_offset now %d",
+                "PROXY SCREEN: %s loaded %d older rows, oldest_offset now %d",
+                view["log_name"],
                 len(older_rows),
-                self._history_oldest_offset,
+                page_offset,
             )
         except Exception:
-            logger.error("_load_more_history failed", exc_info=True)
+            logger.error("%s: loading older rows failed (kind=%s)", view["log_name"], kind, exc_info=True)
         finally:
-            self._history_loading_more = False
+            setattr(self, loading_attr, False)
+
+    async def _prepend_history_rows(self, kind: str, older_rows: list[dict]) -> None:
+        """Put one older page on top of a history table, keeping the view anchored.
+
+        Only the new page is converted to Arrow; the rest is the snapshot the table was
+        last painted from (measured: 534 ms to rebuild 200k rows versus 1 ms for the page
+        plus a concat). When there is no snapshot — live traffic appended rows since the
+        last paint, which invalidates it — the table is rebuilt from the cache.
+        """
+        view = self._HISTORY_VIEWS[kind]
+        table = await self._table_or_wait(str(view["table_id"]), timeout=self._LOAD_MORE_TABLE_TIMEOUT)
+        if table is None:
+            return
+        try:
+            arrow_attr = str(view["arrow"])
+            previous = getattr(self, arrow_attr)
+            if previous is not None:
+                import pyarrow as pa
+
+                arrow = pa.concat_tables([_rows_to_arrow(older_rows), previous])
+            else:
+                arrow = _rows_to_arrow(getattr(self, str(view["cache"])))
+            setattr(self, arrow_attr, arrow)
+            table.set_data(arrow)  # set_data already resets caches and dimensions
+            # After prepending N rows the previously visible row sits N rows lower;
+            # scrolling down by N keeps it in view instead of jumping to the top.
+            table.scroll_to(y=table.scroll_y + len(older_rows), animate=False)
+        except Exception:
+            logger.warning("proxy: %s rows not shown after loading older page", view["log_name"], exc_info=True)
 
     def on_proxy_data_table_scrolled_to_top(self, event: ProxyDataTable.ScrolledToTop) -> None:
-        """Load one older page when the history table hits the top (infinite scroll)."""
-        if event.table_id == "ws-request-list":
-            self.run_worker(self._load_more_ws_history(), group="proxy-history")
-        else:
-            self.run_worker(self._load_more_history(), group="proxy-history")
+        """Load one older page when a history table hits the top (infinite scroll).
+
+        The table id → history kind mapping is read from `_HISTORY_VIEWS`, so a third
+        history table only has to be added there. A table the views do not know is not
+        a history table: nothing to page in, hence the quiet return.
+        """
+        kind = next(
+            (name for name, view in self._HISTORY_VIEWS.items() if view["table_id"] == f"#{event.table_id}"),
+            None,
+        )
+        if kind is None:
+            logger.debug("proxy: scrolled-to-top from %s — not a history table", event.table_id)
+            return
+        self.run_worker(self._load_more_history(kind), group="proxy-history")
 
     async def _load_more_ws_history(self) -> None:
-        """Load one older page of WS history when the user scrolls to the top.
-
-        Mirrors _load_more_history but for the WS History table, which is now
-        page-capped (300 rows). Without this, older WS rows were unreachable
-        once the cap hid them. Prepends older rows to _ws_rows_cache/table and
-        re-anchors the scroll so the user stays put (same as HTTP)."""
-        if self._ws_history_loading_more or self._ws_history_oldest_offset <= 0:
-            return
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        self._ws_history_loading_more = True
-        try:
-            page_offset, page_limit = page_window(self._ws_history_oldest_offset, _HISTORY_PAGE_SIZE)
-            if page_limit <= 0:
-                return
-            if self._ws_current_filters and not self._ws_current_filters.is_empty:
-                ws_filter = self._ws_current_filters
-            else:
-                ws_filter = FilterSpec(
-                    predicates=[
-                        FilterPredicate("is_websocket", FilterOp.EQ, True),
-                    ]
-                )
-            older_newest_first = await self._proxy_service.get_history(
-                offset=page_offset,
-                limit=page_limit,
-                filters=ws_filter,
-            )
-            if not older_newest_first:
-                return
-            merged = merge_older(self._ws_rows_cache, older_newest_first)
-            older_rows = merged[: len(merged) - len(self._ws_rows_cache)]
-            self._ws_rows_cache = merged
-            self._ws_history_oldest_offset = page_offset
-            try:
-                table = await self._table_or_wait("#ws-request-list", timeout=0.5)
-                if table is None:
-                    return
-                # Only the new page is converted; the rest is the table we already have.
-                import pyarrow as pa
-
-                if self._ws_rows_arrow is not None:
-                    arrow = pa.concat_tables([_rows_to_arrow(older_rows), self._ws_rows_arrow])
-                else:
-                    arrow = _rows_to_arrow(self._ws_rows_cache)
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-                table.scroll_to(y=table.scroll_y + len(older_rows), animate=False)
-            except Exception:
-                logger.warning("proxy: WS history rows not shown after load", exc_info=True)
-            self._update_ws_history_count_label()
-            logger.info(
-                "PROXY SCREEN: _load_more_ws_history loaded %d older rows, oldest_offset now %d",
-                len(older_rows),
-                self._ws_history_oldest_offset,
-            )
-        except Exception:
-            logger.error("_load_more_ws_history failed", exc_info=True)
-        finally:
-            self._ws_history_loading_more = False
+        """WS History: the shared older-page pipeline with the WS view configuration."""
+        await self._load_more_history("ws")
 
     def _setup_tooltips(self) -> None:
         # The module toolbar moved to the header (see header_spec): those buttons
@@ -1207,6 +1211,8 @@ class ProxyScreen(
         self._pending_append_rows = []
         self._rows_cache.extend(new_rows)
         self._history_total += len(new_rows)
+        # See _flush_pending_ws_rows: appended rows make the Arrow snapshot stale.
+        self._invalidate_history_arrow("http")
         _t0 = time.monotonic()
         try:
             table = self.query_one("#request-list", DataTable)
@@ -1308,6 +1314,9 @@ class ProxyScreen(
         self._pending_ws_append_rows = []
         self._ws_rows_cache.extend(new_rows)
         self._ws_history_total += len(new_rows)
+        # The table now holds rows the Arrow snapshot does not know about: keeping it
+        # would make the next "load older page" prepend to a stale table and drop them.
+        self._invalidate_history_arrow("ws")
         try:
             table = self.query_one("#ws-request-list", DataTable)
             records = [_row_to_record(r) for r in new_rows]
@@ -1538,6 +1547,7 @@ class ProxyScreen(
 
             arrow = _ps._rows_to_arrow(self._rows_cache)
             table.set_data(arrow)  # set_data already resets caches and dimensions
+            self._rows_arrow = arrow  # the table and the snapshot agree again
             if self._rows_cache:
                 table.scroll_end(animate=False)
         except Exception:
@@ -1921,6 +1931,7 @@ class ProxyScreen(
         self._current_filters = None
         self._history_total = 0
         self._history_oldest_offset = 0
+        self._invalidate_history_arrow("http")
         try:
             table = self.query_one("#request-list", DataTable)
             table.clear_data()

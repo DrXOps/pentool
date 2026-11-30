@@ -144,6 +144,12 @@ facts:
     check: proxy_history_counter
     since: "2026-11-25"
 
+  - id: tui.launch_path
+    claim: "До первого кадра грузится только то, что нужно Dashboard: экраны, API и `modules.proxy` — по требованию (ленивые фасады), pyarrow/aiohttp/cryptography на пути запуска нет"
+    kind: code
+    check: tui_launch_path
+    since: "2026-12-01"
+
   - id: repo.branches
     claim: "origin/develop и origin/main совпадают"
     kind: code

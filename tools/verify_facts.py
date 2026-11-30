@@ -265,17 +265,34 @@ def proxy_history_counter() -> tuple[bool, str]:
     # No hand-rolled "Showing N of M" left in the screen.
     no_inline_text = "Showing {shown" not in screen and 'f"Showing ' not in screen
     delegates = screen.count("_counter.update(") >= 2
-    # Pagination window/prepend used by both history tables (step 6.2).
-    paging_shared = screen.count("page_window(") >= 2 and screen.count("merge_older(") >= 2
+    # Pagination window/prepend: one implementation, driven by `_HISTORY_VIEWS` (step 6.1).
+    # Before the unification each table had a copy, so the count was >= 2; now a second
+    # occurrence is exactly the regression this line guards against.
+    paging_shared = screen.count("page_window(") == 1 and screen.count("merge_older(") == 1
+    loading_shared = (
+        screen.count("async def _load_more_history(") == 1
+        and screen.count('_load_more_history("ws")') == 1
+        and screen.count('"loading_more": "') == 2
+    )
     # Row picking for both tables (step 6.3): bounds check and "same row" shortcut.
     picking_shared = screen.count("pick_row(") >= 2
     # Both counters must say how to reach older pages (step 6.4).
     hint_shared = screen.count("more_available=") >= 2
-    ok = module and two_counters and no_inline_text and delegates and paging_shared and picking_shared and hint_shared
+    ok = (
+        module
+        and two_counters
+        and no_inline_text
+        and delegates
+        and paging_shared
+        and loading_shared
+        and picking_shared
+        and hint_shared
+    )
     return ok, (
         f"модуль: {module}; счётчиков на общей реализации: {two_counters}; "
         f"формат в одном месте: {no_inline_text}; оба делегируют: {delegates}; "
-        f"пагинация общая: {paging_shared}; выбор строки общий: {picking_shared}; подсказка пагинации: {hint_shared}"
+        f"пагинация одна на обе таблицы: {paging_shared}; догрузка одна на обе: {loading_shared}; "
+        f"выбор строки общий: {picking_shared}; подсказка пагинации: {hint_shared}"
     )
 
 
@@ -395,6 +412,24 @@ def ci_green() -> tuple[bool, str]:
     return ok, f"последние прогоны: {gated}"
 
 
+def tui_launch_path() -> tuple[bool, str]:
+    """The launch path carries only what the first frame needs (see tools/launch_path.py)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("launch_path", ROOT / "tools" / "launch_path.py")
+    if spec is None or spec.loader is None:
+        return False, "tools/launch_path.py не загружается"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    internal = len(module.internal_modules())
+    forbidden = module.forbidden_on_launch()
+    ok = not forbidden and internal <= module.MODULE_BUDGET
+    return ok, (
+        f"модулей до первого кадра: {internal} (бюджет {module.MODULE_BUDGET}); "
+        f"тяжёлые пакеты на пути запуска: {forbidden or 'нет'}"
+    )
+
+
 CHECKS: dict[str, Check] = {
     "site_languages": site_languages,
     "site_pages": site_pages,
@@ -408,6 +443,7 @@ CHECKS: dict[str, Check] = {
     "tui_project_reload": tui_project_reload,
     "tui_tab_rename": tui_tab_rename,
     "tui_document_tabs": tui_document_tabs,
+    "tui_launch_path": tui_launch_path,
     "intruder_payloads": intruder_payloads,
     "intruder_results_view": intruder_results_view,
     "intruder_tab_fields": intruder_tab_fields,

@@ -3,6 +3,11 @@
 import importlib.metadata
 from pathlib import Path
 
+# Armed before anything heavy: every later `startup:` mark is measured from here,
+# so the numbers in the log add up to "time since the package began importing".
+# See `pentool/_startup_clock.py` for why the clock lives in its own module.
+from pentool._startup_clock import mark as _startup_mark
+
 # Single source of truth: version lives ONLY in pyproject.toml.
 # In an installed package (wheel) we read it from the dist-info metadata.
 # In a source checkout (pyproject.toml exists next to the package dir)
@@ -28,6 +33,11 @@ except importlib.metadata.PackageNotFoundError:
         __version__ = "0.0.0"  # last resort
 
 __author__ = "pentool"
+
+# First mark that costs nothing: the version read above is the last import-free
+# step, and everything after this line (PRO bootstrap, `main`, the app module)
+# is what the launch spends its seconds on.
+_startup_mark("version read")
 
 
 def _bootstrap_pro() -> None:
@@ -81,9 +91,12 @@ def _bootstrap_pro() -> None:
         if str(_pro_pkg) not in _self.__path__:
             _self.__path__.append(str(_pro_pkg))
 
-        # 2. If pentool.api is already imported, extend its __path__ too
-        #    (it has no pkgutil.extend_path because its scanner_api.py lives
-        #    only in pro/ — there is nothing to forward to from the public pkg).
+        # 2. If pentool.api is already imported, extend its __path__ too.
+        #    `pentool/api/__init__.py` does call pkgutil.extend_path, but it may
+        #    have been imported before this code ran (nothing guarantees the
+        #    order for a package imported by a test harness), so the extension is
+        #    made explicitly for the PRO overlay (`scanner_api.py` lives only in
+        #    pro/, there is nothing to forward to from the public package).
         if "pentool.api" in sys.modules:
             _api = sys.modules["pentool.api"]
             _extra = str(_pro_pkg / "api")
@@ -111,3 +124,4 @@ def _bootstrap_pro() -> None:
 
 
 _bootstrap_pro()
+_startup_mark("pro bootstrap done")

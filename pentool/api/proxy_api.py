@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from pentool.api.base_api import ExportableAPI
 from pentool.core.logging import get_logger
-from pentool.modules.proxy import MatchReplaceRule, ProxyServer
-from pentool.proxy.client import ProxyClient
 from pentool.utils.intercepted_request import InterceptedRequest
+
+if TYPE_CHECKING:
+    from pentool.modules.proxy import MatchReplaceRule, ProxyServer
 
 logger = get_logger(__name__)
 
@@ -15,7 +19,44 @@ __all__ = ["ProxyAPI", "InterceptedRequest", "MatchReplaceRule", "ProxyServer"]
 
 # The proxy the TUI talks to is either an in-process ProxyServer (memory
 # engine) or a ProxyClient facade over the isolated daemon (daemon engine).
-ProxyLike = ProxyServer | ProxyClient | None
+# Annotation-only, hence the TYPE_CHECKING import above: `pentool.modules.proxy`
+# imports aiohttp and `pentool.utils.cert` (cryptography), and with the default
+# daemon engine neither is needed in this process at all. Importing them here
+# put both on the launch path for every start.
+ProxyLike = Any
+
+#: Names that live in `pentool.modules.proxy` and are resolved on first use.
+_LAZY_EXPORTS: dict[str, str] = {
+    "MatchReplaceRule": "pentool.modules.proxy",
+    "ProxyServer": "pentool.modules.proxy",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve the in-process proxy types only when someone asks for them."""
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def _lazy(name: str) -> Any:
+    """One of `_LAZY_EXPORTS`, for use *inside* this module.
+
+    A module-level `__getattr__` answers attribute access on the module object —
+    it is not consulted for plain name lookup inside the module's own functions,
+    so `isinstance(x, ProxyServer)` here would raise `NameError`. Going through
+    `globals()` also keeps the names patchable, which is how the existing tests
+    substitute a fake proxy server.
+    """
+    value = globals().get(name)
+    return __getattr__(name) if value is None else value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
 
 
 class ProxyAPI(ExportableAPI):
@@ -45,7 +86,10 @@ class ProxyAPI(ExportableAPI):
         cert_dir: str = "/tmp/pentool_certs",
         db_path: str | None = None,
     ) -> ProxyServer:
-        proxy = ProxyServer(host=host, port=port, cert_dir=cert_dir, db_path=db_path)
+        # Memory engine only — the daemon engine never constructs ProxyServer
+        # in this process (see the `_LAZY_EXPORTS` note above).
+        proxy_class = _lazy("ProxyServer")
+        proxy = proxy_class(host=host, port=port, cert_dir=cert_dir, db_path=db_path)
         self._proxy = proxy
         return proxy
 
@@ -98,8 +142,10 @@ class ProxyAPI(ExportableAPI):
         if self._proxy is None:
             return None
         # In-memory ProxyServer keeps its own _find_request; the daemon-backed
-        # ProxyClient resolves it over IPC.
-        find = self._proxy._find_request if isinstance(self._proxy, ProxyServer) else self._proxy.find_request
+        # ProxyClient resolves it over IPC. Duck-typed on purpose: asking for the
+        # class would import `modules.proxy` (aiohttp + `pentool.utils.cert`) into
+        # a process that runs the daemon engine and never needs either.
+        find = getattr(self._proxy, "_find_request", None) or self._proxy.find_request
         return find(req_id)
 
     def clear_requests(self) -> None:
@@ -198,7 +244,9 @@ class ProxyAPI(ExportableAPI):
 
         # Match/Replace
         mr_data = data.get("proxy", {}).get("match_replace", [])
-        self._proxy.match_replace_rules = [MatchReplaceRule.from_dict(r) for r in mr_data]
+        rule_class = _lazy("MatchReplaceRule")
+
+        self._proxy.match_replace_rules = [rule_class.from_dict(r) for r in mr_data]
 
         # HTTP History
         loaded_requests: list[InterceptedRequest] = []
