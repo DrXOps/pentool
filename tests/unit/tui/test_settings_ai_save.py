@@ -43,11 +43,16 @@ def _isolated_config(tmp_path, monkeypatch):
     Otherwise the prefill reads the real file: if it has ai_enabled=true, the switch
     is already on, setting True emits no Changed event, and the test fails for a
     reason unrelated to the code.
-    """
-    from pentool.core.config import Config, set_config
 
-    set_config(Config(db_path=str(tmp_path / "t.db"), cert_dir=str(tmp_path / "certs")))
-    yield
+    Loaded from a file *inside tmp_path*, not built directly: the live `ai_enabled`
+    switch calls `cfg.save()`, and a config that knows its own file saves there. A
+    directly built config used to save to the developer's real config file — that is
+    how `~/.config/pentool/config.yaml` got pytest temp paths on 2026-12-01.
+    """
+    from pentool.core.config import Config, override_config
+
+    with override_config(Config.load(tmp_path / "config.yaml")):
+        yield
 
 
 async def _open_settings(pilot):

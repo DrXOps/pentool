@@ -158,7 +158,27 @@ class Config:
             pass
 
     def save(self, path: str | Path | None = None) -> None:
-        target = Path(path) if path is not None else (self._source_path or DEFAULT_CONFIG_PATH)
+        """Write the config, refusing to guess its destination.
+
+        A config that was **loaded** knows its file (`_source_path`), and a caller
+        that passes `path` knows it too. A config that was built directly knows
+        neither — and that is exactly how a test fixture
+        (`set_config(Config(db_path=…))`) ended up rewriting the developer's real
+        `~/.config/pentool/config.yaml` with pytest temp paths (2026-12-01): the
+        live `ai_enabled` switch called `save()` in the middle of a test run.
+        Writing to the user's file in that state is never what anyone meant, so
+        it raises instead of quietly clobbering it. Product code always goes
+        through `Config.load()`, which sets `_source_path`.
+        """
+        if path is not None:
+            target = Path(path)
+        elif self._source_path is not None:
+            target = self._source_path
+        else:
+            raise RuntimeError(
+                "Config.save(): this config was built directly and has no file to save to. "
+                "Use Config.load(path) (the app does) or pass an explicit path."
+            )
         target.parent.mkdir(parents=True, exist_ok=True)
         with open(target, "w", encoding="utf-8") as f:
             yaml.dump(self.to_dict(), f, default_flow_style=False, allow_unicode=True)
