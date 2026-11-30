@@ -137,9 +137,21 @@ IntruderScreen .intruder-results-area {
     padding: 0 1;
 }
 
-/* The progress bar and both labels live on the "Processing:" line now. */
-IntruderScreen .proc-bar .progress-label,
-IntruderScreen .proc-bar .limit-label {
+IntruderScreen .progress-row {
+    height: 1;
+    background: transparent;
+    padding: 0 1;
+    layout: horizontal;
+    align: left middle;
+}
+
+IntruderScreen .progress-row .progress-label {
+    width: auto;
+    color: $text-muted;
+    padding: 0 1;
+}
+
+IntruderScreen .progress-row .limit-label {
     width: auto;
     color: $text-muted;
     padding: 0 1;

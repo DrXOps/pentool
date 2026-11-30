@@ -473,19 +473,6 @@ class IntruderScreen(
             Checkbox("Base64", id=self._wid(tab_id, _TabId.PROC_BASE64), value=False),
             Checkbox("HTML encode", id=self._wid(tab_id, _TabId.PROC_HTML_ENCODE), value=False),
             Checkbox("MD5", id=self._wid(tab_id, _TabId.PROC_MD5), value=False),
-            # The attack progress lives on this line too (owner request): it used to take a
-            # whole row of its own above the results table, pushing the table down.
-            ProgressBar(total=100, id=self._wid(tab_id, _TabId.ATTACK_PROGRESS), show_eta=False),
-            Static(
-                "0/0 (0%)",
-                id=self._wid(tab_id, _TabId.PROGRESS_LABEL),
-                classes="progress-label",
-            ),
-            Static(
-                "",
-                id=self._wid(tab_id, _TabId.LIMIT_LABEL),
-                classes="limit-label",
-            ),
             classes="proc-bar",
             id=self._wid(tab_id, _TabId.PROCESSING_BAR),
         )
@@ -514,6 +501,21 @@ class IntruderScreen(
         filter_bar = _IntruderFilterBar(id=self._wid(tab_id, _TabId.INTRUDER_FILTER_BAR))
         results_col = Vertical(
             filter_bar,
+            Horizontal(
+                ProgressBar(total=100, id=self._wid(tab_id, _TabId.ATTACK_PROGRESS), show_eta=False),
+                Static(
+                    "0/0 (0%)",
+                    id=self._wid(tab_id, _TabId.PROGRESS_LABEL),
+                    classes="progress-label",
+                ),
+                Static(
+                    "",
+                    id=self._wid(tab_id, _TabId.LIMIT_LABEL),
+                    classes="limit-label",
+                ),
+                id=self._wid(tab_id, _TabId.PROGRESS_ROW),
+                classes="progress-row",
+            ),
             make_table(
                 _RESULTS_COL_NAMES,
                 table_id=self._wid(tab_id, _TabId.RESULTS_TABLE),
