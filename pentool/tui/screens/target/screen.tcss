@@ -9,6 +9,13 @@ TargetScreen #tgt-config-row {
     height: auto;
     align-vertical: middle;
 }
+TargetScreen #ai-crawl-box {
+    /* The box stays in both AI modes now (the checkbox inside is gated), so it needs a
+       thin height: without one the config row defaulted to a pane and took the screen. */
+    width: auto;
+    height: 1;
+    align-vertical: middle;
+}
 TargetScreen #main-split {
     layout: horizontal;
     height: 1fr;

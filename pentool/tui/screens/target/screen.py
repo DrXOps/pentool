@@ -185,7 +185,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
     def compose(self) -> ComposeResult:
         # A setting, not an action: it lives in its own row under the module header.
         with Horizontal(id="tgt-config-row"):
-            # The wrapper keeps its id: `_sync_ai_visibility` toggles `#ai-crawl-box`.
+            # The box stays visible in both AI modes: the checkbox inside is gated.
             with Horizontal(id="ai-crawl-box"):
                 yield Checkbox(
                     "🤖 Use AI",
@@ -193,12 +193,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                     value=False,
                     tooltip="When set, Spider adds AI-suggested endpoints after crawling",
                 )
-
-        # Hide the AI section on startup when ai_enabled is off
-        from pentool.core.config import get_config
-
-        if not getattr(get_config(), "ai_enabled", False):
-            self._ai_hidden_on_compose = True
 
         with Horizontal(id="main-split"):
             yield Tree("Site Map", id="site-tree")
@@ -211,8 +205,9 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             yield ContentPanel("Details", id="detail-panel", widget_type="richlog", wrap=True, role="text-readonly")
 
     def on_mount(self) -> None:
-        """Hide the AI section on startup when ai_enabled is off."""
-        if getattr(self, "_ai_hidden_on_compose", False):
+        """Apply the AI gate to the crawl checkbox (the section itself stays visible)."""
+        self._sync_ai_ui()
+        if False:  # pragma: no cover - kept for the old call shape
             try:
                 self.query_one("#ai-crawl-box").display = False
             except NoMatches as exc:
@@ -275,15 +270,25 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 logger.exception("on_unmount: spider_crawl_finished failed")
 
     def _sync_ai_ui(self) -> None:
-        """Check ai_enabled and hide/show the AI widgets."""
+        """Apply the shared AI gate to the crawl checkbox.
+
+        The section used to disappear with AI off, which read as "the feature is gone"
+        (same complaint as the Intruder Smart button). Now the checkbox stays on screen,
+        disabled, with the reason in its tooltip.
+        """
         try:
             from pentool.core.config import get_config
+            from pentool.tui.ai_gate import apply_ai_gate
 
             ai_on = bool(get_config().ai_enabled)
-            self.query_one("#ai-crawl-box").display = ai_on
+            checkbox = self.query_one("#cfg-ai-use", Checkbox)
+            apply_ai_gate(
+                checkbox,
+                ai_on,
+                on_tooltip="When set, Spider adds AI-suggested endpoints after crawling",
+            )
         except Exception as exc:
-            # The only place where the AI block is shown/hidden from the
-            # global setting; its failure is a visible mismatch.
+            # The only place where the AI block is gated from the global setting.
             logger.debug("target: AI UI not synced: %s", exc)
 
     def project_export(self) -> dict:

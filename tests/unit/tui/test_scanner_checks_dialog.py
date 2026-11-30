@@ -72,10 +72,11 @@ async def _mounted_ids(ai_enabled):
 
 
 @pytest.mark.asyncio
-async def test_ai_controls_hidden_when_ai_disabled():
+async def test_ai_controls_stay_visible_when_ai_disabled():
+    """One dialog in both modes: the AI controls are present but gated (owner list #7)."""
     ids = await _mounted_ids(ai_enabled=False)
-    assert "btn-ai-select" not in ids
-    assert "chk-ai-bypass" not in ids
+    assert "btn-ai-select" in ids, "кнопка исчезла — это читается как удалённая функция"
+    assert "chk-ai-bypass" in ids
     assert "btn-select-all" in ids
     assert "btn-close" in ids
 
