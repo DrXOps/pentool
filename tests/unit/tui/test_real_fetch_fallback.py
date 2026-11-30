@@ -1,13 +1,13 @@
-"""`--real` must not silently create an empty project.
+"""`--url` must not silently create an empty project.
 
-Analysis of the complaint "automatic interception with --real does not work":
-the flag was renamed to `--smart`, and the old `--real` disappeared — the
-command launched a project without interception. The second cause: traffic was
-pulled only by the Lightpanda binary, and if it is absent from the system,
-`_do_real_fetch_sync` returned False without making a single request.
+The complaint "automatic interception with --url does not work" had two causes: the flag was
+renamed more than once (the old name disappeared while the command still launched a project
+without interception), and traffic was pulled only by the Lightpanda binary — if it is absent,
+the browser fetch returned False without making a single request.
 
-The tests pin down both halves: the flag alias exists, and the absence of
-Lightpanda leads into the HTTP fallback instead of a silent exit.
+Owner decision (2026-11-30): one entry point — `--url` opens the target in the built-in browser,
+`--no-browser` opts out (one plain HTTP request through the proxy). These tests pin the contract
+and the fallback behaviour.
 """
 
 from __future__ import annotations
@@ -19,13 +19,14 @@ import pytest
 from pentool.tui.app import PentoolApp
 
 
-def test_real_flag_is_gone_and_smart_is_the_only_way() -> None:
-    """`--real` was removed: it diverged from `--smart` (it did not enable browser installation)."""
+def test_only_url_enables_the_browser() -> None:
+    """`--real` and `--smart` are gone; `--no-browser` is the single opt-out."""
     from pentool.cli.main import cli
 
     names = {param.name for param in cli.params}
-    assert "cli_real" not in names, "--real вернулся: он снова начнёт расходиться с --smart"
-    assert "cli_smart" in names
+    assert "cli_real" not in names
+    assert "cli_smart" not in names
+    assert "cli_no_browser" in names
     assert "cli_install_browser" in names
 
 
@@ -45,7 +46,7 @@ async def test_missing_lightpanda_uses_the_http_fallback(monkeypatch) -> None:
     monkeypatch.setattr(app, "_do_http_fallback_fetch", fake_fallback)
     monkeypatch.setattr("pentool.utils.lightpanda.find_lightpanda_binary", lambda: None)
 
-    ok = app._do_real_fetch_sync(["http://example.invalid/"])
+    ok = app._do_browser_fetch_sync(["http://example.invalid/"])
 
     assert ok is True, "без Lightpanda фетч обязан идти HTTP-фолбэком, а не возвращать False"
     assert seen["urls"] == ["http://example.invalid/"]
@@ -60,4 +61,4 @@ async def test_fallback_reports_failure_when_nothing_was_captured(monkeypatch) -
     monkeypatch.setattr(app, "_do_http_fallback_fetch", lambda *a, **kw: False)
     monkeypatch.setattr("pentool.utils.lightpanda.find_lightpanda_binary", lambda: None)
 
-    assert app._do_real_fetch_sync(["http://example.invalid/"]) is False
+    assert app._do_browser_fetch_sync(["http://example.invalid/"]) is False

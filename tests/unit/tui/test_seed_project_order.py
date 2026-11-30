@@ -43,12 +43,12 @@ def _seeded_app(monkeypatch: pytest.MonkeyPatch, order: list[tuple[str, object]]
     monkeypatch.setattr(app, "_project_path_for_target", lambda url: "/tmp/new-project.db")
     monkeypatch.setattr(app, "post_message", lambda *args, **kwargs: None)
     monkeypatch.setattr(app, "_start_proxy", lambda: order.append(("proxy-start", None)))
-    monkeypatch.setattr(app, "_do_real_fetch_sync", lambda urls: order.append(("fetch", tuple(urls))) or True)
+    monkeypatch.setattr(app, "_do_browser_fetch_sync", lambda urls: order.append(("fetch", tuple(urls))) or True)
     monkeypatch.setattr(
         "pentool.tui.mixins.auto_scope._force_scope_host",
         lambda host, _app: order.append(("scope", host)),
     )
-    app._pending_start_smart = True
+    app._pending_start_browser = True
     app._pending_start_ai = False
     return app
 

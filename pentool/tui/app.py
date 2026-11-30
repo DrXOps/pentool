@@ -763,7 +763,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # captures traffic into whatever DB is open at that moment. Fired and
         # forgotten, the switch landed *after* the fetch, so the requests were
         # written into the previously open DB and the new project's history
-        # stayed empty — "with --smart I don't see any request in the history".
+        # stayed empty — "with --url I don't see any request in the history".
         try:
             new_path = self._project_path_for_target(urls[0])
             await self._pm.switch_project_db_awaited(new_path, is_new=True)
@@ -797,7 +797,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 # target is not in the tree — so a traceback is needed, not a line.
                 logger.exception("seed: url %s not seeded", url)
 
-        real = bool(getattr(self, "_pending_start_smart", False))
+        real = bool(getattr(self, "_pending_start_browser", False))
         use_ai = bool(getattr(self, "_pending_start_ai", False))
 
         # If --ai flag was passed, start the MCP server and enable AI
@@ -835,7 +835,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             logger.exception("seed: proxy start failed")
 
         logger.info(
-            "seed: --real=%s proxy_started=%s proxy_running=%s",
+            "seed: --url(browser)=%s proxy_started=%s proxy_running=%s",
             real,
             proxy_started,
             bool(self._proxy and self._proxy.is_running),
@@ -865,26 +865,26 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # Actually fetch the target(s) through the proxy so real requests
             # show up in the project (not just a dry seed entry).
             try:
-                logger.info("--real: calling _do_real_fetch for %s", urls)
+                logger.info("--url: calling _do_real_fetch for %s", urls)
                 # Run the WHOLE browser fetch in an executor thread (time.sleep,
                 # subprocess.run) — Textual's loop doesn't pump `await
                 # asyncio.sleep()` inside this worker, which hung the old async
                 # wait-loop and produced zero logs/children.
                 loop = asyncio.get_running_loop()
-                ok = await asyncio.wait_for(loop.run_in_executor(None, self._do_real_fetch_sync, urls), timeout=140)
-                logger.info("--real: fetch done ok=%s", ok)
+                ok = await asyncio.wait_for(loop.run_in_executor(None, self._do_browser_fetch_sync, urls), timeout=140)
+                logger.info("--url: fetch done ok=%s", ok)
                 if ok:
                     self.call_after_refresh(self._refresh_target_tree)
                 else:
                     self.notify(
-                        "--real: browser fetch didn't capture traffic",
+                        "--url: browser fetch didn't capture traffic",
                         severity="warning",
                         timeout=6,
                     )
             except Exception as exc:
                 from pentool.core.error_guard import err
 
-                err(exc, "--real fetch failed", self, severity="warning")
+                err(exc, "--url browser fetch failed", self, severity="warning")
             finally:
                 await self._finalize_pending_history_rows(pending_rows)
 
@@ -892,7 +892,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         ready = "proxy on, ready to audit" if proxy_ready else "ready to audit"
         self.notify(f"New project for {len(urls)} URL(s) — {ready}.", timeout=6)
 
-    def _do_real_fetch_sync(self, urls: list[str]) -> bool:
+    def _do_browser_fetch_sync(self, urls: list[str]) -> bool:
         """Fetch URLs through proxy via headless Chrome in executor thread (avoids asyncio hang)."""
         import subprocess
         import time
@@ -905,7 +905,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             if waited >= 10:
                 break
         if not (self._proxy and self._proxy.is_running):
-            logger.info("--real: proxy not ready after %.1fs, cannot fetch", waited)
+            logger.info("--url: proxy not ready after %.1fs, cannot fetch", waited)
             return False
 
         proxy_host = self._proxy.host or "127.0.0.1"
@@ -924,12 +924,12 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         binary = _lp.find_lightpanda_binary()
         if binary is None:
             # Lightpanda is a third-party binary and may be missing from an
-            # install. Without it `--real`/`--smart` used to do nothing at all:
+            # install. Without it `--url` used to do nothing at all:
             # the project was created, the proxy came up, but history stayed
             # empty — it looked like "interception is broken". Now we fall back to
             # a plain HTTP request through our proxy: no JS runs, but the request
             # lands in history and in the Target tree.
-            logger.warning("--real: lightpanda не найден — перехожу на HTTP-фолбэк (без JS)")
+            logger.warning("--url: lightpanda не найден — перехожу на HTTP-фолбэк (без JS)")
             return self._do_http_fallback_fetch(urls, proxy_url, ca_path)
 
         from pentool.utils.urls import normalize_url
@@ -951,7 +951,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         if os.path.isfile(ca_path):
             cmd += ["--ca-cert", ca_path]
 
-        logger.info("--real: running lightpanda fetch via subprocess in executor (bin=%s)", binary)
+        logger.info("--url: running lightpanda fetch via subprocess in executor (bin=%s)", binary)
         try:
             result = subprocess.run(
                 cmd,
@@ -959,24 +959,24 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 text=True,
                 timeout=120,
             )
-            logger.info("--real: lightpanda returned rc=%s", result.returncode)
+            logger.info("--url: lightpanda returned rc=%s", result.returncode)
             out = (result.stdout or "").strip()
             err = (result.stderr or "").strip()
             for line in err.splitlines():
-                logger.debug("--real: %s", line)
+                logger.debug("--url: %s", line)
             if result.returncode != 0:
                 logger.warning(
-                    "--real: lightpanda exited %s: %s",
+                    "--url: lightpanda exited %s: %s",
                     result.returncode,
                     (err.splitlines()[-1] if err else ""),
                 )
                 return False
             return bool(out)
         except subprocess.TimeoutExpired:
-            logger.warning("--real: lightpanda timed out")
+            logger.warning("--url: lightpanda timed out")
             return False
         except Exception as exc:
-            logger.warning("--real: lightpanda capture error: %s", exc)
+            logger.warning("--url: lightpanda capture error: %s", exc)
             return False
 
     def _do_http_fallback_fetch(self, urls: list[str], proxy_url: str, ca_path: str) -> bool:
@@ -1007,10 +1007,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 with opener.open(url, timeout=25) as response:
                     response.read(64 * 1024)
                 captured += 1
-                logger.info("--real: HTTP-фолбэк забрал %s (status=%s)", url, response.status)
+                logger.info("--url: HTTP-фолбэк забрал %s (status=%s)", url, response.status)
             except Exception:
                 # Timeout/proxy refusal/certificate — one reason per URL.
-                logger.warning("--real: HTTP-фолбэк не смог забрать %s", url, exc_info=True)
+                logger.warning("--url: HTTP-фолбэк не смог забрать %s", url, exc_info=True)
         return captured > 0
 
     def _refresh_target_tree(self) -> None:
@@ -1021,7 +1021,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # The Target screen is built lazily: during a --url run it may not exist
             # yet, and that is normal. Telling the norm from "the tree was not
             # refreshed" is only possible through the log entry.
-            logger.debug("--real: Target tree not refreshed: %s", exc)
+            logger.debug("--url: Target tree not refreshed: %s", exc)
 
     def _project_path_for_target(self, url: str) -> str:
         """Build a clean .db path for a target URL with a date+time stamp so each

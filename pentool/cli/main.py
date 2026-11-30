@@ -17,7 +17,7 @@ from pentool.core.logging import setup_logging
     "cli_urls",
     multiple=True,
     default=None,
-    help="Target URL(s). With --headless runs a headless scan; without, launches the TUI.",
+    help="Target URL(s). Without --headless: opens the target in the built-in browser and captures the traffic; use --no-browser for one plain HTTP request.",
 )
 @click.option("--headless", is_flag=True, default=False, help="Run without the TUI (headless), for CI/CD automation.")
 @click.option("--output", "cli_output", default=None, help="Save headless findings to file (.json / .html / .csv).")
@@ -31,11 +31,11 @@ from pentool.core.logging import setup_logging
     "--delay", "cli_delay", default=0.0, type=float, show_default=True, help="Delay between requests (seconds)."
 )
 @click.option(
-    "--smart",
-    "cli_smart",
+    "--no-browser",
+    "cli_no_browser",
     is_flag=True,
     default=False,
-    help="Launch TUI, proxy on, crawl target, detect tech (requires --url).",
+    help="With --url: do not open the built-in browser; make one plain HTTP request through the proxy.",
 )
 @click.option(
     "--install-browser",
@@ -82,7 +82,7 @@ def cli(
     verbose: bool,
     cli_urls: tuple[str, ...] | None,
     headless: bool,
-    cli_smart: bool,
+    cli_no_browser: bool,
     cli_install_browser: bool,
     cli_ai: bool,
     cli_last: bool,
@@ -120,6 +120,16 @@ def cli(
     if cli_urls:
         urls = list(cli_urls)
         if headless:
+            if cli_crawl:
+                from pentool.utils.lightpanda import is_lightpanda_available
+
+                if not is_lightpanda_available():
+                    click.echo(
+                        "--crawl needs the built-in browser (Lightpanda), which is not installed. "
+                        "Install it with: pentool --install-browser (or drop --crawl).",
+                        err=True,
+                    )
+                    raise SystemExit(2)
             from pentool.cli.headless import run_headless_scan
 
             names = [c.strip() for c in cli_checks.split(",")] if cli_checks else None
@@ -138,16 +148,29 @@ def cli(
         else:
             from pentool.tui.app import PentoolApp
 
-            # The JS browser is only needed for the fetch under --smart. The download
-            # happens ONLY with consent: one-off ~150 MiB (see ensure_lightpanda_with_consent).
-            if cli_smart:
-                from pentool.utils.lightpanda import ensure_lightpanda_with_consent
+            # --url means "open this target in the built-in browser": the JS browser is
+            # downloaded ONLY with consent (one-off ~150 MiB), and if the user declines or
+            # it cannot be installed, the run says so and falls back to a plain HTTP request
+            # instead of silently doing nothing.
+            browser = not cli_no_browser
+            if browser:
+                from pentool.utils.lightpanda import (
+                    ensure_lightpanda_with_consent,
+                    is_lightpanda_available,
+                )
 
                 ensure_lightpanda_with_consent(auto_yes=cli_install_browser)
+                if not is_lightpanda_available():
+                    click.echo(
+                        "Browser engine (Lightpanda) is not installed: the target will be opened "
+                        "with a plain HTTP request, no JS. Install it with: pentool --install-browser",
+                        err=True,
+                    )
+                    browser = False
 
             app = PentoolApp()
             app._pending_start_urls = urls
-            app._pending_start_smart = cli_smart
+            app._pending_start_browser = browser
             app._pending_start_ai = cli_ai
             app.run()
     elif cli_last:
