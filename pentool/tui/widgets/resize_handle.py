@@ -29,7 +29,6 @@ from typing import Literal
 from textual import events
 from textual.binding import Binding
 from textual.css.query import NoMatches
-from textual.css.scalar import Unit
 from textual.message import Message
 from textual.widget import Widget
 
@@ -358,11 +357,12 @@ class ResizeHandle(Widget):
         return size.height if self._vertical else size.width
 
     def _adopt_row(self) -> None:
-        """Turn *the two panels this divider separates* into `fr` equal to cells.
+        """Make the divider's pair proportional, whatever units they had before.
 
-        Only the pair. The row may also hold fixed-size siblings — a one-row log line, an
-        action bar. Converting them to `fr` turned a one-row log into `1fr`, which squeezed
-        the panels on the first drag and read as "the whole app collapses".
+        A pair left in absolute cells (`50w`, `120`) stops scaling with the window: once the
+        terminal shrinks, the row is wider than it and the layout is clipped from below — that
+        was the "main block collapses on resize" report. So both panels are rewritten to `fr`
+        equal to their current cells; the ratio between them is exactly what the user sees.
         """
         if not self._fraction or self.parent is None:
             self._use_fraction = False
@@ -371,20 +371,21 @@ class ResizeHandle(Widget):
         if panels is None:
             self._use_fraction = False
             return
-        units = [panel.styles.height if self._vertical else panel.styles.width for panel in panels]
-        if not all(unit is not None and unit.unit is Unit.FRACTION for unit in units):
+        sizes = [self._size_of(panel) for panel in panels]
+        if any(size <= 0 for size in sizes):
+            # A hidden pane (detail panel closed) has nothing to proportion: keep cells.
             self._use_fraction = False
             return
         self._use_fraction = True
-        for panel in panels:
-            self._set_size(panel, self._size_of(panel))
+        for panel, size in zip(panels, sizes):
+            self._set_size(panel, size)
 
     def _available(self) -> int:
         """Space the parent actually has along the divider's axis.
 
         The pair's outer sizes are not it: they include borders/paddings, and when the sum was
-        larger than the parent's own height the right panel got more cells than fit — the
-        parent overflowed, the base block collapsed and cut off what sat below it.
+        larger than the parent's own size the right panel got more cells than fit — the parent
+        overflowed and the layout was clipped from below.
         """
         parent = self.parent
         if parent is None:

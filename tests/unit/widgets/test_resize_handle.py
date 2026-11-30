@@ -281,11 +281,11 @@ class TestFraction:
             "фиксированная строка лога не должна становиться fr — иначе всё схлопывается"
         )
 
-    def test_absolute_rows_keep_cells(self) -> None:
+    def test_absolute_rows_become_proportional(self) -> None:
+        """Cells → fr on the first drag: otherwise a window resize clips the layout."""
         h = _handle()
         left, right = _panel(20), _panel(20)
         _with_panels(h, left, right)
-        # Absolute rows stay in cells: the helper sets `fr`, so override after it.
         for panel in (left, right):
             panel.styles.width = types.SimpleNamespace(unit=Unit.CELLS, value=20)
         try:
@@ -294,4 +294,6 @@ class TestFraction:
             for patcher in h._panel_patchers:  # type: ignore[attr-defined]
                 patcher.stop()
 
-        assert h._use_fraction is False
+        assert h._use_fraction is True
+        assert left.styles.width == "20fr"
+        assert right.styles.width == "20fr"
