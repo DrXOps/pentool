@@ -53,7 +53,7 @@ class ProxyRuntimeMixin:
             # Stop asynchronously so the TUI thread isn't frozen for up to
             # ~10s while proxy.stop() + thread join complete (the Stop button
             # currently felt slow/unresponsive on a busy proxy).
-            self.run_worker(self._stop_proxy_async())  # type: ignore[attr-defined]
+            self.run_worker(self._stop_proxy_async(notify=True))  # type: ignore[attr-defined]
         else:
             if not self._project_loaded:  # type: ignore[attr-defined]
                 # Project DB switch/open (auto-open at startup, New/Open
@@ -70,7 +70,7 @@ class ProxyRuntimeMixin:
                     timeout=4,
                 )
                 return
-            self._start_proxy()
+            self._start_proxy(notify=True)
 
     def _set_proxy_transition(self, state: str) -> None:
         """Header/indicator "starting…" state (the owner's spinner request)."""
@@ -168,7 +168,7 @@ class ProxyRuntimeMixin:
             self.call_from_thread(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
             self.call_from_thread(self._update_dashboard_proxy_status, False)  # type: ignore[attr-defined]
 
-    def _stop_proxy(self) -> None:
+    def _stop_proxy(self, *, notify: bool = False) -> None:
         """Synchronous proxy stop (direct socket cmd for daemon, async for memory engine)."""
         set_activity("proxy", False)
         logger.info("APP: _stop_proxy called")
@@ -202,13 +202,14 @@ class ProxyRuntimeMixin:
                 logger.warning("APP: proxy thread did not stop in 1.5s — port 8080 may still be in use")
         self.call_after_refresh(self._update_status)  # type: ignore[attr-defined]
         self.call_after_refresh(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
-        self.call_after_refresh(
-            self.notify,
-            "○ Proxy stopped",
-            severity="warning",  # type: ignore[attr-defined]
-        )
+        if notify:
+            self.call_after_refresh(
+                self.notify,
+                "○ Proxy stopped",
+                severity="warning",  # type: ignore[attr-defined]
+            )
 
-    async def _stop_proxy_async(self) -> None:
+    async def _stop_proxy_async(self, *, notify: bool = False) -> None:
         """Async proxy stop for use from async workers (project switch, quit).
 
         For 'memory' engine: awaits proxy.stop() in the proxy loop without
@@ -243,13 +244,14 @@ class ProxyRuntimeMixin:
                 await asyncio.sleep(0.1)
         self.call_after_refresh(self._update_status)  # type: ignore[attr-defined]
         self.call_after_refresh(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
-        self.call_after_refresh(
-            self.notify,
-            "○ Proxy stopped",
-            severity="warning",  # type: ignore[attr-defined]
-        )
+        if notify:
+            self.call_after_refresh(
+                self.notify,
+                "○ Proxy stopped",
+                severity="warning",  # type: ignore[attr-defined]
+            )
 
-    def _stop_proxy_daemon(self) -> None:
+    def _stop_proxy_daemon(self, *, notify: bool = False) -> None:
         """Stop the daemon-backed proxy synchronously (Stop button / Ctrl+Q)."""
         set_activity("proxy", False)
         logger.info("APP: _stop_proxy_daemon called")
@@ -261,13 +263,14 @@ class ProxyRuntimeMixin:
                 logger.warning("APP: proxy (daemon) stop error: %s", exc)
         self.call_after_refresh(self._update_status)  # type: ignore[attr-defined]
         self.call_after_refresh(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
-        self.call_after_refresh(  # type: ignore[attr-defined]
-            self.notify,
-            "○ Proxy stopped",
-            severity="warning",  # type: ignore[attr-defined]
-        )
+        if notify:
+            self.call_after_refresh(  # type: ignore[attr-defined]
+                self.notify,
+                "○ Proxy stopped",
+                severity="warning",  # type: ignore[attr-defined]
+            )
 
-    async def _stop_proxy_daemon_async(self) -> None:
+    async def _stop_proxy_daemon_async(self, *, notify: bool = False) -> None:
         """Stop the daemon-backed proxy without blocking the TUI thread.
 
         stop() is a bounded socket command that itself terminates the daemon
@@ -285,8 +288,9 @@ class ProxyRuntimeMixin:
                 logger.warning("APP: proxy (daemon) stop async error: %s", exc)
         self.call_after_refresh(self._update_status)  # type: ignore[attr-defined]
         self.call_after_refresh(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
-        self.call_after_refresh(  # type: ignore[attr-defined]
-            self.notify,
-            "○ Proxy stopped",
-            severity="warning",  # type: ignore[attr-defined]
-        )
+        if notify:
+            self.call_after_refresh(  # type: ignore[attr-defined]
+                self.notify,
+                "○ Proxy stopped",
+                severity="warning",  # type: ignore[attr-defined]
+            )

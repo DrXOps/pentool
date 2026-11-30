@@ -512,6 +512,14 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             logger.debug("gc: freeze failed", exc_info=True)
 
     async def on_mount(self) -> None:
+        import time as _time
+
+        _startup_t0 = _time.perf_counter()
+
+        def _startup_mark(phase: str) -> None:
+            logger.info("startup: %s at %.2fs", phase, _time.perf_counter() - _startup_t0)
+
+        _startup_mark("on_mount begin")
         setup_logging(self._cfg.log_file, self._cfg.log_level)
         _setup_faulthandler(self._cfg.log_file)
         self._guard_forward_event()
@@ -527,6 +535,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
         try:
             await init_project_db(self._cfg.db_path)
+            _startup_mark("project db ready")
         except Exception:
             # Without a schema no module can open a project: the app starts, but
             # everything that writes to the DB will fail with its own errors.
@@ -568,6 +577,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # (which calls switch_db).
         try:
             await self._proxy_service.init_storage()
+            _startup_mark("proxy storage ready")
             logger.info("APP: ProxyService init_storage completed")
         except Exception:
             # The proxy storage did not open: request history is not recorded and
@@ -593,6 +603,8 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # Pre-generate CA certificate in background — so that by the time
         # "Start Proxy" is pressed it is already ready and doesn't slow startup (option C)
         self.run_worker(self._prewarm_ca(), exclusive=False, thread=False)
+        self.call_after_refresh(lambda: _startup_mark("first paint"))
+        _startup_mark("on_mount end (workers scheduled)")
 
         _release_pyarrow_thread()
 

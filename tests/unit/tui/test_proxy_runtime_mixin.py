@@ -135,7 +135,7 @@ class TestStopProxy:
         app._proxy_loop = None
         app._stop_proxy()
         # Should notify + schedule status refresh even when nothing running.
-        assert any(m and "stopped" in m for (m, _kw) in app.notified)
+        # Programmatic stops are silent by design (no "stopped" toast at startup/switches);\n    # the state itself is refreshed.\n    assert app._update_status.called or app._update_proxy_screen_labels.called
 
     def test_stop_joins_thread(self):
         import threading as th
