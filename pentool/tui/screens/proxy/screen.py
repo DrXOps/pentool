@@ -271,14 +271,14 @@ class ProxyScreen(
                         id="resize-table-detail",
                     )
                     with Horizontal(id="detail-area"):
-                        with Vertical(id="req-panel"):
+                        with Vertical(id="req-panel", classes="card"):
                             yield HttpView("Request", id="req-editor")
                         yield ResizeHandle(
                             "req-panel",
                             "resp-panel",
                             id="resize-req-resp",
                         )
-                        with Vertical(id="resp-panel"):
+                        with Vertical(id="resp-panel", classes="card"):
                             yield HttpView("Response", id="resp-viewer")
             yield InspectorPanel(id="inspector-panel")
 
@@ -307,14 +307,14 @@ class ProxyScreen(
                         id="resize-ws-table-detail",
                     )
                     with Horizontal(id="ws-detail-area"):
-                        with Vertical(id="ws-req-panel"):
+                        with Vertical(id="ws-req-panel", classes="card"):
                             yield HttpView("Request", id="ws-req-editor")
                         yield ResizeHandle(
                             "ws-req-panel",
                             "ws-resp-panel",
                             id="resize-ws-req-resp",
                         )
-                        with Vertical(id="ws-resp-panel"):
+                        with Vertical(id="ws-resp-panel", classes="card"):
                             yield HttpView("Response", id="ws-resp-viewer")
                 yield ResizeHandle(
                     "ws-detail-area",

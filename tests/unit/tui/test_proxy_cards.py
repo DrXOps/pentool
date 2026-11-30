@@ -152,8 +152,13 @@ def test_every_proxy_panel_block_is_a_card() -> None:
     ]
     for marker in expected:
         assert marker in source, f"a Proxy panel block lost its card class: {marker}"
-    # Inside the history card the panels are plain containers (a frame inside a
-    # frame would read as two cards stacked in one block).
-    for plain in ('id="req-panel")', 'id="resp-panel")', 'id="ws-req-panel")', 'id="ws-resp-panel")'):
-        assert plain in source, f"an inner panel should not be a card of its own: {plain}"
+    # Request and Response are separate framed blocks, like in Repeater (owner list #3):
+    # one frame for the whole details area read as a single undivided block.
+    for framed in (
+        'id="req-panel", classes="card")',
+        'id="resp-panel", classes="card")',
+        'id="ws-req-panel", classes="card")',
+        'id="ws-resp-panel", classes="card")',
+    ):
+        assert framed in source, f"request/response pane lost its own frame: {framed}"
     assert source.count('classes="card"') >= 4
