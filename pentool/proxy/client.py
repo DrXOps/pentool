@@ -108,8 +108,13 @@ class ProxyClient:
         )
         self._cmd_sock_path = cmd_sock
         self._evt_sock_path = evt_sock
-        self._cmd_sock = self._wait_socket(cmd_sock)
-        self._evt_sock = self._wait_socket(evt_sock)
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            cmd_future = pool.submit(self._wait_socket, cmd_sock)
+            evt_future = pool.submit(self._wait_socket, evt_sock)
+            self._cmd_sock = cmd_future.result()
+            self._evt_sock = evt_future.result()
         if self._cmd_sock is None:
             self.cleanup()
             raise RuntimeError("proxy daemon did not come up on its command socket")
@@ -168,8 +173,10 @@ class ProxyClient:
                 os.kill(target_pid, signal.SIGTERM)
                 import time as _time
 
-                for _ in range(50):
-                    _time.sleep(0.05)
+                for _ in range(75):
+                    _time.sleep(0.02)
+                    if self._port_is_free():
+                        break
                     try:
                         psutil.Process(target_pid)
                     except psutil.NoSuchProcess:
@@ -180,20 +187,22 @@ class ProxyClient:
             logger.debug("_kill_stale_daemon: %s", exc)
 
     def _wait_socket(self, path: str) -> socket.socket | None:
-        """Wait up to ~10s for `path` to appear and be connectable."""
+        """Wait for `path` to appear and be connectable (fast poll, 10 s worst case)."""
         deadline = 10.0
         waited = 0.0
         while waited < deadline:
             if os.path.exists(path):
                 try:
                     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    s.settimeout(2.0)
+                    s.settimeout(0.25)
                     s.connect(path)
                     return s
                 except OSError:
-                    time_sleep(0.1)
-            time_sleep(0.1)
-            waited += 0.1
+                    pass
+            # 20 ms: the daemon is usually ready in a few tens of milliseconds; sleeping a
+            # tenth of a second per attempt was pure added latency on every start.
+            time_sleep(0.02)
+            waited += 0.02
         return None
 
     def _start_reader(self) -> None:

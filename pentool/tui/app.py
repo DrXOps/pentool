@@ -827,7 +827,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         proxy_started = False
         try:
             if not (self._proxy and self._proxy.is_running):
-                self._start_proxy()
+                self._start_proxy(notify=False)  # automatic start: no toast
                 proxy_started = True
         except Exception:
             # The proxy did not come up — with --real traffic will not go through

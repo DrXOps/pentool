@@ -72,7 +72,23 @@ class ProxyRuntimeMixin:
                 return
             self._start_proxy()
 
-    def _start_proxy(self) -> None:
+    def _set_proxy_transition(self, state: str) -> None:
+        """Header/indicator "starting…" state (the owner's spinner request)."""
+        try:
+            screen = self.module_screen("proxy")  # type: ignore[attr-defined]
+            if screen is not None:
+                screen._proxy_transition = state
+                screen.refresh_header()
+        except Exception:
+            logger.debug("proxy: transition state not shown", exc_info=True)
+
+    def _start_proxy(self, *, notify: bool = False) -> None:
+        """Start the proxy.
+
+        ``notify=False`` is the automatic start (project seed / first launch): it must not
+        pop "Proxy started" — the header and the blinking indicator already say so, and the
+        "stopped → started" pair at startup read as an error.
+        """
         if self._proxy is None or self._proxy.is_running:  # type: ignore[attr-defined]
             return
         if not self._proxy_transition_lock.acquire(blocking=False):
@@ -80,15 +96,18 @@ class ProxyRuntimeMixin:
             return
         try:
             logger.info("APP: _start_proxy: starting proxy on %s:%d", self._proxy.host, self._proxy.port)
+            self._set_proxy_transition("starting")
+            set_activity("proxy", True)
 
             if self._engine() == "daemon":
-                self._start_proxy_daemon()
+                self._start_proxy_daemon(notify=notify)
             else:
-                self._start_proxy_memory()
+                self._start_proxy_memory(notify=notify)
+            self._set_proxy_transition("")
         finally:
             self._proxy_transition_lock.release()
 
-    def _start_proxy_daemon(self) -> None:
+    def _start_proxy_daemon(self, *, notify: bool = True) -> None:
         """Start daemon proxy (synchronous, events re-emitted to EventBus)."""
         try:
             self._proxy.start()  # type: ignore[attr-defined]
@@ -96,15 +115,16 @@ class ProxyRuntimeMixin:
             self._update_proxy_screen_labels()  # type: ignore[attr-defined]
             self._update_dashboard_proxy_status(True)  # type: ignore[attr-defined]
             set_activity("proxy", True)
-            self.notify(  # type: ignore[attr-defined]
-                f"● Proxy :{self._proxy.port}",
-                severity="success",  # type: ignore[attr-defined]
-            )
+            if notify:
+                self.notify(  # type: ignore[attr-defined]
+                    f"● Proxy :{self._proxy.port}",
+                    severity="success",  # type: ignore[attr-defined]
+                )
             logger.info("Proxy started on port %s (daemon engine)", self._proxy.port)  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001
             self.err(exc, "Proxy (daemon) failed to start")
 
-    def _start_proxy_memory(self) -> None:
+    def _start_proxy_memory(self, *, notify: bool = True) -> None:
         """Start the legacy in-memory ProxyServer on a daemon thread."""
 
         def _run_proxy_loop() -> None:
@@ -117,6 +137,7 @@ class ProxyRuntimeMixin:
                 loop.close()
                 self._proxy_loop = None  # type: ignore[attr-defined]
 
+        self._proxy_notify_on_start = notify  # type: ignore[attr-defined]
         self._proxy_thread = threading.Thread(  # type: ignore[attr-defined]
             target=_run_proxy_loop, daemon=True, name="proxy"
         )
@@ -130,11 +151,12 @@ class ProxyRuntimeMixin:
             self.call_from_thread(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
             self.call_from_thread(self._update_dashboard_proxy_status, True)  # type: ignore[attr-defined]
             self.call_from_thread(set_activity, "proxy", True)  # type: ignore[attr-defined]
-            self.call_from_thread(  # type: ignore[attr-defined]
-                self.notify,
-                f"● Proxy :{self._proxy.port}",
-                severity="success",  # type: ignore[attr-defined]
-            )
+            if getattr(self, "_proxy_notify_on_start", True):
+                self.call_from_thread(  # type: ignore[attr-defined]
+                    self.notify,
+                    f"● Proxy :{self._proxy.port}",
+                    severity="success",  # type: ignore[attr-defined]
+                )
             logger.info("Proxy started on port %s", self._proxy.port)
             async with self._proxy._server:  # type: ignore[attr-defined]
                 await self._proxy._server.serve_forever()  # type: ignore[attr-defined]

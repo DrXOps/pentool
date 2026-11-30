@@ -42,7 +42,7 @@ def _seeded_app(monkeypatch: pytest.MonkeyPatch, order: list[tuple[str, object]]
     app._pm = _RecordingProjectManager(order, fail=fail)  # type: ignore[assignment]
     monkeypatch.setattr(app, "_project_path_for_target", lambda url: "/tmp/new-project.db")
     monkeypatch.setattr(app, "post_message", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app, "_start_proxy", lambda: order.append(("proxy-start", None)))
+    monkeypatch.setattr(app, "_start_proxy", lambda *, notify=False: order.append(("proxy-start", notify)))
     monkeypatch.setattr(app, "_do_browser_fetch_sync", lambda urls: order.append(("fetch", tuple(urls))) or True)
     monkeypatch.setattr(
         "pentool.tui.mixins.auto_scope._force_scope_host",
