@@ -350,17 +350,24 @@ class ResizeHandle(Widget):
         return size.height if self._vertical else size.width
 
     def _adopt_row(self) -> None:
-        """Turn the row's panels into `fr` equal to cells after the first gesture."""
-        parent = self.parent
-        if parent is None or not self._fraction:
+        """Turn *the two panels this divider separates* into `fr` equal to cells.
+
+        Only the pair. The row may also hold fixed-size siblings — a one-row log line, an
+        action bar. Converting them to `fr` turned a one-row log into `1fr`, which squeezed
+        the panels on the first drag and read as "the whole app collapses".
+        """
+        if not self._fraction or self.parent is None:
             self._use_fraction = False
             return
-        panels = [child for child in parent.children if not isinstance(child, ResizeHandle)]
-        units = [child.styles.height if self._vertical else child.styles.width for child in panels]
-        all_fraction = bool(panels) and all(u is not None and u.unit is Unit.FRACTION for u in units)
-        self._use_fraction = all_fraction
-        if not all_fraction:
+        panels = self._panels()
+        if panels is None:
+            self._use_fraction = False
             return
+        units = [panel.styles.height if self._vertical else panel.styles.width for panel in panels]
+        if not all(unit is not None and unit.unit is Unit.FRACTION for unit in units):
+            self._use_fraction = False
+            return
+        self._use_fraction = True
         for panel in panels:
             self._set_size(panel, self._size_of(panel))
 

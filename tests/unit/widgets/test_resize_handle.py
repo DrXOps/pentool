@@ -244,27 +244,38 @@ class TestKeyboard:
 
 
 class TestFraction:
-    def test_adopt_row_converts_panels_to_fraction_cells(self) -> None:
+    def test_adopt_row_converts_only_the_divider_pair(self) -> None:
         h = _handle()
         left, right = _panel(20), _panel(20)
-        for panel in (left, right):
-            panel.styles.width = types.SimpleNamespace(unit=Unit.FRACTION, value=1.0)
-        parent = MagicMock()
-        parent.children = [left, right]
-        with patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)):
-            h._adopt_row()
+        log_row, _ = _panel(1), None
+        _with_panels(h, left, right)
+        try:
+            h._panel_patchers[1].stop()  # type: ignore[attr-defined]
+            parent = MagicMock()
+            parent.children = [left, right, log_row]
+            with patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)):
+                h._adopt_row()
+        finally:
+            for patcher in h._panel_patchers:  # type: ignore[attr-defined]
+                patcher.stop()
 
         assert left.styles.width == "20fr"
         assert right.styles.width == "20fr"
+        assert not isinstance(log_row.styles.height, str), (
+            "фиксированная строка лога не должна становиться fr — иначе всё схлопывается"
+        )
 
     def test_absolute_rows_keep_cells(self) -> None:
         h = _handle()
         left, right = _panel(20), _panel(20)
+        _with_panels(h, left, right)
+        # Absolute rows stay in cells: the helper sets `fr`, so override after it.
         for panel in (left, right):
             panel.styles.width = types.SimpleNamespace(unit=Unit.CELLS, value=20)
-        parent = MagicMock()
-        parent.children = [left, right]
-        with patch.object(ResizeHandle, "parent", new=property(lambda _self: parent)):
+        try:
             h._adopt_row()
+        finally:
+            for patcher in h._panel_patchers:  # type: ignore[attr-defined]
+                patcher.stop()
 
         assert h._use_fraction is False
