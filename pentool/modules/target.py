@@ -29,6 +29,10 @@ class SiteNode:
     last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     in_scope: bool = False
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    #: Who found this endpoint: "" — real traffic or the spider, "recon" — the AI
+    #: discovery screen. Sticky: once recon claimed a path, later traffic does not
+    #: erase the mark (the tree badges it either way).
+    source: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -39,6 +43,7 @@ class SiteNode:
             "request_count": self.request_count,
             "last_seen": self.last_seen.isoformat(),
             "in_scope": self.in_scope,
+            "source": self.source,
         }
 
     @classmethod
@@ -56,6 +61,7 @@ class SiteNode:
             request_count=d.get("request_count", 0),
             last_seen=ts,
             in_scope=bool(d.get("in_scope", False)),
+            source=str(d.get("source", "") or ""),
         )
 
 
@@ -93,6 +99,17 @@ class SiteMap(BaseSqliteStorage):
 
         await self._db.executescript(_SCHEMA)
         await self._db.commit()
+        # Projects created before 2026-12-01 have no `source` column; CREATE TABLE IF
+        # NOT EXISTS does not add columns to an existing table, so the upgrade is an
+        # explicit ALTER. It runs once per project and is a no-op afterwards.
+        try:
+            await self._db.execute("ALTER TABLE site_map ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+            await self._db.commit()
+            logger.debug("target: site_map.source added to an older project database")
+        except Exception as exc:  # noqa: BLE001 — expected after the first launch (duplicate column)
+            # "duplicate column name" on every launch after the first — expected, hence
+            # debug; anything else would be a broken schema and shows up on save/load.
+            logger.debug("target: site_map.source already present: %s", exc)
 
     @staticmethod
     def _norm_host(host: str) -> str:
@@ -114,7 +131,7 @@ class SiteMap(BaseSqliteStorage):
             pass
         return host
 
-    def add_request(self, req: "ParsedRequest", count: bool = True) -> None:
+    def add_request(self, req: "ParsedRequest", count: bool = True, source: str = "") -> None:
         """Add a discovered URL to the tree.
 
         Args:
@@ -125,6 +142,9 @@ class SiteMap(BaseSqliteStorage):
                 target does NOT inflate the node counter — that counter should
                 track real HTTP requests, not how many times the crawler re-found
                 an already-known page. Real proxy traffic always uses count=True.
+            source: who found it — `"recon"` for the AI discovery screen, `""` for
+                traffic and the spider. Sticky: a later visit does not clear the mark,
+                because "recon found this endpoint" stays true.
         """
         try:
             parsed = urlparse(req.url)
@@ -150,6 +170,8 @@ class SiteMap(BaseSqliteStorage):
             if count:
                 node.request_count += 1
             node.last_seen = now
+            if source:
+                node.source = source
         else:
             host_map[path] = SiteNode(
                 host=host_key,
@@ -158,6 +180,7 @@ class SiteMap(BaseSqliteStorage):
                 request_count=1,
                 last_seen=now,
                 in_scope=in_scope,
+                source=source,
             )
 
     def get_tree(self) -> dict[str, list[SiteNode]]:
@@ -241,13 +264,14 @@ class SiteMap(BaseSqliteStorage):
                 for path, node in paths.items():
                     await db.execute(
                         """
-                        INSERT INTO site_map (id, host, path, methods, request_count, last_seen, in_scope)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO site_map (id, host, path, methods, request_count, last_seen, in_scope, source)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(host, path) DO UPDATE SET
                             methods = excluded.methods,
                             request_count = excluded.request_count,
                             last_seen = excluded.last_seen,
-                            in_scope = excluded.in_scope
+                            in_scope = excluded.in_scope,
+                            source = excluded.source
                         """,
                         (
                             node.id,
@@ -257,6 +281,7 @@ class SiteMap(BaseSqliteStorage):
                             node.request_count,
                             node.last_seen.isoformat(),
                             1 if node.in_scope else 0,
+                            node.source,
                         ),
                     )
             # Save wildcard scope rules on the SAME persistent connection.
@@ -287,6 +312,9 @@ class SiteMap(BaseSqliteStorage):
                 rows = await cur.fetchall()
             self._nodes.clear()
             for row in rows:
+                # A project database from before the `source` column: the key is simply
+                # absent, and the node is a plain traffic/spider find.
+                keys = row.keys()
                 node = SiteNode(
                     id=row["id"],
                     host=row["host"],
@@ -295,6 +323,7 @@ class SiteMap(BaseSqliteStorage):
                     request_count=row["request_count"],
                     last_seen=datetime.fromisoformat(row["last_seen"]),
                     in_scope=bool(row["in_scope"]),
+                    source=str(row["source"] or "") if "source" in keys else "",
                 )
                 self._nodes.setdefault(node.host, {})[node.path] = node
                 if node.in_scope:

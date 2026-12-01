@@ -127,7 +127,10 @@ CREATE TABLE IF NOT EXISTS site_map (
     methods         TEXT    NOT NULL DEFAULT '[]',
     request_count   INTEGER NOT NULL DEFAULT 0,
     last_seen       TEXT    NOT NULL,
-    in_scope        INTEGER NOT NULL DEFAULT 0
+    in_scope        INTEGER NOT NULL DEFAULT 0,
+    -- Who found this endpoint: '' for real proxy traffic / spider, 'recon' for the
+    -- AI discovery screen. The tree shows a badge for recon finds and can filter them.
+    source          TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_site_map_host_path ON site_map (host, path);

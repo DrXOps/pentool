@@ -29,6 +29,7 @@ from pentool.core.events import (
     PassiveScanToggled,
     ProxyRequestCaptured,
     ProxyRequestCompleted,
+    ReconDiscovered,
     ScanFinished,
     ScanProgressEvent,
     ScanStarted,
@@ -603,6 +604,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # (proxy emits from its own thread, we bridge via call_from_thread)
         bus.subscribe(ProxyRequestCaptured, self._on_bus_proxy_captured)
         bus.subscribe(ProxyRequestCompleted, self._on_bus_proxy_completed)
+        # Recon finds an endpoint → the Target tree shows it (badge + filter) and the
+        # Dashboard feed reports it. The site map row is written by the publisher, so
+        # this only tells the UI: a headless run has no app and stays silent.
+        bus.subscribe(ReconDiscovered, self._on_bus_recon_discovered)
         logger.info("APP: EventBus subscribed")
 
         self._update_status()
@@ -2587,6 +2592,26 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     # ── EventBus handlers ──────────────────────────────────────────────────────
     # All handlers are called from the main event loop (via emit or
     # emit_threadsafe → call_soon_threadsafe), so query_one is safe.
+
+    def _on_bus_recon_discovered(self, event: ReconDiscovered) -> None:
+        """A recon-discovered endpoint → Target shows it, Dashboard reports it.
+
+        The site map row is already written by the publisher (the PRO runner), so this
+        handler is UI only: it marks the Target tree stale — the node may arrive while
+        the screen is unmounted, and it must be there when the user opens it — and puts
+        one line in the Dashboard feed.
+        """
+        try:
+            self.mark_screen_stale("target")
+        except Exception as exc:
+            logger.debug("bus: recon find did not mark Target stale: %s", exc)
+        try:
+            dashboard = self.require_module_screen("dashboard")
+            dashboard.log_activity(f"🧭 Recon found {event.method} {event.host}{event.path}", level="info")
+        except Exception as exc:
+            # The feed line is a courtesy: the tree is the data, and it is already
+            # updated. Losing the line is worth a debug entry, not a warning.
+            logger.debug("bus: recon find not shown on Dashboard: %s", exc)
 
     def _on_bus_finding_discovered(self, event: FindingDiscovered) -> None:
         """Finding from active or passive scanner → Dashboard."""

@@ -113,6 +113,25 @@ class SpiderFinished(AppEvent):
     endpoints_count: int = 0
 
 
+# ── Recon events ───────────────────────────────────────────────────────────────
+
+
+@dataclass
+class ReconDiscovered(AppEvent):
+    """The AI discovery screen verified a new endpoint and put it in the site map.
+
+    Published by the PRO Recon runner (duck-typed on the FREE side), consumed by the
+    app: the Target tree badges the node and a "recon only" filter can show nothing
+    else; the Dashboard feed reports the find. The site map itself is written by the
+    publisher — this event is about telling the UI, so a headless run stays quiet.
+    """
+
+    host: str = ""
+    path: str = ""
+    method: str = "GET"
+    source: str = "recon"
+
+
 # ── Intruder events ────────────────────────────────────────────────────────────
 
 

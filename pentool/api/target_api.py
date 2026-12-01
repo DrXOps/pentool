@@ -39,8 +39,9 @@ class TargetAPI(ExportableAPI):
         """Close the persistent SiteMap SQLite connection (on quit / project switch)."""
         await self._sitemap.close()
 
-    def add_request(self, req: "ParsedRequest", count: bool = True) -> None:
-        self._sitemap.add_request(req, count=count)
+    def add_request(self, req: "ParsedRequest", count: bool = True, source: str = "") -> None:
+        """Register a URL in the tree; `source="recon"` marks an AI-discovered endpoint."""
+        self._sitemap.add_request(req, count=count, source=source)
 
     def get_tree(self) -> dict[str, list[SiteNode]]:
         return self._sitemap.get_tree()
