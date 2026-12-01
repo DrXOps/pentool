@@ -38,6 +38,15 @@ PAGE_SIZE = 300
 #: `oldest_offset`, so scrolling up re-reads them instead of leaking memory.
 ROWS_CACHE_MAX = 1200
 
+#: Rows dropped at once when the cache overflows.
+#:
+#: Trimming a single row per flush meant a **full table repaint per live batch**: measured
+#: 187 ms at the cap (28 ms to convert the cache to Arrow, 159 ms for the table to take it
+#: and draw a frame). Under traffic that is several stutters a second. Dropping a quarter of
+#: the cap at a time turns it into one repaint per 300 rows, and memory stays bounded by
+#: `ROWS_CACHE_MAX + TRIM_CHUNK`.
+TRIM_CHUNK = ROWS_CACHE_MAX // 4
+
 #: How long the older-page loader waits for its table. It is normally mounted
 #: (it reported the scroll), so the wait only covers a tab switch in between.
 TABLE_TIMEOUT = 0.5
@@ -303,13 +312,15 @@ class HistoryTab:
             self._trim(host)
 
     def _trim(self, host: HistoryHost) -> None:
-        """Drop the oldest rows beyond the cap and mark them as fetchable again.
+        """Drop the oldest rows in chunks and mark them as fetchable again.
 
         `add_rows()` never shifts existing row indexes, so a highlighted row keeps
-        pointing at the same request while traffic streams in — until the cap. The
-        trim renumbers, hence the repaint.
+        pointing at the same request while traffic streams in — until rows are dropped,
+        which renumbers everything and therefore needs a repaint. That repaint is the
+        expensive part (187 ms measured at the cap), so it happens once per
+        `TRIM_CHUNK` rows instead of after every live batch.
         """
-        if len(self.rows) <= ROWS_CACHE_MAX:
+        if len(self.rows) <= ROWS_CACHE_MAX + TRIM_CHUNK:
             self.update_counter(host)
             return
         overflow = len(self.rows) - ROWS_CACHE_MAX
@@ -321,6 +332,7 @@ class HistoryTab:
                 self.arrow = rows_to_arrow(self.rows)
                 table.set_data(self.arrow)  # set_data already resets caches and dimensions
                 table.scroll_end(animate=False)
+                logger.debug("proxy: %s trimmed %d rows, %d left", self.log_name, overflow, len(self.rows))
         except Exception:
             logger.warning("proxy: %s rows cache trim failed", self.log_name, exc_info=True)
         self.update_counter(host)

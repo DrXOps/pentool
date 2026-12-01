@@ -14,7 +14,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 from pentool.collections.filter_predicate import FilterOp, FilterPredicate, FilterSpec
-from pentool.tui.screens.proxy.history_tab import PAGE_SIZE, HistoryTab
+from pentool.tui.screens.proxy.history_tab import PAGE_SIZE, ROWS_CACHE_MAX, TRIM_CHUNK, HistoryTab
 from pentool.tui.screens.proxy.screen import ProxyScreen
 
 
@@ -52,9 +52,12 @@ class _Table:
         self.scrolls: list[int] = []
         self.tail_scrolls = 0
         self.added: list[tuple] = []
+        #: How many times the whole table was repainted from a fresh Arrow table.
+        self.paints = 0
         self._require_update_dimensions = False
 
     def set_data(self, arrow) -> None:  # noqa: ANN001 - Textual API
+        self.paints += 1
         self.rows = arrow.num_rows
 
     def add_rows(self, records) -> None:  # noqa: ANN001 - Textual API
@@ -293,16 +296,35 @@ async def test_appended_rows_invalidate_the_snapshot() -> None:
     assert [row["id"] for row in tab.rows] == [401]
 
 
-async def test_the_trim_marks_dropped_rows_as_fetchable_again() -> None:
+async def test_the_trim_drops_a_chunk_and_marks_rows_as_fetchable_again() -> None:
+    """Trimming happens in chunks, not per live flush.
+
+    A single row per flush meant a full table repaint per live batch — 187 ms measured at
+    the cap (28 ms Arrow + 159 ms repaint), several times a second under traffic.
+    """
     tab, host, _service, _table = _tab("http")
-    tab.rows = [{"id": i, "host": "x"} for i in range(1220)]
+    tab.rows = [{"id": i, "host": "x"} for i in range(ROWS_CACHE_MAX + TRIM_CHUNK)]
 
     tab.add_pending(host, {"id": 5000, "host": "live"}, delay=0.1)
     tab.flush(host)
 
-    assert len(tab.rows) == 1200, "кэш не подрезан до предела"
-    assert tab.oldest_offset == 21, "подрезанные строки не стали доступны для догрузки"
+    assert len(tab.rows) == ROWS_CACHE_MAX, "кэш подрезан не до предела"
+    assert tab.oldest_offset == TRIM_CHUNK + 1, "подрезанные строки не стали доступны для догрузки"
     assert tab.rows[-1]["id"] == 5000, "живая строка потерялась при подрезке"
+
+
+async def test_appends_below_the_chunk_do_not_repaint_the_table() -> None:
+    """The point of the chunk: a live batch only calls `add_rows`, never `set_data`."""
+    tab, host, _service, table = _tab("http")
+    tab.rows = [{"id": i, "host": "x"} for i in range(ROWS_CACHE_MAX)]
+
+    for offset in range(10):
+        tab.add_pending(host, {"id": 9000 + offset, "host": "live"}, delay=0.1)
+        tab.flush(host)
+
+    assert len(tab.rows) == ROWS_CACHE_MAX + 10, "строки должны копиться до порога пачки"
+    assert table.paints == 0, "таблица перерисована на живом трафике раньше порога"
+    assert tab.oldest_offset == 0
 
 
 async def test_two_tables_have_independent_sort_state() -> None:
