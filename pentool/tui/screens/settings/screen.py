@@ -15,6 +15,7 @@ from textual.widgets import Button, Input, Static, Switch, TabbedContent, TabPan
 from pentool.core.error_guard import err
 from pentool.core.logging import get_logger
 from pentool.tui.markup import esc
+from pentool.tui.mixins.clipboard_paste import ClipboardPasteMixin
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.screens.settings.fields import (
     INTERFACE,
@@ -28,6 +29,7 @@ from pentool.tui.screens.settings.fields import (
 from pentool.tui.screens.settings.hotkeys import HotkeySettingsScreen
 from pentool.tui.widgets.nice_checkbox import NiceCheckbox as Checkbox
 from pentool.tui.widgets.option_cycler import OptionCycler
+from pentool.tui.widgets.paste_button import PasteButton
 from pentool.tui.widgets.static_tabs import remember_tab, remembered_pane
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
@@ -53,7 +55,7 @@ class UIMode(str, Enum):
     ADVANCED = "advanced"
 
 
-class SettingsScreen(ModuleScreen):
+class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     """Settings dialog: Interface / Proxy / Hotkeys / Project.
 
     Mounted as a regular screen-widget; opened via ContentSwitcher.
@@ -210,6 +212,7 @@ class SettingsScreen(ModuleScreen):
                             id="license-key-input",
                             compact=True,
                         )
+                        yield PasteButton("license-key-input")
                     with Horizontal(classes="license-buttons-row"):
                         yield ToolbarButton("Activate", "btn-license-activate")
                         yield ToolbarButton("Deactivate", "btn-license-deactivate")

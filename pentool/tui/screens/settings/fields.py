@@ -23,6 +23,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Checkbox, Input, Static
 
 from pentool.core.logging import get_logger
+from pentool.tui.widgets.paste_button import PasteButton
 
 logger = get_logger(__name__)
 
@@ -46,6 +47,9 @@ class FieldSpec:
     #: Text inside a checkbox when it differs from the row label.
     widget_label: str = ""
     placeholder: str = ""
+    #: Render a ⎘ button next to the input: the value is typed by pasting
+    #: (header name/value, licence key are copied from tickets and e-mails).
+    paste: bool = False
     #: `(label, value)` pairs for an `option` field (an OptionCycler).
     choices: tuple[tuple[str, str], ...] = ()
 
@@ -98,12 +102,16 @@ def render_field(spec: FieldSpec, cfg: Any) -> Any:
             compact=True,
             id=spec.widget_id,
         )
-    return Input(
+    field = Input(
         value="" if current is None else str(current),
         id=spec.widget_id,
         placeholder=spec.placeholder,
         compact=True,
     )
+    if not spec.paste:
+        return field
+    # A row with a paste button: the input keeps its id, the button knows where to paste.
+    return Horizontal(field, PasteButton(spec.widget_id), classes="paste-row")
 
 
 def render_rows(fields: Iterable[FieldSpec], cfg: Any) -> Iterator[Any]:
@@ -248,8 +256,15 @@ NETWORK = SectionSpec(
             label="Scan Marker Header",
             widget_label="Add custom header to all scan requests",
         ),
-        FieldSpec("scan_marker_name", "set-scan-marker-name", "text", label="Header Name", require_text=True),
-        FieldSpec("scan_marker_value", "set-scan-marker-value", "text", label="Header Value"),
+        FieldSpec(
+            "scan_marker_name",
+            "set-scan-marker-name",
+            "text",
+            label="Header Name",
+            require_text=True,
+            paste=True,
+        ),
+        FieldSpec("scan_marker_value", "set-scan-marker-value", "text", label="Header Value", paste=True),
     ),
 )
 
