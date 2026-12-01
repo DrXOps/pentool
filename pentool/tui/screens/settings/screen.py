@@ -246,7 +246,10 @@ class SettingsScreen(ModuleScreen):
 
             cfg = get_config()
             self.query_one("#set-proxy-host", Input).value = cfg.proxy_host
-            self.query_one("#set-proxy-port", Input).value = str(cfg.proxy_port)
+            # The port is a `NumberField` (bounded integer), not a text input.
+            from pentool.tui.widgets.number_field import NumberField
+
+            self.query_one("#set-proxy-port", NumberField).value = int(cfg.proxy_port)
         except Exception:
             # The field stays empty and Save then writes an empty string over the
             # saved host — so staying silent here costs more than it looks.

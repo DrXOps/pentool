@@ -85,6 +85,19 @@ def render_field(spec: FieldSpec, cfg: Any) -> Any:
         from pentool.tui.widgets.option_cycler import OptionCycler
 
         return OptionCycler(list(spec.choices), initial=str(current or ""), id=spec.widget_id)
+    if spec.kind == "int":
+        # A number with bounds is a `NumberField`: it owns the range (`minimum`/`maximum`)
+        # instead of a `coerce()` that silently rewrites what the user typed, and it can be
+        # stepped with ↑/↓, PgUp/PgDn and the wheel.
+        from pentool.tui.widgets.number_field import NumberField
+
+        return NumberField(
+            value=int(current or 0),
+            minimum=spec.minimum,
+            maximum=spec.maximum,
+            compact=True,
+            id=spec.widget_id,
+        )
     return Input(
         value="" if current is None else str(current),
         id=spec.widget_id,

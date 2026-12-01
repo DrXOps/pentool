@@ -210,6 +210,8 @@ class TestRendering:
         from textual.containers import Vertical
         from textual.widgets import Checkbox, Input
 
+        from pentool.tui.widgets.number_field import NumberField
+
         cfg = _cfg(proxy_port=9090, verify_ssl=True)
 
         class _RowsApp(App):
@@ -221,7 +223,7 @@ class TestRendering:
         app = _RowsApp()
         async with app.run_test():
             assert app.query_one("#set-proxy-host", Input).value == "127.0.0.1"
-            assert app.query_one("#set-proxy-port", Input).value == "9090"
+            assert app.query_one("#set-proxy-port", NumberField).value == 9090
             ssl = app.query_one("#set-verify-ssl", Checkbox)
             assert ssl.value is True
             assert str(ssl.label) == "Verify SSL certificates", "подпись чекбокса берётся из спека"
@@ -229,7 +231,9 @@ class TestRendering:
     async def test_render_field_covers_bool_int_text_and_option(self) -> None:
         from textual.app import App, ComposeResult
         from textual.containers import Vertical
-        from textual.widgets import Checkbox, Input
+        from textual.widgets import Checkbox
+
+        from pentool.tui.widgets.number_field import NumberField
 
         cfg = _cfg(panel_icons="emoji", request_timeout=42)
 
@@ -243,7 +247,7 @@ class TestRendering:
 
         app = _FieldsApp()
         async with app.run_test():
-            assert app.query_one("#set-req-timeout", Input).value == "42"
+            assert app.query_one("#set-req-timeout", NumberField).value == 42
             assert isinstance(app.query_one("#set-verify-ssl"), Checkbox)
             assert app.query_one("#set-panel-icons").value == "emoji"
 
@@ -257,6 +261,7 @@ class TestSettingsScreenMounts:
 
         from pentool.core.config import get_config
         from pentool.tui.screens.settings.screen import SettingsScreen
+        from pentool.tui.widgets.number_field import NumberField
 
         class _SettingsHost(App):
             def compose(self) -> ComposeResult:
@@ -268,8 +273,8 @@ class TestSettingsScreenMounts:
             await pilot.pause()
             screen = app.query_one(SettingsScreen)
             assert screen.query_one("#set-proxy-host", Input).value == cfg.proxy_host
-            assert screen.query_one("#set-proxy-port", Input).value == str(cfg.proxy_port)
-            assert screen.query_one("#set-autosave-interval", Input).value == str(cfg.auto_save_interval)
+            assert screen.query_one("#set-proxy-port", NumberField).value == cfg.proxy_port
+            assert screen.query_one("#set-autosave-interval", NumberField).value == cfg.auto_save_interval
             assert isinstance(screen.query_one("#set-verify-ssl", Checkbox), Checkbox)
             assert isinstance(screen.query_one("#set-send-crash-reports", Checkbox), Checkbox)
             assert screen.query_one("#set-panel-icons").value == (cfg.panel_icons or "unicode")

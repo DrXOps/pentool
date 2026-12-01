@@ -1,0 +1,52 @@
+/* NumberField: an input with a spinner column. Theme tokens only. */
+
+NumberField {
+    height: auto;
+    width: auto;
+}
+
+NumberField .nf-label {
+    height: 1;
+    color: $text-muted;
+}
+
+NumberField .nf-row {
+    height: 1;
+    width: auto;
+}
+
+NumberField .nf-input {
+    width: 10;
+    height: 1;
+    border: none;
+    padding: 0;
+}
+
+NumberField .nf-arrow {
+    width: 1;
+    height: 1;
+    color: $text-muted;
+    text-align: center;
+}
+
+NumberField .nf-arrow:hover {
+    color: $primary;
+    background: $surface-lighten-1;
+}
+
+NumberField .nf-arrow.-off {
+    color: $text-disabled;
+}
+
+/* One line high, no border: fits inside a settings row next to labels. */
+NumberField.-compact {
+    height: 1;
+}
+
+NumberField.-compact .nf-label {
+    display: none;
+}
+
+NumberField.-compact .nf-input {
+    width: 6;
+}
