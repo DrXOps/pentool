@@ -1,7 +1,8 @@
-"""Scanner tab header: two cards on one row — target+settings | statistics.
+"""Scanner tab header: one block on the left, two on the right.
 
-The owner's final layout: the target and its settings share one framed card, the live numbers
-get the second. The target field stays about three times shorter than the card.
+The owner's layout: the target and its settings share one framed card (left), and the right
+column holds the per-tab action box (Start/Stop/Export/Clear/Repeater/…) above the live
+numbers card. The target field stays about three times shorter than the card.
 """
 
 from __future__ import annotations
@@ -17,14 +18,25 @@ SCANNER_CSS = PRO_ROOT / "pentool" / "tui" / "screens" / "scanner" / "screen.tcs
 pytestmark = pytest.mark.skipif(not SCANNER.is_file(), reason="PRO tree not checked out")
 
 
-def test_two_cards_are_siblings_in_one_row() -> None:
+def test_the_row_is_settings_on_the_left_and_two_blocks_on_the_right() -> None:
     source = SCANNER.read_text(encoding="utf-8")
 
     assert "controls = Horizontal(" in source
-    assert "                settings,\n                stats," in source
+    assert "                settings,\n                right_column," in source
+    assert "right_column = Vertical(\n                actions_box,\n                stats," in source
     assert "target_box" not in source, "третьей карточки быть не должно"
     assert "body.mount(controls)" in source
     assert "body.mount(stats)" not in source
+
+
+def test_the_action_box_sits_above_the_stats_card() -> None:
+    """Owner: per-tab buttons in their own framed box over the statistics."""
+    source = SCANNER.read_text(encoding="utf-8")
+
+    assert 'classes="card scan-actions"' in source, "бокс действий должен быть в рамке"
+    assert 'id=f"scan-actions-{tab_id}"' in source
+    for verb in ("start", "stop", "repeater", "export", "clear", "passive", "fp", "new_tab", "close_tab"):
+        assert f'self._scan_button("{verb}"' in source, f"кнопка {verb} не в боксе вкладки"
 
 
 def test_target_lives_in_the_settings_card() -> None:
@@ -44,3 +56,4 @@ def test_the_css_keeps_the_target_input_short() -> None:
     assert ".scan-target-area" not in css
     assert ".tab-target-input {" in css and "width: 24;" in css
     assert ".tab-stats-area {" in css and "width: 1fr;" in css, "карточки должны быть равной ширины"
+    assert ".scan-actions {" in css and ".scan-actions-row {" in css, "бокс действий не описан в CSS"
