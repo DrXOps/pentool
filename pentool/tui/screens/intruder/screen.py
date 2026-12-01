@@ -37,7 +37,7 @@ from pentool.core.logging import get_logger
 from pentool.tui.dialogs.intruder_generate import GenerateDialog
 from pentool.tui.dialogs.intruder_input import InputDialog
 from pentool.tui.dialogs.intruder_smart_payloads import SmartPayloadsDialog
-from pentool.tui.header import HeaderAction, HeaderSpec
+from pentool.tui.header import HeaderSpec
 from pentool.tui.hotkeys.defaults import INTRUDER_BINDINGS
 from pentool.tui.markup import esc
 from pentool.tui.messages import SendToRepeater
@@ -153,6 +153,13 @@ class _TabId:
     BTN_ADD_MARKER = "btn-add-marker"
     BTN_CLEAR_MARKERS = "btn-clear-markers"
     BTN_MARK_PARAMS = "btn-mark-params"
+    # TAB ACTIONS (framed box above the payloads card)
+    ACTIONS_BOX = "actions-box"
+    ACTIONS_ROW = "actions-row"
+    BTN_TAB_START = "btn-tab-start"
+    BTN_TAB_STOP = "btn-tab-stop"
+    BTN_TAB_EXPORT = "btn-tab-export"
+    BTN_TAB_CLEAR = "btn-tab-clear"
     ATTACK_TYPE_DESC = "attack-type-desc"
     TEMPLATE_PANEL = "template-panel"
     POSITIONS_PANEL = "positions-panel"
@@ -384,6 +391,83 @@ class IntruderScreen(
         placeholder = Static("…", id=f"tab-placeholder-{tab_id}")
         return TabPane(state.name, placeholder, id=tab_id)
 
+    #: The tab's box (buttons carry these verbs in `data_action`).
+    TAB_ACTIONS = {
+        "start": "_header_start_or_resume",
+        "stop": "action_stop",
+        "export": "_export_csv",
+        "clear": "_clear_results",
+    }
+
+    def _tab_state(self, tab_id: str) -> _IntruderTabState | None:
+        try:
+            return self._tc_panel.get_state(tab_id)
+        except Exception:  # noqa: BLE001 — the panel may be mid-mount
+            logger.debug("intruder: state of tab %s not available yet", tab_id, exc_info=True)
+            return None
+
+    def _tab_button(
+        self,
+        action: str,
+        label: str,
+        tab_id: str,
+        kind: str,
+        *,
+        disabled: bool = False,
+    ) -> ToolbarButton:
+        """One button of the tab's action box; `data_action` carries the verb."""
+        button = ToolbarButton(
+            label,
+            self._wid(tab_id, kind),
+            classes="disabled" if disabled else "",
+        )
+        button.data_action = action
+        return button
+
+    @on(ToolbarButton.Pressed, ".intruder-actions ToolbarButton")
+    def _on_tab_action(self, event: ToolbarButton.Pressed) -> None:
+        event.stop()
+        self._dispatch_tab_action(event.button.data_action)
+        self._refresh_actions()
+
+    def _dispatch_tab_action(self, action: str) -> None:
+        method = self.TAB_ACTIONS.get(action)
+        handler = getattr(self, method, None) if method else None
+        if handler is None:
+            logger.warning("intruder: unknown tab action %r", action)
+            return
+        handler()
+
+    def _refresh_tab_actions(self) -> None:
+        """Start/Pause/Resume, Stop, Export and Clear follow the active tab's state."""
+        tab_id = self._active_tab_id
+        tab = self._active_tab
+        if not tab_id or tab is None:
+            return
+        running = bool(tab.running)
+        paused = bool(tab.paused)
+        done = tab.result_count
+        label = "▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start")
+        try:
+            start = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_START)}", ToolbarButton)
+            stop = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_STOP)}", ToolbarButton)
+            export = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_EXPORT)}", ToolbarButton)
+            clear = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_CLEAR)}", ToolbarButton)
+        except NoMatches as exc:
+            # The tab body is not built yet: the state lives in the tab state object and
+            # the box picks it up when it appears.
+            logger.debug("intruder: action box not ready: %s", exc)
+            return
+        start.label = label
+        stop.disabled = not running
+        export.disabled = not done
+        clear.disabled = not done
+
+    def _refresh_actions(self) -> None:
+        """Module strip (counters) + the active tab's box, in one call."""
+        self.refresh_header()
+        self._refresh_tab_actions()
+
     async def _mount_tab_body(self, tab_id: str, state: _IntruderTabState) -> None:
         """Assemble the full attack content inside the TabPane, step by step.
 
@@ -466,6 +550,31 @@ class IntruderScreen(
             id=self._wid(tab_id, _TabId.PAYLOADS_PANEL),
         )
 
+        # ── Tab actions (framed box above Payloads) ──────────────────────
+        # Owner rule: what acts on this tab lives with the tab, not in the module
+        # strip. Same shape as the Scanner's action box: one framed row.
+        tab = self._tab_state(tab_id)
+        running = bool(tab and tab.running)
+        paused = bool(tab and tab.paused)
+        done = tab.result_count if tab else 0
+        actions_box = Vertical(
+            Horizontal(
+                self._tab_button(
+                    "start",
+                    "▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start"),
+                    tab_id,
+                    _TabId.BTN_TAB_START,
+                ),
+                self._tab_button("stop", "■ Stop", tab_id, _TabId.BTN_TAB_STOP, disabled=not running),
+                self._tab_button("export", "⤓ Export CSV", tab_id, _TabId.BTN_TAB_EXPORT, disabled=not done),
+                self._tab_button("clear", "⌫ Clear results", tab_id, _TabId.BTN_TAB_CLEAR, disabled=not done),
+                id=self._wid(tab_id, _TabId.ACTIONS_ROW),
+                classes="intruder-actions-row",
+            ),
+            id=self._wid(tab_id, _TabId.ACTIONS_BOX),
+            classes="card intruder-actions",
+        )
+
         # ── Processing bar ──────────────────────────────────────────────
         proc = Horizontal(
             Label("Processing:", classes="proc-label"),
@@ -483,7 +592,13 @@ class IntruderScreen(
         # inside `body-right` and resizing it would change nothing.
         top_area = ResizableRow(
             template,
-            Vertical(pldiv, proc, id=self._wid(tab_id, _TabId.BODY_RIGHT), classes="intruder-body-right"),
+            Vertical(
+                actions_box,
+                pldiv,
+                proc,
+                id=self._wid(tab_id, _TabId.BODY_RIGHT),
+                classes="intruder-body-right",
+            ),
             id=self._wid(tab_id, _TabId.TOP_AREA),
             classes="intruder-top-area",
         )
@@ -682,7 +797,7 @@ class IntruderScreen(
             logger.debug("_sync_toolbar_from_tab: %s", exc)
         self._sync_limit_indicator(tab)
         # Start/Pause/Stop and the counters live in the module header now.
-        self.refresh_header()
+        self._refresh_actions()
 
     # ── Adaptive limits (PRO) ─────────────────────────────────────────────
 
@@ -752,7 +867,7 @@ class IntruderScreen(
         if isinstance(closed, _IntruderTabState) and (closed.running or closed.attack is not None):
             self._stop_tab_attack(closed)
             if self._active_tab is None:
-                self.refresh_header()
+                self._refresh_actions()
         state = self._active_tab
         if state:
             self._rebuild_table_data()
@@ -828,37 +943,19 @@ class IntruderScreen(
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
     def header_spec(self) -> HeaderSpec:
-        """Attack controls of the *active* tab, shown in the module header.
+        """The request counter — every attack control lives in the tab.
 
-        Two state buttons, as in the standard: Start (which turns into Pause
-        while the attack runs, and into Resume when it is paused) and Stop. Tab
-        add/remove sit on the left next to Export/Clear; formatting lives in each panel.
+        Owner rule (2026-12-01): Start/Pause/Stop, Export CSV and Clear results act on one
+        tab, so they sit in that tab's framed box above Payloads. The module strip keeps
+        what is not an action.
         """
         tab = self._active_tab
-        running = bool(tab and tab.running)
-        paused = bool(tab and tab.paused)
         done = tab.result_count if tab else 0
-
-        if running and not paused:
-            primary = HeaderAction("pause", "⏸ Pause", enabled=True)
-        elif paused:
-            primary = HeaderAction("start", "▶ Resume", enabled=True)
-        else:
-            primary = HeaderAction("start", "▶ Start", enabled=True)
-
         counters: tuple[str, ...] = (f"{done} req",) if done else ()
-        return HeaderSpec(
-            state=(primary, HeaderAction("stop", "■ Stop", enabled=running)),
-            counters=counters,
-            actions=(
-                HeaderAction("export", "⤓ Export CSV", enabled=bool(done)),
-                HeaderAction("clear", "⌫ Clear results", enabled=bool(done)),
-            ),
-            # No `⋯` menu: every control Intruder has fits in the row, and the
-            # only thing that used to hide there (Mark params) is available from
-            # the panel toolbar ("Auto §§").
-            more=(),
-        )
+        # Every attack control belongs to the tab (owner rule 2026-12-01): Start/Pause/Stop,
+        # Export and Clear sit in the tab's framed box above Payloads. The module strip
+        # keeps only what is not an action — the request counter.
+        return HeaderSpec(counters=counters)
 
     #: Header buttons (see `header_spec`) → methods that run them.
     ACTIONS = {

@@ -106,18 +106,21 @@ class TestDispatchTableHasWidgets:
     async def test_the_two_buttons_cb11bfd_dropped_are_back(self) -> None:
         """The exact regression: handlers without widgets for five weeks.
 
-        Both controls live in the module header now, so the check follows the
-        spec: an action the dispatch table knows must be offered by the header.
+        Both controls live in the tab's action box now (owner rule 2026-12-01): the
+        header was emptied of actions, so the check follows the box instead.
         """
         app = _App()
         async with app.run_test(size=(200, 60)) as pilot:
             await pilot.pause()
+            import inspect
+
             screen = pilot.app.query_one(IntruderScreen)
+            assert {"export", "clear"} <= set(screen.TAB_ACTIONS), screen.TAB_ACTIONS
+            body_src = inspect.getsource(IntruderScreen._mount_tab_body)
+            for kind in ("BTN_TAB_EXPORT", "BTN_TAB_CLEAR", "ACTIONS_BOX"):
+                assert f"_TabId.{kind}" in body_src, f"{kind} не создаётся в теле вкладки"
             spec = screen.header_spec()
-            offered = {item.action for item in (*spec.state, *spec.actions, *spec.more)}
-            missing = {"export", "clear"} - offered
-            assert not missing, f"header lost these actions: {sorted(missing)}"
-            assert {"export", "clear"} <= _HEADER_ACTIONS
+            assert not (*spec.state, *spec.actions, *spec.more), "в шапке снова появились действия"
 
     async def test_navigation_actions_live_in_the_control_row(self) -> None:
         """Tab add/remove sit next to the attack settings (owner's layout), not the header."""

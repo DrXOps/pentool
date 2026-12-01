@@ -1,3 +1,14 @@
+IntruderScreen .intruder-actions {
+    /* Per-tab actions: Start/Pause/Stop, Export CSV, Clear results — one framed row above
+       the payloads card (owner rule: tab actions live with the tab). */
+    height: 3;
+    padding: 0 1;
+    border: round $surface-lighten-2;
+}
+IntruderScreen .intruder-actions-row {
+    layout: horizontal;
+    height: 1;
+}
 IntruderScreen {
     layout: vertical;
 }

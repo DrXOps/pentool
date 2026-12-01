@@ -394,6 +394,7 @@ class TestIntruderTabContent:
         from pentool.tui.screens.intruder.screen import IntruderScreen
         from pentool.tui.widgets.intruder_results_table import IntruderResultsTable
         from pentool.tui.widgets.request_editor import HttpView
+        from pentool.tui.widgets.toolbar_button import ToolbarButton
 
         class _App(App):
             def compose(self) -> ComposeResult:
@@ -425,11 +426,25 @@ class TestIntruderTabContent:
                 pane.query_one(f"#detail-request-{tid}", HttpView)
                 pane.query_one(f"#detail-response-{tid}", HttpView)
 
-                # Payload toolbar in the tab. Start/Stop and Clear results are
-                # global (shared by all tabs); they are covered by
-                # test_intruder_toolbar_wiring.py.
+                # Payload toolbar in the tab.
                 pane.query_one(f"#btn-payload-set-{tid}")
                 pane.query_one(f"#btn-payload-add-{tid}")
+
+                # The tab's own action box (owner rule 2026-12-01): Start/Pause/Stop,
+                # Export and Clear are per-tab and sit in a framed box above Payloads.
+                box = pane.query_one(f"#actions-box-{tid}")
+                payloads = pane.query_one(f"#payloads-panel-{tid}")
+                labels = [b.label for b in box.query(ToolbarButton)]
+                assert any("Start" in label for label in labels), labels
+                assert any("Stop" in label for label in labels), labels
+                assert any("Export" in label for label in labels), labels
+                parent = box.parent
+                assert parent is not None
+                order = [child.id for child in parent.children]
+                assert order.index(f"actions-box-{tid}") < order.index(f"payloads-panel-{tid}"), (
+                    f"бокс действий не над блоком Payloads: {order}"
+                )
+                assert payloads is not None
 
         import asyncio
 

@@ -187,23 +187,25 @@ class TestTooltipsReachTheirButtons:
     """Every id in the tooltip tables must exist when the tooltip is applied."""
 
     async def test_start_and_stop_are_header_controls_not_tab_widgets(self) -> None:
-        """Start/Pause/Stop moved to the module header — no per-tab copies.
+        """Start/Pause/Stop live in the tab's action box, not in the module header.
 
-        They used to be a single `StartStopWidget` in the screen's toolbar; now
-        they are header state buttons driven by `header_spec()`, so the failure
-        mode this test guards against (a per-tab suffixed id that no tooltip
-        table can predict) is structurally impossible.
+        They used to be a single `StartStopWidget` shared by all tabs; the owner's rule
+        (2026-12-01) moved every attack control into the tab it acts on, so each tab owns
+        its buttons with a predictable `_TabId` suffix (tooltips can name them).
         """
+        from pentool.tui.widgets.toolbar_button import ToolbarButton
+
         app = _App()
         async with app.run_test(size=(200, 60)) as pilot:
             screen, panel = await _mounted(pilot)
             tab_id = panel.active_tab_id
 
-            assert not len(screen.query(f"#btn-start-{tab_id}")), "Start must not be a per-tab widget"
-            assert not len(screen.query("#btn-start")), "Start is a header button now, not a screen widget"
+            box = screen.query_one(f"#actions-box-{tab_id}")
+            verbs = {button.data_action for button in box.query(ToolbarButton)}
+            assert {"start", "stop"} <= verbs, f"бокс вкладки потерял управление атакой: {verbs}"
             spec = screen.header_spec()
-            offered = {item.action for item in spec.state}
-            assert {"start", "stop"} <= offered, f"header lost the attack controls: {sorted(offered)}"
+            offered = {item.action for item in (*spec.state, *spec.actions, *spec.more)}
+            assert not offered, f"в шапке снова появились действия: {sorted(offered)}"
 
     async def test_first_tab_gets_its_tooltips(self) -> None:
         """Applied after the body mounts, not from on_mount where it is empty."""

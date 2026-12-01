@@ -86,11 +86,18 @@ class TestIntruderButtons:
         assert '"intruder-control-row"' in src
         assert '"btn-intruder-new-tab"' in src
         assert '"btn-intruder-close-tab"' in src
-        # Start/Pause/Stop stay module-header buttons: declared in `header_spec()`.
+        # Start/Pause/Stop are per-tab buttons in the tab's framed action box
+        # (owner rule 2026-12-01): the header carries no actions at all.
         assert "StartStopWidget(" not in src
         spec_src = inspect.getsource(IntruderScreen.header_spec)
-        for action in ('"start"', '"pause"', '"stop"'):
-            assert action in spec_src, f"{action} is not offered by the Intruder header"
+        assert "HeaderAction" not in spec_src, "в шапке модуля снова появились действия"
+        from pentool.tui.screens.intruder.screen import _TabId
+
+        mount_src = inspect.getsource(IntruderScreen._mount_tab_body)
+        assert "_TabId.ACTIONS_BOX" in mount_src, "бокс действий не монтируется в вкладке"
+        for kind in ("BTN_TAB_START", "BTN_TAB_STOP", "BTN_TAB_EXPORT", "BTN_TAB_CLEAR"):
+            assert f"_TabId.{kind}" in mount_src, f"{kind} нет в боксе вкладки"
+        assert _TabId.BTN_TAB_START == "btn-tab-start"
         # Tab add/remove moved into the control row next to the settings (owner's layout),
         # so the header must NOT offer them any more.
         for moved in ('"new_tab"', '"close_tab"'):
@@ -118,15 +125,23 @@ class TestIntruderButtons:
         ):
             assert hasattr(IntruderScreen, name), f"{name} missing — the header cannot reach the attack"
 
-    def test_header_offers_attack_controls(self, mock_intruder_deps):
-        """Start/Pause/Stop are offered by the module header (not by a widget)."""
+    def test_the_tab_offers_attack_controls(self, mock_intruder_deps):
+        """Start/Pause/Stop live in the tab's framed box, not in the module header.
+
+        Owner rule (2026-12-01): an action that acts on one tab sits with that tab.
+        """
         import inspect
 
         from pentool.tui.screens.intruder.screen import IntruderScreen
 
-        spec_src = inspect.getsource(IntruderScreen.header_spec)
-        for action in ("start", "pause", "stop"):
-            assert f'"{action}"' in spec_src, f"header lost the {action} control"
+        actions_src = inspect.getsource(IntruderScreen._refresh_tab_actions)
+        for label in ("Resume", "Pause", "Start"):
+            assert label in actions_src, f"label {label} is not refreshed"
+        mount_src = inspect.getsource(IntruderScreen._mount_tab_body)
+        for verb in ("start", "stop", "export", "clear"):
+            assert f'"{verb}",' in mount_src, f"button {verb} is not in the tab box"
+        header_src = inspect.getsource(IntruderScreen.header_spec)
+        assert "HeaderAction" not in header_src, "the header offers actions again"
 
     def test_intruder_action_stop_resets_running(self, mock_intruder_deps):
         from pentool.tui.screens.intruder.screen import IntruderScreen
