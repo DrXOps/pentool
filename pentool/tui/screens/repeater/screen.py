@@ -195,28 +195,17 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
     def header_spec(self) -> HeaderSpec:
-        """One row of actions, in the order they are used.
+        """The module strip keeps only what is not per-request.
 
-        Send / Cancel / Follow first, then the tab pair, then the "send to
-        another module" group — no `⋯` menu, everything is one click. Repeater's
-        own tabs are *documents* (one per request), not module sub-sections, so
-        they stay in the TabbedContent.
+        Send / Cancel / Follow and "send to another module" act on **one** request, so
+        they live in that tab's own row (`_build_tab_ui`), not here — the rule agreed for
+        BUG-22: tab actions in the tab toolbar, module actions in the module strip, the
+        header shows state.
         """
-        sending = self._sending
         return HeaderSpec(
             actions=(
-                HeaderAction("send", "⚡ Send", enabled=not sending),
-                HeaderAction("cancel", "✖ Cancel", enabled=sending),
-                HeaderAction(
-                    "follow",
-                    "↪ Follow: ON" if self._follow_redirects else "↪ Follow: OFF",
-                    enabled=self._follow_redirects,
-                ),
                 HeaderAction("new_tab", "➕ Tab"),
                 HeaderAction("close_tab", "➖ Tab"),
-                HeaderAction("decoder", "→ Decoder"),
-                HeaderAction("comparer", "→ Comparer"),
-                HeaderAction("intruder", "→ Intruder"),
             ),
         )
 
@@ -422,6 +411,80 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
 
     # ── Tab bodies (built by the panel) ────────────────────────────────────────
 
+    #: Per-tab actions (buttons live in the tab's own row) → methods that run them.
+    TAB_ACTIONS = {
+        "send": "action_send",
+        "cancel": "action_cancel",
+        "follow": "action_toggle_follow",
+        "decoder": "_header_send_to_decoder",
+        "comparer": "_header_send_to_comparer",
+        "intruder": "_send_to_intruder",
+    }
+
+    def _tab_action_button(self, action: str, label: str, tab_id: str, **kwargs) -> ToolbarButton:
+        """One button of the tab's action row; `data_action` carries the verb."""
+        button = ToolbarButton(label, f"rep-act-{action}-{tab_id}", **kwargs)
+        button.data_action = action
+        return button
+
+    def _build_tab_actions(self, tab_id: str) -> Horizontal:
+        """The row of actions that belong to this request (one tab = one request)."""
+        return Horizontal(
+            self._tab_action_button("send", "⚡ Send", tab_id),
+            self._tab_action_button("cancel", "✖ Cancel", tab_id, classes="disabled"),
+            self._tab_action_button(
+                "follow",
+                f"↪ Follow: {'ON' if self._follow_redirects else 'OFF'}",
+                tab_id,
+            ),
+            self._tab_action_button("decoder", "→ Decoder", tab_id),
+            self._tab_action_button("comparer", "→ Comparer", tab_id),
+            self._tab_action_button("intruder", "→ Intruder", tab_id),
+            classes="tab-actions-row",
+            id=f"tab-actions-{tab_id}",
+        )
+
+    @on(ToolbarButton.Pressed, ".tab-actions-row ToolbarButton")
+    def _on_tab_action(self, event: ToolbarButton.Pressed) -> None:
+        action = event.button.data_action
+        method = self.TAB_ACTIONS.get(action)
+        handler = getattr(self, method, None) if method else None
+        if handler is None:
+            # A button without a handler is a dead control: the user clicks and nothing
+            # happens, so the mismatch has to be visible in the log.
+            logger.warning("repeater: tab action %r has no handler", action)
+            return
+        event.stop()
+        handler()
+
+    def _refresh_tab_actions(self) -> None:
+        """Send↔Cancel and the Follow label follow the screen's state, per tab."""
+        tab_id = self._active_tab_id
+        if not tab_id:
+            return
+        try:
+            send = self.query_one(f"#rep-act-send-{tab_id}", ToolbarButton)
+            cancel = self.query_one(f"#rep-act-cancel-{tab_id}", ToolbarButton)
+            follow = self.query_one(f"#rep-act-follow-{tab_id}", ToolbarButton)
+        except NoMatches as exc:
+            # The tab body is not built yet (or the tab just closed): the state is kept
+            # in `_sending`/`_follow_redirects` and the row picks it up when it appears.
+            logger.debug("repeater: tab action row not ready: %s", exc)
+            return
+        send.disabled = self._sending
+        cancel.disabled = not self._sending
+        follow.label = f"↪ Follow: {'ON' if self._follow_redirects else 'OFF'}"
+
+    def _refresh_actions(self) -> None:
+        """Module strip + the active tab's row, in one call (both read the same state)."""
+        self.refresh_header()
+        self._refresh_tab_actions()
+
+    def action_toggle_follow(self) -> None:
+        """Flip redirect-following for the request in this tab."""
+        self._follow_redirects = not self._follow_redirects
+        self._refresh_actions()
+
     def _build_tab_ui(self, state: _TabState, tab_id: str) -> TabPane:
         """Build one tab's whole body synchronously.
 
@@ -456,6 +519,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         # and a resize gesture there only stole the whole height from the editors (the screen
         # "collapsed" on the first drag).
         body = Vertical(
+            self._build_tab_actions(tab_id),
             row,
             Static("", classes="log-area", id=f"log-area-{tab_id}"),
             classes="tab-body",
@@ -945,7 +1009,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         self._set_status("Sending...")
         # Send/Cancel live in the header now: redraw instead of poking buttons
         # that are no longer in this screen's DOM.
-        self.refresh_header()
+        self._refresh_actions()
         self.run_worker(self._do_send(tab_id, raw), exclusive=False, name="repeater-send")
 
     def action_cancel(self) -> None:
@@ -954,7 +1018,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         self.workers.cancel_group(self, "repeater-send")
         self._sending = False
         self._set_status("Cancelled")
-        self.refresh_header()
+        self._refresh_actions()
 
     async def _do_send(self, tab_id: str, raw: str) -> None:
         repeater_api = self._get_api()
@@ -993,7 +1057,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
 
         self._set_status(f"[green]HTTP {resp.status}[/green] — {len(resp.body)} bytes — {elapsed_ms}ms")
         self._sending = False
-        self.refresh_header()
+        self._refresh_actions()
         self.notify_user(f"HTTP {resp.status} — {elapsed_ms}ms", timeout=2)
         await service.close()
 
@@ -1008,7 +1072,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             # (exactly what shows up in manual testing).
             self._sending = False
             # Send/Cancel are header buttons now: one redraw resets both.
-            self.refresh_header()
+            self._refresh_actions()
 
     def action_clear(self) -> None:
         tab_id = self._active_tab_id

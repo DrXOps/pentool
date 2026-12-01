@@ -1,3 +1,9 @@
+RepeaterScreen .tab-actions-row {
+    /* Per-tab actions: Send / Cancel / Follow / send-to-module live with their request,
+       the module strip keeps only the tab pair (BUG-22 rule). */
+    layout: horizontal;
+    height: 1;
+}
 RepeaterScreen {
     layout: vertical;
 }
