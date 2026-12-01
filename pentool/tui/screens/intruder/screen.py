@@ -447,7 +447,7 @@ class IntruderScreen(
         running = bool(tab.running)
         paused = bool(tab.paused)
         done = tab.result_count
-        label = "▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start")
+        label = "▶▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start")
         try:
             start = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_START)}", ToolbarButton)
             stop = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_TAB_STOP)}", ToolbarButton)
@@ -561,7 +561,7 @@ class IntruderScreen(
             Horizontal(
                 self._tab_button(
                     "start",
-                    "▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start"),
+                    "▶▶ Resume" if paused else ("⏸ Pause" if running else "▶ Start"),
                     tab_id,
                     _TabId.BTN_TAB_START,
                 ),

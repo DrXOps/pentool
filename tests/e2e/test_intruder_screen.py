@@ -1,6 +1,6 @@
 """E2E: IntruderScreen — the Start button label tells the truth about state.
 
-``#btn-start`` toggles "▶ Start" / "⏸ Pause" / "▶ Resume" as
+``#btn-start`` toggles "▶ Start" / "⏸ Pause" / "▶▶ Resume" as
 ``action_toggle_pause()`` and ``action_stop()`` run. The state these labels
 mirror lives on the active tab (``_IntruderTabState.running/.paused``), not on
 the screen: when Intruder became multi-tab, per-tab attack state moved into the
@@ -72,7 +72,7 @@ class TestIntruderScreen:
             assert btn.has_class("active") is True, "Stop-equivalent state must offer Start as the action"
 
     async def test_pause_resume_button_label_toggles(self) -> None:
-        """Pause → "▶ Resume", resume → "⏸ Pause", both reflected on the tab."""
+        """Pause → "▶▶ Resume", resume → "⏸ Pause", both reflected on the tab."""
         app = PentoolApp()
         app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
@@ -85,7 +85,7 @@ class TestIntruderScreen:
             screen.action_toggle_pause()
             await pilot.pause()
             assert tab is not None and tab.paused is True
-            assert btn.label == "▶ Resume"
+            assert btn.label == "▶▶ Resume"
 
             screen.action_toggle_pause()
             await pilot.pause()
@@ -95,7 +95,7 @@ class TestIntruderScreen:
     async def test_stop_resets_pause_label_even_when_paused(self) -> None:
         """Stopping while paused resets to "▶ Start".
 
-        Otherwise the next Start Attack would show "▶ Resume" left over from
+        Otherwise the next Start Attack would show "▶▶ Resume" left over from
         the stopped run.
         """
         app = PentoolApp()
@@ -107,7 +107,7 @@ class TestIntruderScreen:
 
             screen.action_toggle_pause()
             await pilot.pause()
-            assert btn.label == "▶ Resume"
+            assert btn.label == "▶▶ Resume"
 
             screen.action_stop()
             await pilot.pause()
