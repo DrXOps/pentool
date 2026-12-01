@@ -1,3 +1,15 @@
+IntruderScreen .intruder-progress-box {
+    /* Progress + Processing checkboxes: their own framed block under Payloads
+       (owner layout 2026-12-01). Height = frame 2 + title 1 + checkboxes 1 + bar 1. */
+    height: 6;
+    padding: 0 1;
+    border: round $surface-lighten-2;
+    layout: vertical;
+}
+IntruderScreen .intruder-progress-box .progress-row {
+    height: 1;
+    layout: horizontal;
+}
 IntruderScreen .intruder-actions {
     /* Per-tab actions: Start/Pause/Stop, Export CSV, Clear results — one framed row above
        the payloads card (owner rule: tab actions live with the tab). */

@@ -442,9 +442,20 @@ class TestIntruderTabContent:
                 assert parent is not None
                 order = [child.id for child in parent.children]
                 assert order.index(f"actions-box-{tid}") < order.index(f"payloads-panel-{tid}"), (
-                    f"бокс действий не над блоком Payloads: {order}"
+                    f"the action box is not above Payloads: {order}"
                 )
                 assert payloads is not None
+
+                # Progress + Processing live in their own framed block under Payloads
+                # (owner layout 2026-12-01), not above the results table.
+                progress_box = pane.query_one(f"#progress-box-{tid}")
+                assert order.index(f"payloads-panel-{tid}") < order.index(f"progress-box-{tid}"), (
+                    f"the progress box is not under Payloads: {order}"
+                )
+                progress_box.query_one(f"#attack-progress-{tid}")
+                progress_box.query_one(f"#progress-label-{tid}")
+                for checkbox in ("proc-url-encode", "proc-base64", "proc-html-encode", "proc-md5"):
+                    progress_box.query_one(f"#{checkbox}-{tid}")
 
         import asyncio
 

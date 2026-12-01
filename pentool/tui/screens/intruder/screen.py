@@ -155,6 +155,7 @@ class _TabId:
     BTN_MARK_PARAMS = "btn-mark-params"
     # TAB ACTIONS (framed box above the payloads card)
     ACTIONS_BOX = "actions-box"
+    PROGRESS_BOX = "progress-box"
     ACTIONS_ROW = "actions-row"
     BTN_TAB_START = "btn-tab-start"
     BTN_TAB_STOP = "btn-tab-stop"
@@ -586,29 +587,12 @@ class IntruderScreen(
             id=self._wid(tab_id, _TabId.PROCESSING_BAR),
         )
 
-        # ── Top area (template | payloads + processing) ──────────────────
-        # The wrapper places the divider itself; the panels stay direct children, which
-        # matters: the handle writes width into them, while `payloads-panel` is nested
-        # inside `body-right` and resizing it would change nothing.
-        top_area = ResizableRow(
-            template,
-            Vertical(
-                actions_box,
-                pldiv,
-                proc,
-                id=self._wid(tab_id, _TabId.BODY_RIGHT),
-                classes="intruder-body-right",
-            ),
-            id=self._wid(tab_id, _TabId.TOP_AREA),
-            classes="intruder-top-area",
-        )
-
-        # ── Results + progress ──────────────────────────────────────────
-        # The filter is ON TOP, above the table (as in the original layout a315ada:
-        # filter bar → progress → results-table → detail).
-        filter_bar = _IntruderFilterBar(id=self._wid(tab_id, _TabId.INTRUDER_FILTER_BAR))
-        results_col = Vertical(
-            filter_bar,
+        # ── Progress + processing (framed box under Payloads) ──────────
+        # Owner layout: the progress bar and the Processing checkboxes belong to the
+        # payloads side, not to the results table — one block with a frame under Payloads.
+        progress_box = Vertical(
+            Static("Progress", classes="section-title panel-title"),
+            proc,
             Horizontal(
                 ProgressBar(total=100, id=self._wid(tab_id, _TabId.ATTACK_PROGRESS), show_eta=False),
                 Static(
@@ -624,6 +608,33 @@ class IntruderScreen(
                 id=self._wid(tab_id, _TabId.PROGRESS_ROW),
                 classes="progress-row",
             ),
+            id=self._wid(tab_id, _TabId.PROGRESS_BOX),
+            classes="card intruder-progress-box",
+        )
+
+        # ── Top area (template | payloads + progress) ──────────────────
+        # The wrapper places the divider itself; the panels stay direct children, which
+        # matters: the handle writes width into them, while `payloads-panel` is nested
+        # inside `body-right` and resizing it would change nothing.
+        top_area = ResizableRow(
+            template,
+            Vertical(
+                actions_box,
+                pldiv,
+                progress_box,
+                id=self._wid(tab_id, _TabId.BODY_RIGHT),
+                classes="intruder-body-right",
+            ),
+            id=self._wid(tab_id, _TabId.TOP_AREA),
+            classes="intruder-top-area",
+        )
+
+        # ── Results + progress ──────────────────────────────────────────
+        # The filter is ON TOP, above the table (as in the original layout a315ada:
+        # filter bar → progress → results-table → detail).
+        filter_bar = _IntruderFilterBar(id=self._wid(tab_id, _TabId.INTRUDER_FILTER_BAR))
+        results_col = Vertical(
+            filter_bar,
             make_table(
                 _RESULTS_COL_NAMES,
                 table_id=self._wid(tab_id, _TabId.RESULTS_TABLE),
