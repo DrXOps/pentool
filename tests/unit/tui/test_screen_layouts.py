@@ -50,7 +50,11 @@ def _assert_layout(app: App, name: str) -> None:
         assert len(handles) == max(0, len(panels) - 1), (
             f"{name}: у {type(wrapper).__name__} {len(panels)} блоков и {len(handles)} линий"
         )
-        for panel in panels:
+        # A block hidden by its own CSS (`display: none`, e.g. the Scanner detail panel
+        # before a finding is selected) has a zero region by design — only blocks that
+        # are meant to be on screen must have a size.
+        visible = [panel for panel in panels if panel.display]
+        for panel in visible:
             assert panel.region.width > 0 and panel.region.height > 0, (
                 f"{name}: блок #{panel.id or type(panel).__name__} схлопнут в "
                 f"{panel.region.width}×{panel.region.height}"
@@ -58,6 +62,8 @@ def _assert_layout(app: App, name: str) -> None:
         for index, handle in enumerate(handles):
             left, right = panels[index], panels[index + 1]
             assert isinstance(handle, ResizeHandle)
+            if not (left.display and right.display):
+                continue
             if isinstance(wrapper, ResizableRow):
                 assert left.region.x < handle.region.x < right.region.x, (
                     f"{name}: линия не между блоками по X ({left.region.x}, {handle.region.x}, {right.region.x})"
@@ -80,3 +86,42 @@ async def test_migrated_screens_keep_their_layout() -> None:
             for _ in range(30):
                 await pilot.pause()
             _assert_layout(app, name)
+
+
+async def test_scanner_keeps_its_layout(monkeypatch) -> None:
+    """The PRO Scanner builds its tab body in three staged passes.
+
+    That is why it has its own test instead of a hotkey entry: the wrappers are mounted
+    empty and get their dividers from an explicit `_install_dividers()` call once the
+    children exist, so the whole chain (body → results → upper/detail) has to be checked
+    after the last pass, with the PRO licence in place.
+    """
+    import pentool.core.license
+    from pentool.core.license import LicenseInfo
+    from pentool.tui.app import PentoolApp
+
+    monkeypatch.setattr(
+        pentool.core.license,
+        "get_session_license",
+        lambda: LicenseInfo(valid=True, plan="pro", features=["scanner_pro"]),
+    )
+
+    app = PentoolApp()
+    app._skip_project_guard = True
+    async with app.run_test(size=(170, 46)) as pilot:
+        await pilot.pause()
+        app.action_switch_module("scanner")
+        screen = None
+        for _ in range(120):
+            await pilot.pause()
+            screen = app.module_screen("scanner")
+            if screen is not None and getattr(screen, "_active_tab_id", None) is not None:
+                break
+        assert screen is not None, "экран Scanner не смонтировался"
+
+        # The tab body is filled by three deferred passes; wait for the last one to land.
+        for _ in range(120):
+            await pilot.pause()
+            if any(w.panels for w in _wrappers(app)):
+                break
+        _assert_layout(app, "scanner")

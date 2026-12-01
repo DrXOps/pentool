@@ -18,10 +18,15 @@ What the wrapper guarantees:
 
 * **one handle between every pair of neighbours**, no more: a second mount pass finds
   the lines already in place and does nothing;
-* **starter proportions** come from `ratios` (given in `fr`, so they survive a window
-  resize); a panel with an explicit size is left alone — that size is a decision;
+* **starter proportions** come from `ratios` (`fr`, so they survive a window resize) and
+  are applied only when given: a panel sized `auto` keeps `auto`, and a panel with its own
+  size keeps it — that is a decision, not a gap;
 * **nested wrappers do not steal each other's handles**: `panels`/`handles` look only at
-  direct children.
+  direct children;
+* **staged mounting works too**: a wrapper mounted empty and filled later (the Scanner tab
+  body is built in three passes, because Textual needs a widget in the DOM before it can
+  mount into it) installs its dividers when `_install_dividers()` is called explicitly —
+  the call is idempotent, so the `on_mount` pass and the later one cannot double them.
 
 The resize *mechanism* stays in `ResizeHandle` (drag, quiet marker, `fraction` sizes,
 keyboard) — this module only decides where the lines go.
@@ -95,7 +100,15 @@ class _Resizable:
         )
 
     def _apply_ratio(self: Widget, panel: Widget, index: int) -> None:
-        """Give a panel without an explicit size its share from `ratios` (`1fr` default)."""
+        """Give a panel its share from `ratios`.
+
+        Nothing happens without explicit `ratios`: a panel sized `auto` (a settings row,
+        a status line) must keep `auto`, and rewriting it to `1fr` changes the layout the
+        screen's own `.tcss` describes. The wrapper places dividers; proportions are only
+        its business when the author asked for them.
+        """
+        if not self._ratios:
+            return
         ratio = self._ratios[index] if index < len(self._ratios) else 1.0
         if self._stacked:
             if _is_default_size(panel.styles.height):
