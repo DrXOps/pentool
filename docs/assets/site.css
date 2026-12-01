@@ -1,3 +1,14 @@
+/* One discreet line under the hero buttons: the public-beta notice. */
+.hero-note {
+  margin: 14px 0 0;
+  font-size: 0.86rem;
+  color: var(--muted, #8b93a1);
+}
+.hero-note a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 /* Pentool site — one stylesheet for every page.
  *
  * Rules of this file:

@@ -23,6 +23,8 @@ can start auditing immediately. No lag, no heavy setup.
 
 > ⚠️ **Use a modern terminal emulator.** Pentool's TUI relies on mouse support, true color, and modern rendering (built on the [Textual](https://github.com/Textualize/textual) framework). Legacy terminals (e.g. Windows `cmd.exe`) will render incorrectly. Recommended: **Windows Terminal**, **iTerm2** (macOS), **GNOME Terminal / Kitty / Alacritty / WezTerm** (Linux). On Windows, running inside **WSL** gives the best experience.
 
+> 🧪 **Public beta:** the core is stable, newer modules may change — [what works and what does not](https://pentool.pro/beta.html).
+
 ---
 
 ## 🎬 Overview

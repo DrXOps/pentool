@@ -93,6 +93,8 @@ PAGES = {
                 {"label": "Buy PRO", "href": "@pricing", "style": "primary"},
                 {"label": "Download free", "href": "#install", "style": "ghost"},
             ],
+            "note": "Beta: the core is stable, newer modules may change — ",
+            "note_link": "what works and what does not",
             "meta": ["Linux · macOS · Windows (WSL)", "Python 3.10+", "Core under AGPL-3.0"],
         },
         "sections": [
@@ -582,6 +584,60 @@ PAGES = {
                             },
                         ],
                     },
+                ],
+            },
+        ],
+    },
+    "beta": {
+        "title": "Pentool — Beta: what is stable",
+        "description": (
+            "Pentool ships while it is still moving: the core is stable, the newer PRO modules change between releases. This page says which is which and how to report a problem."
+        ),
+        "intro": {
+            "title": "Public beta",
+            "note": "Updated 1 December 2026",
+            "lead": "Pentool is built in the open and released while it is still changing. The core has been used on real assessments; the newer modules are still being tuned and may behave unexpectedly between releases.",
+        },
+        "sections": [
+            {
+                "id": "stable",
+                "title": "What is stable",
+                "blocks": [
+                    {
+                        "t": "list",
+                        "items": [
+                            "Proxy: interception, HTTP and WebSocket history, scope, filters",
+                            "Repeater: request tabs, diff, sending a request to other modules",
+                            "Target: site map, scope, crawling",
+                            "Utils: Comparer, Decoder, Sequencer",
+                            "Projects: saving and restoring, one database per project",
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "beta",
+                "title": "What may change",
+                "blocks": [
+                    {
+                        "t": "list",
+                        "items": [
+                            "Scanner (PRO): checks, priorities and report shapes are still being tuned",
+                            "Recon (PRO): depends on third-party services and their rate limits, so a run can be incomplete",
+                            "Intruder: attack modes and payload sources are the newest part",
+                            "AI features: off by default; their output is a hint, never a verdict",
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "report",
+                "title": "Reporting a problem",
+                "blocks": [
+                    {
+                        "t": "p",
+                        "text": 'Write to <a href="mailto:support@pentool.pro">support@pentool.pro</a> with the version, the module and what you did. Crash reports are off by default and can be enabled in Settings → Privacy.',
+                    }
                 ],
             },
         ],

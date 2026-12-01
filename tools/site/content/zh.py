@@ -90,6 +90,8 @@ PAGES = {
                 {"label": "购买 PRO", "href": "@pricing", "style": "primary"},
                 {"label": "免费下载", "href": "#install", "style": "ghost"},
             ],
+            "note": "测试版：核心稳定，较新的模块仍在变化 — ",
+            "note_link": "哪些可用，哪些还不稳定",
             "meta": ["Linux · macOS · Windows (WSL)", "Python 3.10+", "核心采用 AGPL-3.0"],
         },
         "sections": [
@@ -553,6 +555,60 @@ PAGES = {
                             },
                         ],
                     },
+                ],
+            },
+        ],
+    },
+    "beta": {
+        "title": "Pentool — 测试版：哪些功能稳定",
+        "description": (
+            "Pentool 仍在快速变化中发布：核心稳定，较新的 PRO 模块在版本之间会变化。本页说明哪些是稳定的，以及如何反馈问题。"
+        ),
+        "intro": {
+            "title": "公开测试版",
+            "note": "更新于 2026 年 12 月 1 日",
+            "lead": "Pentool 在公开开发中发布。核心功能已在真实项目中使用；较新的模块仍在调整，版本之间可能出现意外行为。",
+        },
+        "sections": [
+            {
+                "id": "stable",
+                "title": "稳定功能",
+                "blocks": [
+                    {
+                        "t": "list",
+                        "items": [
+                            "Proxy：拦截、HTTP 与 WebSocket 历史、scope、过滤器",
+                            "Repeater：请求标签页、对比、把请求发送到其他模块",
+                            "Target：站点地图、scope、爬取",
+                            "Utils：Comparer、Decoder、Sequencer",
+                            "项目：保存与恢复，每个项目一个数据库",
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "beta",
+                "title": "可能变化的功能",
+                "blocks": [
+                    {
+                        "t": "list",
+                        "items": [
+                            "扫描器（PRO）：检查项、优先级和报告格式仍在调整",
+                            "Recon（PRO）：依赖第三方服务及其限速，单次运行可能不完整",
+                            "Intruder：攻击模式与载荷来源是最新的部分",
+                            "AI 功能：默认关闭；其输出只是提示，不是结论",
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "report",
+                "title": "反馈问题",
+                "blocks": [
+                    {
+                        "t": "p",
+                        "text": '请写信至 <a href="mailto:support@pentool.pro">support@pentool.pro</a>，说明版本、模块和你做了什么。崩溃报告默认关闭，可在 Settings → Privacy 中开启。',
+                    }
                 ],
             },
         ],

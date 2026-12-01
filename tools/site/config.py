@@ -79,6 +79,8 @@ PAGES: dict[str, str] = {
     "pricing": "{prefix}pricing.html",
     "privacy": "{prefix}privacy.html",
     "terms": "{prefix}terms.html",
+    #: Public-beta notice: linked from one line on the index, not from the nav.
+    "beta": "{prefix}beta.html",
     "success": "{prefix}payment/success.html",
     "fail": "{prefix}payment/fail.html",
 }

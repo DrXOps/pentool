@@ -474,12 +474,19 @@ def _render_intro(intro: dict[str, Any], lang: str) -> str:
 def _render_hero(hero: dict[str, Any], lang: str) -> str:
     meta = "".join(f"<li>{item}</li>" for item in hero.get("meta", []))
     meta_html = f'<ul class="hero-meta">{meta}</ul>' if meta else ""
+    note_html = ""
+    if hero.get("note"):
+        link = hero.get("note_link")
+        href = _href_attr(hero.get("note_href", "@beta"), lang) if link else ""
+        anchor = f" <a {href}>{link}</a>" if link else ""
+        note_html = f'<p class="hero-note">{hero["note"].strip()}{anchor}</p>'
+
     kicker = f'<p class="eyebrow">{hero["kicker"]}</p>' if hero.get("kicker") else ""
     return (
         '<section class="hero"><div class="wrap">'
         f'{kicker}<h1 class="hero-title">{hero["h1"]}</h1>'
         f'<p class="hero-lead">{hero["lead"]}</p>'
-        f"{render_buttons(hero['buttons'], lang, center=True)}{meta_html}"
+        f"{render_buttons(hero['buttons'], lang, center=True)}{note_html}{meta_html}"
         "</div></section>"
     )
 
