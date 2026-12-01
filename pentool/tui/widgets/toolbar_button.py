@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from rich.cells import cell_len
 from textual.message import Message
 from textual.widgets import Static
 
@@ -54,6 +55,9 @@ class ToolbarButton(Static):
         super().__init__(label, id=btn_id, classes=classes)
         self._label = label
         self._disabled = "disabled" in classes.split()
+        #: Current label while the tick shows, and whether the tick is on screen.
+        self._label_before = label
+        self._feedback_active = False
         self._apply_variant(variant)
         if tooltip:
             self.tooltip = tooltip
@@ -78,6 +82,10 @@ class ToolbarButton(Static):
 
     @label.setter
     def label(self, value: str) -> None:
+        if self._feedback_active and value != self._label:
+            # Start -> Pause, "AI: ON" -> "AI: OFF": the screen's new text must survive
+            # the tick, so the feedback ends here instead of restoring the old label.
+            self._cancel_press_feedback()
         self._label = value
         self.update(value)
 
@@ -103,26 +111,38 @@ class ToolbarButton(Static):
         if not self._disabled:
             self.post_message(self.Pressed(self))
 
-    # ── press animation ────────────────────────────────────────────────────────
+    # ── press feedback ─────────────────────────────────────────────────────────
 
-    #: How long the button stays visually "pressed". Short enough to read as feedback
-    #: on the click itself, long enough to survive a slow frame.
-    PRESS_FEEDBACK = 0.15
+    #: How long the confirmation tick stays on the button. A colour flash of 150 ms was
+    #: reported as "nothing" — a changed label is read even at a glance.
+    PRESS_FEEDBACK = 0.4
+
+    #: What the button shows instead of its label right after a click.
+    PRESS_TICK = "✓"
 
     def on_mouse_down(self) -> None:
-        """Flash on mouse-down: the feedback must come with the click, not after it.
+        """Show the tick on mouse-down: the feedback belongs to the click, not after it.
 
         The removal timer is armed only **after the next frame**, not here. A click
         handler can block the event loop for a while — copying to the clipboard spawns a
         subprocess (clip.exe / PowerShell), which easily takes 100–300 ms — and a timer
-        armed now would fire and clear the class before anything was painted: the user
-        sees no feedback at all. `call_after_refresh` guarantees the flash was on screen
-        at least once before its countdown starts.
+        armed now would restore the label before the tick was ever painted: the user sees
+        no feedback at all. `call_after_refresh` guarantees the tick was on screen at
+        least once before its countdown starts.
         """
         if self._disabled:
             return
+        self._start_press_feedback()
+
+    def _start_press_feedback(self) -> None:
         self._stop_press_timer()
-        self.add_class("-pressed")
+        if not self._feedback_active:
+            self._label_before = self._label
+        self._feedback_active = True
+        self.add_class("-confirmed")
+        # Same cell width as the label: a one-cell tick would shift the whole toolbar row.
+        width = max(1, cell_len(self._label_before))
+        self._write_label(self.PRESS_TICK.center(width))
         self.call_after_refresh(self._arm_press_timer)
 
     def _arm_press_timer(self) -> None:
@@ -130,14 +150,32 @@ class ToolbarButton(Static):
         self._press_timer = self.set_timer(self.PRESS_FEEDBACK, self._end_press_feedback)
 
     def _end_press_feedback(self) -> None:
+        """Put the real label back (unless the screen already replaced the tick)."""
         self._press_timer = None
-        self.remove_class("-pressed")
+        if not self._feedback_active:
+            return
+        self._feedback_active = False
+        self.remove_class("-confirmed")
+        self._write_label(self._label_before)
+
+    def _cancel_press_feedback(self) -> None:
+        """A screen changed the label mid-feedback: its text wins, no restore afterwards."""
+        self._stop_press_timer()
+        if not self._feedback_active:
+            return
+        self._feedback_active = False
+        self.remove_class("-confirmed")
 
     def _stop_press_timer(self) -> None:
-        """A second click restarts the flash instead of stacking timers."""
+        """A second click restarts the tick instead of stacking timers."""
         timer = getattr(self, "_press_timer", None)
         if timer is not None:
             stop = getattr(timer, "stop", None)
             if callable(stop):
                 stop()
             self._press_timer = None
+
+    def _write_label(self, value: str) -> None:
+        """Set the text without going through the setter (the feedback owns it)."""
+        self._label = value
+        self.update(value)

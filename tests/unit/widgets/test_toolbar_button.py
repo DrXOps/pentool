@@ -188,31 +188,30 @@ class TestToolbarButtonClasses:
 
 
 class TestPressFeedback:
-    """A click must look like a click: the button flips colour for a moment.
+    """A click must look like a click: the label turns into a ✓ for a moment.
 
-    The owner's complaint about these buttons was the missing press animation — the
-    colours and the flat shape were right. The first version of this feature was
-    invisible in the live app even though the class was added: the countdown started on
-    mouse-down, and a click handler that blocks the loop (copying to the clipboard spawns
-    a subprocess, 100–300 ms) let the timer clear the class before anything was painted.
-    That is why the countdown is armed only after a frame, and why these tests check the
-    painted style, not just the class name.
+    Two owner reports shaped this. First, the buttons had no feedback at all. Then a
+    colour flash of 150 ms was "nothing" — a changed label is read at a glance, a subtle
+    background shift is not. And a flash armed synchronously was invisible in the live
+    app, because a click handler that blocks the loop (copying to the clipboard spawns a
+    subprocess, 100–300 ms) let the timer clear it before a single frame was painted;
+    that is why the countdown starts only after a frame.
     """
 
-    async def _run_app(self, pilot, monkeypatch, *, classes: str = "", feedback: float = 0.6):
+    @staticmethod
+    def _make_app() -> tuple:
         from textual.app import App, ComposeResult
-
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", feedback)
 
         class _App(App):
             def compose(self) -> ComposeResult:
-                yield ToolbarButton("Copy", "btn-copy", classes=classes)
+                yield ToolbarButton("Copy", "btn-copy")
 
-        app = _App()
-        return app
+        return _App()
 
-    async def test_a_click_flashes_and_returns(self, monkeypatch) -> None:
-        app = await self._run_app(None, monkeypatch)
+    async def test_a_click_shows_the_tick_and_restores_the_label(self, monkeypatch) -> None:
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
+        app = self._make_app()
+
         async with app.run_test() as pilot:
             await pilot.pause()
             button = app.query_one("#btn-copy", ToolbarButton)
@@ -220,44 +219,75 @@ class TestPressFeedback:
             await pilot.mouse_down(button)
             await pilot.pause()
 
-            assert button.has_class("-pressed"), "нажатие не дало вспышки"
+            assert "✓" in button.label, f"вспышка не показала галочку: {button.label!r}"
+            assert button.has_class("-confirmed")
 
             for _ in range(80):
                 await pilot.pause(0.05)
-                if not button.has_class("-pressed"):
+                if button.label.strip() == "Copy":
                     break
-            assert not button.has_class("-pressed"), "вспышка не снялась по таймеру"
+            assert button.label == "Copy", "подпись не вернулась после галочки"
+            assert not button.has_class("-confirmed")
             await pilot.mouse_up(button)
 
-    async def test_the_flash_actually_paints(self, monkeypatch) -> None:
-        """A class that no rule colours would look exactly like "no animation"."""
-        app = await self._run_app(None, monkeypatch)
+    async def test_the_tick_keeps_the_label_width(self, monkeypatch) -> None:
+        """A one-cell ✓ would shift every button after it in the toolbar row."""
+        from rich.cells import cell_len
+
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
+        app = self._make_app()
+
         async with app.run_test() as pilot:
             await pilot.pause()
             button = app.query_one("#btn-copy", ToolbarButton)
-            idle_background = button.styles.background
+            before = cell_len(button.label)
 
             await pilot.mouse_down(button)
             await pilot.pause()
 
-            assert button.styles.background != idle_background, (
-                "вспышка есть в классах, но не в стилях: правило не применяется"
-            )
+            assert cell_len(button.label) == before, "галочка изменила ширину кнопки"
             await pilot.mouse_up(button)
 
-    async def test_a_disabled_button_does_not_flash(self, monkeypatch) -> None:
-        app = await self._run_app(None, monkeypatch, classes="disabled")
+    async def test_a_screen_label_change_wins_over_the_tick(self, monkeypatch) -> None:
+        """Start → Pause during the feedback must not be reverted to "Start"."""
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 5.0)
+        app = self._make_app()
+
         async with app.run_test() as pilot:
             await pilot.pause()
             button = app.query_one("#btn-copy", ToolbarButton)
 
-            await pilot.click("#btn-copy")
+            await pilot.mouse_down(button)
+            await pilot.pause()
+            assert "✓" in button.label
+
+            button.label = "Pause"  # what a Start button does on click
+            await pilot.pause()
+            assert button.label == "Pause"
+            assert not button.has_class("-confirmed")
+            await pilot.mouse_up(button)
+
+    async def test_a_disabled_button_shows_no_tick(self, monkeypatch) -> None:
+        from textual.app import App, ComposeResult
+
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield ToolbarButton("Stop", "btn-stop", classes="disabled")
+
+        app = _App()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            button = app.query_one("#btn-stop", ToolbarButton)
+
+            await pilot.click("#btn-stop")
             await pilot.pause()
 
-            assert not button.has_class("-pressed"), "недоступная кнопка вспыхнула"
+            assert button.label == "Stop", "недоступная кнопка показала галочку"
 
     async def test_the_pressed_message_still_fires_once(self) -> None:
-        """The animation must not swallow the click the screens rely on."""
+        """The feedback must not swallow the click the screens rely on."""
         from textual.app import App, ComposeResult
 
         pressed: list[str] = []
