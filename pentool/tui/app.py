@@ -2756,10 +2756,11 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             bus.unsubscribe_all(self._on_bus_passive_toggled)
             bus.unsubscribe_all(self._on_bus_proxy_captured)
             bus.unsubscribe_all(self._on_bus_proxy_completed)
+            bus.unsubscribe_all(self._on_bus_recon_discovered)
         except Exception:
             # Not unsubscribed — the dead App keeps receiving bus events. The
             # process is force-terminated anyway, but a full trace is still needed:
-            # a single line cannot show which of the seven subscriptions survived.
+            # a single line cannot show which of the subscriptions survived.
             logger.exception("APP: EventBus unsubscribe on quit failed")
         # Stop proxy — reuse the same robust path as manual stop, but the
         # async variant so Ctrl+Q does NOT freeze the TUI renderer, and with

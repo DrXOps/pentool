@@ -152,8 +152,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         #: without notice), so a single seeded host is never lost.
         self._sitemap_dirty: bool = False
         self._sitemap_save_timer = None
-        #: "recon only" filter: show what the AI discovery screen found and nothing else.
-        self._recon_only: bool = False
 
     #: Header buttons (see `header_spec`) → methods that run them.
     ACTIONS = {
@@ -164,7 +162,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         "crawl_host": "action_crawl_selected_host",
         "clear": "action_clear",
         "export": "action_export_json",
-        "recon_only": "action_toggle_recon_only",
         "recon": "_header_open_recon",
         "ai": "_toggle_use_ai",
     }
@@ -186,7 +183,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
 
         ai_on = bool(getattr(get_config(), "ai_enabled", False))
         ai_label = f"🤖 AI: {'ON' if self._use_ai else 'OFF'}"
-        recon_label = f"🛰 Recon: {'ON' if self._recon_only else 'OFF'}"
         return HeaderSpec(
             actions=(
                 HeaderAction("add_scope", "★ Add to Scope"),
@@ -197,7 +193,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 HeaderAction("crawl_host", "🕷 Crawl Host"),
                 HeaderAction("export", "📄 Export JSON"),
                 HeaderAction("recon", "🧭 Recon"),
-                HeaderAction("recon_only", recon_label),
                 HeaderAction("clear", "🗑 Clear"),
             ),
         )
@@ -416,17 +411,10 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         tree.clear()
         root = tree.root
         total_hosts = len(tree_data)
-        scope_note = " — Recon only" if self._recon_only else ""
-        root.label = f"Site Map ({total_hosts} hosts){scope_note}"
+        root.label = f"Site Map ({total_hosts} hosts)"
 
         api = self._get_api()
         for host, nodes in tree_data.items():
-            if self._recon_only:
-                # Hosts without a single recon find would otherwise show up as empty
-                # branches — "the filter does nothing" from the user's side.
-                nodes = [node for node in nodes if getattr(node, "source", "") == "recon"]
-                if not nodes:
-                    continue
             total_reqs = sum(n.request_count for n in nodes)
             in_scope = api.sitemap.is_in_scope(host)
             if in_scope:
@@ -468,8 +456,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         A node found by Recon carries a 🛰 badge and is hidden when the "recon only"
         filter is on and the node was not found by recon.
         """
-        if self._recon_only and getattr(node, "source", "") != "recon":
-            return
         raw = node.path or "/"
         segments = [seg for seg in raw.split("/") if seg != ""] or ["/"]
 
@@ -817,22 +803,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         except Exception as exc:
             logger.error("TECHDETECT: error for %s: %s", host, exc, exc_info=True)
             self.notify_user(f"⚠️ TechDetect error for {host}: {exc}", timeout=5)
-
-    def action_toggle_recon_only(self) -> None:
-        """Show only the endpoints Recon found (or everything again).
-
-        The filter rebuilds the tree from the same site map: it is a view, not a
-        destructive filter, so toggling it off brings every node straight back.
-        """
-        self._recon_only = not self._recon_only
-        try:
-            self._refresh_tree()
-        except Exception as exc:
-            # The tree keeps the previous view while the header says otherwise —
-            # exactly the "button does nothing" complaint, so the reason is logged.
-            logger.warning("target: recon-only filter not applied: %s", exc, exc_info=True)
-        label = "only Recon finds" if self._recon_only else "all endpoints"
-        self.notify_user(f"Target: {label}", timeout=2)
 
     def action_clear(self) -> None:
         self._clear_worker()

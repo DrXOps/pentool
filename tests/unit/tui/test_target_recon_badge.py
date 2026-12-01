@@ -1,9 +1,13 @@
-"""Target tree: Recon finds are badged, and the "recon only" filter shows them alone.
+"""Target tree: a Recon find is marked as such.
 
 The Recon screen writes verified endpoints into the same site map as live traffic, so the
 tree has to tell them apart — otherwise "found by recon" is invisible and the user cannot
-answer "what did Recon actually give me?". The filter is a view over the same data: off
-means everything is back, which is what makes it safe to press.
+answer "what did Recon actually give me?".
+
+A filter button was tried in the header and dropped: the action row has nine slots for ten
+screens' worth of actions, so a tenth button does not fit (caught by
+`test_header_matches_spec`). Where the filter belongs is a product question — the data, the
+badge and the details line are the part that has no alternative.
 """
 
 from __future__ import annotations
@@ -67,43 +71,13 @@ async def test_a_recon_find_carries_the_badge() -> None:
         assert any("traffic-only" in label and "🛰" not in label for label in labels), labels
 
 
-async def test_the_recon_only_filter_hides_everything_else() -> None:
+async def test_the_badge_does_not_hide_the_endpoint() -> None:
+    """The mark is a badge, not a filter: both finds stay in the tree."""
     app = PentoolApp()
     app._skip_project_guard = True
     async with app.run_test(size=(160, 45)) as pilot:
         screen = await _open_target_with_mixed_finds(pilot)
 
-        screen.action_toggle_recon_only()
-        await _settle(pilot, 10)
-
-        labels = _leaf_labels(screen)
-        assert labels, "фильтр не оставил ни одного узла Recon"
-        assert all("🛰" in label for label in labels), labels
-        assert any("from-recon" in label for label in labels)
-
-        screen.action_toggle_recon_only()
-        await _settle(pilot, 10)
-        labels = _leaf_labels(screen)
-        assert any("traffic-only" in label for label in labels), "фильтр не вернул остальные узлы"
-
-
-async def test_a_host_without_recon_finds_disappears_under_the_filter() -> None:
-    """Otherwise the tree shows empty hosts and the filter looks broken."""
-    app = PentoolApp()
-    app._skip_project_guard = True
-    async with app.run_test(size=(160, 45)) as pilot:
-        screen = await _open_target_with_mixed_finds(pilot)
-        screen.add_request_from_proxy(
-            ParsedRequest(method="GET", url="http://plain.example/x", headers={"Host": "plain.example"})
-        )
-        screen._refresh_tree()
-        await _settle(pilot, 10)
-
-        from textual.widgets import Tree
-
-        tree = screen.query_one("#site-tree", Tree)
-        assert any("plain.example" in str(child.label) for child in tree.root.children)
-
-        screen.action_toggle_recon_only()
-        await _settle(pilot, 10)
-        assert not any("plain.example" in str(child.label) for child in tree.root.children)
+        labels = " ".join(_leaf_labels(screen))
+        assert "from-recon" in labels
+        assert "traffic-only" in labels
