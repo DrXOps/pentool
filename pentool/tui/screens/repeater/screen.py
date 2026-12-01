@@ -127,6 +127,14 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         # The screen is being torn down (app stopped or left the module):
         # deferred call_after_refresh must not create tabs any more.
         self._tearing_down: bool = False
+        #: The tab the user was on, persisted with the project (BUG-29): tab rows
+        #: are restored, but *which* one was active is not part of them.
+        self._active_tab_uid: str = ""
+        #: A tab that must become active once the restore finishes (BUG-28):
+        #: "Send to Repeater" creates its tab while the DB restore is still in
+        #: flight, and the restore used to activate the last restored tab instead.
+        self._pending_active_tab: str | None = None
+        self._tabs_loaded: bool = False
 
     # ── Query-one short-hands ──────────────────────────────────────────────
     # All 43 query_one() calls replaced with property/helper accessors below
@@ -302,10 +310,16 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         self.run_worker(self._do_load_tabs(repeater_api, generation), exclusive=False)
 
     async def _do_load_tabs(self, repeater_api, generation: int | None = None) -> None:
-        """Load tabs from DB (generation guards against stale callbacks after project switch)."""
+        """Load tabs from DB (generation guards against stale callbacks after project switch).
+
+        The restore also decides which tab becomes active: the one a request was just sent
+        to, else the one the user left, else the last restored (BUG-28, BUG-29).
+        """
         if generation is None:
             generation = self._tabs_generation
+        saved_uid = ""
         try:
+            saved_uid = await self._read_active_tab_uid()
             # The set of tabs is the `repeater_tabs` table, not the send
             # history: history is append-only, and deriving tabs from it meant
             # resurrecting closed ones after a restart (F-053).
@@ -320,7 +334,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
                 if generation != self._tabs_generation:
                     return
             if not tabs:
-                self.call_after_refresh(self._new_tab_if_current, generation)
+                self.call_after_refresh(self._new_tab_if_current, generation, saved_uid)
                 return
 
             for row in tabs:
@@ -333,15 +347,19 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
                 self._tabs_panel.action_new_tab(state=state)
 
             if not self._tabs_panel.tab_count:
-                self.call_after_refresh(self._new_tab_if_current, generation)
+                self.call_after_refresh(self._new_tab_if_current, generation, saved_uid)
+            else:
+                self.call_after_refresh(self._apply_pending_active_tab, saved_uid)
 
         except Exception:
             # The project's tabs were not restored — the user will see one empty
             # tab and conclude the data is lost. That is data loss, hence error.
             logger.error("_do_load_tabs: tabs not restored", exc_info=True)
-            self.call_after_refresh(self._new_tab_if_current, generation)
+            self.call_after_refresh(self._new_tab_if_current, generation, saved_uid)
+        finally:
+            self._tabs_loaded = True
 
-    def _new_tab_if_current(self, generation: int) -> None:
+    def _new_tab_if_current(self, generation: int, saved_uid: str = "") -> None:
         if generation != self._tabs_generation:
             return
         if self._tearing_down or not getattr(self, "is_attached", True):
@@ -350,6 +368,57 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             # shutdown with an exception from a deferred callback.
             return
         self.action_new_tab()
+        self._apply_pending_active_tab(saved_uid)
+
+    def _apply_pending_active_tab(self, saved_uid: str = "") -> None:
+        """Make the tab that asked for it active — a sent request beats the restore.
+
+        Order of preference: the tab a request was just sent to (`_pending_active_tab`),
+        then the tab the user was on before leaving the module (`saved_uid`), then nothing
+        — the restore's own last-tab choice stands.
+        """
+        if self._tearing_down or not self._tabs_panel.tab_count:
+            return
+        wanted = self._pending_active_tab
+        self._pending_active_tab = None
+        target = wanted or (self._tabs_panel.get_tab_id_by_uid(saved_uid) if saved_uid else None)
+        if not target:
+            return
+        try:
+            self._tabs_panel.switch_to(target)
+        except Exception:  # logging-ok: the tab is gone, the restore's own choice stands
+            # The tab is gone (closed/replaced by the restore): falling back to the
+            # restore's choice is correct, but the reason has to stay in the log.
+            logger.debug("repeater: tab %s not activated after restore", target, exc_info=True)
+
+    async def _read_active_tab_uid(self) -> str:
+        """Which tab was active when the user left this module (BUG-29)."""
+        db_path = self._get_db_path()
+        if not db_path:
+            return ""
+        try:
+            from pentool.services.project_settings import get_setting
+
+            return await get_setting(db_path, "repeater.active_tab", "") or ""
+        except Exception:  # logging-ok: no setting means `no remembered tab`, not an error
+            logger.debug("repeater: active tab not read", exc_info=True)
+            return ""
+
+    def _remember_active_tab(self, tab_uid: str) -> None:
+        """Persist the active tab's uid (debounced only by the DB write itself)."""
+        db_path = self._get_db_path()
+        if not db_path:
+            return
+
+        async def _write() -> None:
+            try:
+                from pentool.services.project_settings import set_setting
+
+                await set_setting(db_path, "repeater.active_tab", tab_uid)
+            except Exception:  # logging-ok: losing the remembered tab only restores the default
+                logger.debug("repeater: active tab not remembered", exc_info=True)
+
+        self.run_worker(_write(), group="repeater-tab-active", exclusive=False)
 
     # ── Tab bodies (built by the panel) ────────────────────────────────────────
 
@@ -466,6 +535,10 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
     @on(TabbedContentPanel.TabActivated, "#repeater-tabs-panel")
     def _on_tab_activated(self, event: TabbedContentPanel.TabActivated) -> None:
         self._refresh_diff_panel_if_visible()
+        state = event.tab_state
+        if isinstance(state, _TabState) and state.tab_uid:
+            self._active_tab_uid = state.tab_uid
+            self._remember_active_tab(state.tab_uid)
 
     @on(TabbedContentPanel.TabClosed, "#repeater-tabs-panel")
     def _on_tab_closed(self, event: TabbedContentPanel.TabClosed) -> None:
@@ -991,6 +1064,11 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             logger.warning("repeater: new tab %s has no state; request not loaded", tab_id)
             return
         state.request_text = raw
+        # The tab must end up active: on a just-mounted screen the DB restore finishes
+        # later and would otherwise leave the user on the example tab (BUG-28).
+        self._pending_active_tab = tab_id
+        if self._tabs_loaded:
+            self._apply_pending_active_tab("")
 
     def _set_status(self, msg: str) -> None:
         try:
