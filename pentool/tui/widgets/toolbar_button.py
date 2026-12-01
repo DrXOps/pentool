@@ -106,19 +106,27 @@ class ToolbarButton(Static):
     # ── press animation ────────────────────────────────────────────────────────
 
     #: How long the button stays visually "pressed". Short enough to read as feedback
-    #: on the click itself, long enough to be noticed on a 60 Hz terminal.
-    PRESS_FEEDBACK = 0.12
+    #: on the click itself, long enough to survive a slow frame.
+    PRESS_FEEDBACK = 0.15
 
     def on_mouse_down(self) -> None:
         """Flash on mouse-down: the feedback must come with the click, not after it.
 
-        The colour change is a class swap plus a CSS transition — no timer per frame and
-        no layout pass (the widget's size does not change, only its background).
+        The removal timer is armed only **after the next frame**, not here. A click
+        handler can block the event loop for a while — copying to the clipboard spawns a
+        subprocess (clip.exe / PowerShell), which easily takes 100–300 ms — and a timer
+        armed now would fire and clear the class before anything was painted: the user
+        sees no feedback at all. `call_after_refresh` guarantees the flash was on screen
+        at least once before its countdown starts.
         """
         if self._disabled:
             return
         self._stop_press_timer()
         self.add_class("-pressed")
+        self.call_after_refresh(self._arm_press_timer)
+
+    def _arm_press_timer(self) -> None:
+        self._stop_press_timer()
         self._press_timer = self.set_timer(self.PRESS_FEEDBACK, self._end_press_feedback)
 
     def _end_press_feedback(self) -> None:

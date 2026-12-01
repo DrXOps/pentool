@@ -191,53 +191,68 @@ class TestPressFeedback:
     """A click must look like a click: the button flips colour for a moment.
 
     The owner's complaint about these buttons was the missing press animation — the
-    colours and the flat shape were right. So the feedback lives on `ToolbarButton`
-    itself (every toolbar in the app has it), it is a class swap plus a CSS transition,
-    and it never fires for a disabled button.
+    colours and the flat shape were right. The first version of this feature was
+    invisible in the live app even though the class was added: the countdown started on
+    mouse-down, and a click handler that blocks the loop (copying to the clipboard spawns
+    a subprocess, 100–300 ms) let the timer clear the class before anything was painted.
+    That is why the countdown is armed only after a frame, and why these tests check the
+    painted style, not just the class name.
     """
 
-    async def test_a_click_flashes_and_returns(self, monkeypatch) -> None:
+    async def _run_app(self, pilot, monkeypatch, *, classes: str = "", feedback: float = 0.6):
         from textual.app import App, ComposeResult
 
-        # A long window on purpose: the assertion has to survive the frame pauses of a
-        # slow filesystem, and the point is "the flash starts and is removed by its
-        # timer", not its exact duration.
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.6)
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", feedback)
 
         class _App(App):
             def compose(self) -> ComposeResult:
-                yield ToolbarButton("Copy", "btn-copy")
+                yield ToolbarButton("Copy", "btn-copy", classes=classes)
 
         app = _App()
+        return app
+
+    async def test_a_click_flashes_and_returns(self, monkeypatch) -> None:
+        app = await self._run_app(None, monkeypatch)
         async with app.run_test() as pilot:
             await pilot.pause()
             button = app.query_one("#btn-copy", ToolbarButton)
 
-            # The flash starts on mouse-down (the event is queued, so one pause first).
             await pilot.mouse_down(button)
             await pilot.pause()
+
             assert button.has_class("-pressed"), "нажатие не дало вспышки"
-            await pilot.mouse_up(button)
 
             for _ in range(80):
                 await pilot.pause(0.05)
                 if not button.has_class("-pressed"):
                     break
             assert not button.has_class("-pressed"), "вспышка не снялась по таймеру"
+            await pilot.mouse_up(button)
 
-    async def test_a_disabled_button_does_not_flash(self) -> None:
-        from textual.app import App, ComposeResult
-
-        class _App(App):
-            def compose(self) -> ComposeResult:
-                yield ToolbarButton("Stop", "btn-stop", classes="disabled")
-
-        app = _App()
+    async def test_the_flash_actually_paints(self, monkeypatch) -> None:
+        """A class that no rule colours would look exactly like "no animation"."""
+        app = await self._run_app(None, monkeypatch)
         async with app.run_test() as pilot:
             await pilot.pause()
-            button = app.query_one("#btn-stop", ToolbarButton)
+            button = app.query_one("#btn-copy", ToolbarButton)
+            idle_background = button.styles.background
 
-            await pilot.click("#btn-stop")
+            await pilot.mouse_down(button)
+            await pilot.pause()
+
+            assert button.styles.background != idle_background, (
+                "вспышка есть в классах, но не в стилях: правило не применяется"
+            )
+            await pilot.mouse_up(button)
+
+    async def test_a_disabled_button_does_not_flash(self, monkeypatch) -> None:
+        app = await self._run_app(None, monkeypatch, classes="disabled")
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            button = app.query_one("#btn-copy", ToolbarButton)
+
+            await pilot.click("#btn-copy")
+            await pilot.pause()
 
             assert not button.has_class("-pressed"), "недоступная кнопка вспыхнула"
 
