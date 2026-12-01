@@ -11,7 +11,6 @@ from textual import on
 from textual.app import ComposeResult
 from textual.css.query import NoMatches
 from textual.message import Message
-from textual.widget import Widget
 from textual.widgets import TextArea
 from textual.widgets.text_area import Selection
 
@@ -270,9 +269,15 @@ def _detect_language(content_type: str, body: str) -> str | None:
     return None
 
 
-class _BaseHttpWidget(Widget):
-    """Base class for HTTP widgets: shared on_event (double-click / Ctrl+click)
-    and helper _set_text* methods.
+class _BaseHttpWidget:
+    """Mixin for HTTP widgets: shared on_event (double-click / Ctrl+click), the
+    `ContextMenuRequest` message and helper _set_text* methods.
+
+    It is a **mixin**, not a `Widget` subclass, and must stay first in the bases of
+    `HttpView` / `RequestEditor` / `ResponseViewer`: those panels inherit `ContentPanel`,
+    and a sibling class nobody inherits from is dead code — exactly how the context menu
+    and the double-click selection silently stopped working. Textual merges `DEFAULT_CSS`
+    along the MRO, so the mixin keeps contributing `request_editor.tcss`.
 
     Subclasses must declare:
         _textarea_id: str  — id of TextArea inside compose()
@@ -462,7 +467,7 @@ def _load_into_textarea(area: TextArea, text: str, highlight_terms: list[str] | 
     area.refresh()
 
 
-class HttpView(ContentPanel):
+class HttpView(_BaseHttpWidget, ContentPanel):
     """Read-only viewer of HTTP request or response.
 
     Inherits ContentPanel: header + buttons in the panel, TextArea inside.
@@ -488,8 +493,9 @@ class HttpView(ContentPanel):
 
     def compose(self) -> ComposeResult:
         """HttpView does not override compose — it uses ContentPanel.compose.
-        The only nuance: we need a separate double-click handler
-        (_BaseHttpWidget.on_event), which we install via watch.
+
+        Double-click word select and the Ctrl/right-click context menu come from
+        `_BaseHttpWidget.on_event` in the bases.
         """
         yield from ContentPanel.compose(self)
 
@@ -516,7 +522,7 @@ class HttpView(ContentPanel):
             logger.debug("editor: panel not cleared: %s", exc)
 
 
-class RequestEditor(ContentPanel):
+class RequestEditor(_BaseHttpWidget, ContentPanel):
     """Editable HTTP request field with header and body highlighting.
 
     Inherits ContentPanel: header + buttons + TextArea.
@@ -725,7 +731,7 @@ def _beautify_text(body: str) -> str | None:
     return None
 
 
-class ResponseViewer(ContentPanel):
+class ResponseViewer(_BaseHttpWidget, ContentPanel):
     """HTTP response viewer panel with header and body highlighting.
 
     Inherits ContentPanel: header + buttons + TextArea.
