@@ -102,3 +102,34 @@ class ToolbarButton(Static):
         """Posts Pressed only if the button is not disabled."""
         if not self._disabled:
             self.post_message(self.Pressed(self))
+
+    # ── press animation ────────────────────────────────────────────────────────
+
+    #: How long the button stays visually "pressed". Short enough to read as feedback
+    #: on the click itself, long enough to be noticed on a 60 Hz terminal.
+    PRESS_FEEDBACK = 0.12
+
+    def on_mouse_down(self) -> None:
+        """Flash on mouse-down: the feedback must come with the click, not after it.
+
+        The colour change is a class swap plus a CSS transition — no timer per frame and
+        no layout pass (the widget's size does not change, only its background).
+        """
+        if self._disabled:
+            return
+        self._stop_press_timer()
+        self.add_class("-pressed")
+        self._press_timer = self.set_timer(self.PRESS_FEEDBACK, self._end_press_feedback)
+
+    def _end_press_feedback(self) -> None:
+        self._press_timer = None
+        self.remove_class("-pressed")
+
+    def _stop_press_timer(self) -> None:
+        """A second click restarts the flash instead of stacking timers."""
+        timer = getattr(self, "_press_timer", None)
+        if timer is not None:
+            stop = getattr(timer, "stop", None)
+            if callable(stop):
+                stop()
+            self._press_timer = None

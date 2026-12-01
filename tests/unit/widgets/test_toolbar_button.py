@@ -185,3 +185,79 @@ class TestToolbarButtonClasses:
 
         btn.on_click()
         assert len(messages) == 0
+
+
+class TestPressFeedback:
+    """A click must look like a click: the button flips colour for a moment.
+
+    The owner's complaint about these buttons was the missing press animation — the
+    colours and the flat shape were right. So the feedback lives on `ToolbarButton`
+    itself (every toolbar in the app has it), it is a class swap plus a CSS transition,
+    and it never fires for a disabled button.
+    """
+
+    async def test_a_click_flashes_and_returns(self, monkeypatch) -> None:
+        from textual.app import App, ComposeResult
+
+        # A long window on purpose: the assertion has to survive the frame pauses of a
+        # slow filesystem, and the point is "the flash starts and is removed by its
+        # timer", not its exact duration.
+        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.6)
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield ToolbarButton("Copy", "btn-copy")
+
+        app = _App()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            button = app.query_one("#btn-copy", ToolbarButton)
+
+            # The flash starts on mouse-down (the event is queued, so one pause first).
+            await pilot.mouse_down(button)
+            await pilot.pause()
+            assert button.has_class("-pressed"), "нажатие не дало вспышки"
+            await pilot.mouse_up(button)
+
+            for _ in range(80):
+                await pilot.pause(0.05)
+                if not button.has_class("-pressed"):
+                    break
+            assert not button.has_class("-pressed"), "вспышка не снялась по таймеру"
+
+    async def test_a_disabled_button_does_not_flash(self) -> None:
+        from textual.app import App, ComposeResult
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield ToolbarButton("Stop", "btn-stop", classes="disabled")
+
+        app = _App()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            button = app.query_one("#btn-stop", ToolbarButton)
+
+            await pilot.click("#btn-stop")
+
+            assert not button.has_class("-pressed"), "недоступная кнопка вспыхнула"
+
+    async def test_the_pressed_message_still_fires_once(self) -> None:
+        """The animation must not swallow the click the screens rely on."""
+        from textual.app import App, ComposeResult
+
+        pressed: list[str] = []
+
+        class _App(App):
+            def compose(self) -> ComposeResult:
+                yield ToolbarButton("Copy", "btn-copy")
+
+            def on_toolbar_button_pressed(self, event: ToolbarButton.Pressed) -> None:
+                pressed.append(event.button.id or "")
+
+        app = _App()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.click("#btn-copy")
+            await pilot.pause()
+
+            assert pressed == ["btn-copy"]

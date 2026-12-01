@@ -23,38 +23,12 @@ from textual.widgets import RichLog, Static, TextArea
 from pentool.core.logging import get_logger
 from pentool.tui.markup import esc
 from pentool.tui.mixins.notify import NotifyMixin
-from pentool.tui.widgets.clipboard_button import ClipboardButton
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
 logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from textual.app import ComposeResult
-
-
-class ClipboardActionRequested(Message):
-    """A panel clipboard button was pressed: "copy" or "paste", and which button.
-
-    The button itself does not touch the clipboard: the panel posts the established
-    `CopyRequested`/`PasteRequested` (screens and tests rely on that contract), and the
-    mixin answers with `ContentPanel.ClipboardResult` so the button can flash.
-    """
-
-    def __init__(self, button: "ClipboardButton", action: str) -> None:
-        super().__init__()
-        self.button = button
-        self.action = action
-
-
-class PanelClipboardButton(ClipboardButton):
-    """One-line panel button: asks the screen to act, then flashes the answer."""
-
-    def __init__(self, action: str, label: str, **kwargs) -> None:  # noqa: ANN003 - Textual kwargs
-        super().__init__(label, compact=True, **kwargs)
-        self._action = action
-
-    def _trigger(self) -> None:
-        self.post_message(ClipboardActionRequested(self, self._action))
 
 
 class ContentPanel(NotifyMixin, Widget):
@@ -96,26 +70,6 @@ class ContentPanel(NotifyMixin, Widget):
         def __init__(self, panel: "ContentPanel") -> None:
             self.panel = panel
             super().__init__()
-
-        @property
-        def control(self) -> "ContentPanel":
-            return self.panel
-
-    class ClipboardResult(Message):
-        """The screen finished a copy/paste for this panel: success or not.
-
-        The screen owns the clipboard work (it may override the handlers), so the result
-        comes back as a message and the panel only paints it on its own button — the
-        confirmation appears where the user clicked instead of in a corner toast.
-        """
-
-        ALLOW_SELECTOR_MATCH = True
-
-        def __init__(self, panel: "ContentPanel", action: str, ok: bool) -> None:
-            super().__init__()
-            self.panel = panel
-            self.action = action
-            self.ok = ok
 
         @property
         def control(self) -> "ContentPanel":
@@ -267,10 +221,6 @@ class ContentPanel(NotifyMixin, Widget):
                         classes="variant-success" if self._wrap_state else "variant-warning",
                         tooltip=tip,
                     )
-                elif bk in ("copy", "paste"):
-                    # Clipboard buttons flash their own result; the panel still posts the
-                    # `CopyRequested`/`PasteRequested` contract the screens handle.
-                    yield PanelClipboardButton(bk, lbl, id=f"cp-btn-{bk}", tooltip=tip)
                 else:
                     yield ToolbarButton(lbl, f"cp-btn-{bk}", tooltip=tip)
         with Vertical(id="cp-body"):
@@ -382,41 +332,20 @@ class ContentPanel(NotifyMixin, Widget):
         if self._widget_type == "richlog":
             self.content_widget.write(text)
 
-    def on_clipboard_action_requested(self, event: ClipboardActionRequested) -> None:
-        """A panel clipboard button was pressed → post the established request message.
-
-        Copy sends the selection when there is one (`None` means "the whole content"),
-        paste asks the screen to insert; both are what the screens already handle.
-        """
-        event.stop()
-        if event.action == "copy":
-            sel_text = self.get_selected_text()
-            if sel_text is not None:
-                self.post_message(self.CopyRequested(self, sel_text, selection=sel_text))
-            else:
-                self.post_message(self.CopyRequested(self, self.get_text()))
-        elif event.action == "paste":
-            self.post_message(self.PasteRequested(self))
-
-    def on_content_panel_clipboard_result(self, event: "ContentPanel.ClipboardResult") -> None:
-        """Paint the outcome on the button the user pressed."""
-        if event.panel is not self:
-            return
-        try:
-            button = self.query_one(f"#cp-btn-{event.action}", ClipboardButton)
-        except NoMatches as exc:
-            # The button is not in the title row (a set without clipboard buttons):
-            # nothing to paint, and the reason must stay in the log.
-            logger.debug("content panel: no clipboard button for %r: %s", event.action, exc)
-            return
-        button.show_feedback(event.ok)
-
     @on(ToolbarButton.Pressed)
     def on_cp_toolbar_button(self, event: ToolbarButton.Pressed) -> None:
         btn = event.button
         btn_id = btn.id or ""
 
-        if btn_id == "cp-btn-clear":
+        if btn_id == "cp-btn-copy":
+            sel_text = self.get_selected_text()
+            if sel_text is not None:
+                self.post_message(self.CopyRequested(self, sel_text, selection=sel_text))
+            else:
+                self.post_message(self.CopyRequested(self, self.get_text()))
+        elif btn_id == "cp-btn-paste":
+            self.post_message(self.PasteRequested(self))
+        elif btn_id == "cp-btn-clear":
             self.clear_content()
         elif btn_id == "cp-btn-format":
             self.post_message(self.FormatToggleRequested(self))

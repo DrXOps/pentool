@@ -5,10 +5,18 @@ ToolbarButton {
     color: $text;
     background: transparent;
     pointer: pointer;  /* buttons — pointing hand cursor */
+    transition: background 90ms linear, color 90ms linear;
 }
 ToolbarButton:hover {
     background: $primary-darken-1;
     color: $text;
+}
+/* Press feedback: the button flips to the accent colour for a moment on mouse-down.
+   Only background and colour change, so the flash costs no layout pass. */
+ToolbarButton.-pressed {
+    background: $primary;
+    color: $background;
+    text-style: bold;
 }
 ToolbarButton.active {
     color: $success;
