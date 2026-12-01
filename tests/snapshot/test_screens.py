@@ -185,7 +185,7 @@ def test_comparer_screen(snap_compare) -> None:
     app._skip_project_guard = True
     assert snap_compare(
         app,
-        press=["C"],
+        press=["C", "_"],
         terminal_size=SNAP_SIZE,
         run_before=lambda pilot: settle(pilot, what="Comparer"),
     )

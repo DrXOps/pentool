@@ -21,7 +21,7 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.action_row import action_buttons, action_of
 from pentool.tui.widgets.content_panel import ContentPanel
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
 logger = get_logger(__name__)
@@ -78,42 +78,44 @@ class ComparerScreen(ContentClipboardMixin, ModuleScreen):
             yield from action_buttons(self.header_spec().actions)
             yield Static("[dim]— Press Compare or Ctrl+Enter to diff —[/dim]", id="cmp-stats", markup=True)
 
-        # ── Two TextAreas via ContentPanel ──────────────────────────────────────
-        with Horizontal(id="cmp-edit-area"):
-            with Vertical(id="cmp-left-col"):
+        # ── Editor / diff split ────────────────────────────────────────────────
+        # One wrapper instead of two hand-placed handles: the column puts a line between
+        # the editors and the diff, the row puts one between the two editors. Sizes stay
+        # in the screen's .tcss (`#cmp-diff-area` keeps its fixed height).
+        with ResizableColumn(id="cmp-work-area"):
+            # ── Two TextAreas via ContentPanel ─────────────────────────────────
+            with ResizableRow(id="cmp-edit-area"):
+                with Vertical(id="cmp-left-col"):
+                    yield ContentPanel(
+                        "Left",
+                        widget_type="textarea",
+                        role="compare-input",
+                        id="cmp-left-panel",
+                        classes="card",
+                    )
+                with Vertical(id="cmp-right-col"):
+                    yield ContentPanel(
+                        "Right",
+                        widget_type="textarea",
+                        role="compare-input",
+                        id="cmp-right-panel",
+                        classes="card",
+                    )
+
+            # ── Diff output ────────────────────────────────────────────────────
+            # The diff panel lives inside #cmp-diff-area and carries its own id: two
+            # nodes with the same id make query_one("#cmp-diff-area", ContentPanel)
+            # raise WrongType instead of returning the node.
+            with Vertical(id="cmp-diff-area"):
                 yield ContentPanel(
-                    "Left",
-                    widget_type="textarea",
-                    role="compare-input",
-                    id="cmp-left-panel",
+                    "Diff",
+                    widget_type="richlog",
+                    wrap=False,
+                    max_lines=2000,
+                    role="diff",
+                    id="cmp-diff-panel",
                     classes="card",
                 )
-            yield ResizeHandle("cmp-left-col", "cmp-right-col", id="cmp-resize-h")
-            with Vertical(id="cmp-right-col"):
-                yield ContentPanel(
-                    "Right",
-                    widget_type="textarea",
-                    role="compare-input",
-                    id="cmp-right-panel",
-                    classes="card",
-                )
-
-        yield ResizeHandle("cmp-edit-area", "cmp-diff-area", vertical=True, id="cmp-resize-v")
-
-        # ── Diff output ────────────────────────────────────────────────────────
-        # The diff panel lives inside #cmp-diff-area and carries its own id: two
-        # nodes with the same id make query_one("#cmp-diff-area", ContentPanel)
-        # raise WrongType instead of returning the node.
-        with Vertical(id="cmp-diff-area"):
-            yield ContentPanel(
-                "Diff",
-                widget_type="richlog",
-                wrap=False,
-                max_lines=2000,
-                role="diff",
-                id="cmp-diff-panel",
-                classes="card",
-            )
 
     # ── Toolbar ───────────────────────────────────────────────────────────────
 

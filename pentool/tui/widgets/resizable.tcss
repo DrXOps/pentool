@@ -1,0 +1,16 @@
+/* Layout wrappers that insert their own resize dividers (see resizable.py).
+   A wrapper is a full-area container by default: the screens place it where a
+   Horizontal/Vertical used to sit. A specific `#id` rule in the screen's .tcss still
+   wins over these type selectors, so a wrapper can be given a different size. */
+
+ResizableRow {
+    layout: horizontal;
+    width: 1fr;
+    height: 1fr;
+}
+
+ResizableColumn {
+    layout: vertical;
+    width: 1fr;
+    height: 1fr;
+}
