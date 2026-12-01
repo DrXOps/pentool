@@ -25,6 +25,7 @@ MIGRATED = {
     "P": "proxy",
     "R": "repeater",
     "T": "target",
+    "I": "intruder",
 }
 
 

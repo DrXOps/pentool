@@ -62,7 +62,7 @@ from pentool.tui.widgets.intruder_filter_bar import IntruderFilterBar as _Intrud
 from pentool.tui.widgets.intruder_results_table import IntruderResultsTable
 from pentool.tui.widgets.nice_checkbox import NiceCheckbox as Checkbox
 from pentool.tui.widgets.request_editor import HttpView, _load_into_textarea
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.tab_panel import TabbedContentPanel
 from pentool.tui.widgets.table_factory import make_table
 from pentool.tui.widgets.toolbar import Toolbar
@@ -477,19 +477,12 @@ class IntruderScreen(
             id=self._wid(tab_id, _TabId.PROCESSING_BAR),
         )
 
-        # ── Top area (template | handle | payloads + processing) ───────
-        top_area = Horizontal(
+        # ── Top area (template | payloads + processing) ──────────────────
+        # The wrapper places the divider itself; the panels stay direct children, which
+        # matters: the handle writes width into them, while `payloads-panel` is nested
+        # inside `body-right` and resizing it would change nothing.
+        top_area = ResizableRow(
             template,
-            # The Positions|Payloads divider existed in the pre-multi-tab layout
-            # and was lost in the move: both panels are fixed, and on a wide
-            # terminal the template could not be given more room.
-            # The targets are direct children of top-area: ResizeHandle writes
-            # width into them directly, while `payloads-panel` is nested inside
-            # `body-right`, so resizing its width would change nothing.
-            ResizeHandle(
-                self._wid(tab_id, _TabId.POSITIONS_PANEL),
-                self._wid(tab_id, _TabId.BODY_RIGHT),
-            ),
             Vertical(pldiv, proc, id=self._wid(tab_id, _TabId.BODY_RIGHT), classes="intruder-body-right"),
             id=self._wid(tab_id, _TabId.TOP_AREA),
             classes="intruder-top-area",
@@ -529,15 +522,11 @@ class IntruderScreen(
         )
 
         # ── Detail panel (per-tab) ─────────────────────────────────────
-        detail_panel = Horizontal(
+        detail_panel = ResizableRow(
             Vertical(
                 HttpView("Request", id=self._wid(tab_id, _TabId.DETAIL_REQUEST), classes="detail-view"),
                 id=self._wid(tab_id, _TabId.DETAIL_REQUEST_COL),
                 classes="detail-col",
-            ),
-            ResizeHandle(
-                self._wid(tab_id, _TabId.DETAIL_REQUEST_COL),
-                self._wid(tab_id, _TabId.DETAIL_RESPONSE_COL),
             ),
             Vertical(
                 HttpView("Response", id=self._wid(tab_id, _TabId.DETAIL_RESPONSE), classes="detail-view"),
@@ -548,14 +537,11 @@ class IntruderScreen(
             classes="intruder-detail-panel",
         )
 
+        # The tab body splits the top area from the results; the detail panel stays a
+        # fixed-height block below both, without a divider of its own (it had none before,
+        # and a drag there only stole height from the editors).
         inner = Vertical(
-            top_area,
-            ResizeHandle(
-                self._wid(tab_id, _TabId.TOP_AREA),
-                self._wid(tab_id, _TabId.RESULTS_AREA),
-                vertical=True,
-            ),
-            results_col,
+            ResizableColumn(top_area, results_col),
             detail_panel,
             id=self._wid(tab_id, _TabId.TAB_BODY),
             classes="intruder-tab-body",
