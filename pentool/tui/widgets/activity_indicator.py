@@ -24,7 +24,6 @@ and the on/off amplitude swing covers terminals that do honour colours.
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from dataclasses import dataclass
@@ -186,11 +185,6 @@ class ActivityIndicator(Widget):
         self._bus_subscribed = True
         self._active_state = self._state.snapshot()
         self._poll_state()
-        if os.environ.get("PENTOOL_SNAPSHOT") == "1":
-            # Snapshots must not depend on the blink phase: `_apply_blink` derives it from
-            # time.monotonic(), so two runs produced different baselines.
-            self._apply_blink(blink_on=True)
-            return
         self.set_interval(_STATE_POLL_INTERVAL, self._poll_state)
         self.set_interval(_BLINK_TICK_INTERVAL, self._apply_blink)
 
