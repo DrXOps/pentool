@@ -8,7 +8,6 @@ from pathlib import Path
 
 from textual import work
 from textual.app import ComposeResult
-from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.widgets import Tree
 
@@ -23,7 +22,7 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.safe_query import safe_query_one
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableRow
 
 _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 
@@ -199,9 +198,8 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         )
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="main-split"):
+        with ResizableRow(id="main-split"):
             yield Tree("Site Map", id="site-tree")
-            yield ResizeHandle("site-tree", "detail-panel", id="target-resize-h")
             # #detail-panel is the ContentPanel itself: other places look it up
             # exactly that way (clear_content/write_to_log). This used to be a
             # Vertical with the panel inside, so `query_one("#detail-panel",

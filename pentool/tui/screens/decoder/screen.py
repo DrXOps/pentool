@@ -18,7 +18,7 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.action_row import action_buttons, action_of
 from pentool.tui.widgets.content_panel import ContentPanel
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
 logger = get_logger(__name__)
@@ -78,43 +78,43 @@ class DecoderScreen(ContentClipboardMixin, ModuleScreen):
             yield Static("(empty)", id="dec-chain-display")
 
         # ── Work area ──────────────────────────────────────────────────────────
-        with Horizontal(id="dec-work-area"):
-            # Input
-            with Vertical(id="dec-input-col"):
+        # Two wrappers instead of hand-placed handles: the row splits Input/Output, the
+        # column splits the work area from the chain log. Sizes stay in the .tcss
+        # (`#dec-steps-area` keeps its fixed height).
+        with ResizableColumn(id="dec-body"):
+            with ResizableRow(id="dec-work-area"):
+                # Input
+                with Vertical(id="dec-input-col"):
+                    yield ContentPanel(
+                        "Input",
+                        widget_type="textarea",
+                        role="request-editable-plain",
+                        id="dec-input",
+                        classes="card",
+                    )
+
+                # Output
+                with Vertical(id="dec-output-col"):
+                    yield ContentPanel(
+                        "Output",
+                        widget_type="textarea",
+                        textarea_read_only=True,
+                        role="text-readonly",
+                        id="dec-output",
+                        classes="card",
+                    )
+
+            # ── Chain steps log ────────────────────────────────────────────────
+            with Vertical(id="dec-steps-area"):
                 yield ContentPanel(
-                    "Input",
-                    widget_type="textarea",
-                    role="request-editable-plain",
-                    id="dec-input",
+                    "Chain steps",
+                    widget_type="richlog",
+                    wrap=True,
+                    max_lines=200,
+                    role="log",
+                    id="dec-steps-log",
                     classes="card",
                 )
-
-            yield ResizeHandle("dec-input-col", "dec-output-col", id="dec-resize-h")
-
-            # Output
-            with Vertical(id="dec-output-col"):
-                yield ContentPanel(
-                    "Output",
-                    widget_type="textarea",
-                    textarea_read_only=True,
-                    role="text-readonly",
-                    id="dec-output",
-                    classes="card",
-                )
-
-        yield ResizeHandle("dec-work-area", "dec-steps-area", vertical=True, id="dec-resize-v")
-
-        # ── Chain steps log ────────────────────────────────────────────────────
-        with Vertical(id="dec-steps-area"):
-            yield ContentPanel(
-                "Chain steps",
-                widget_type="richlog",
-                wrap=True,
-                max_lines=200,
-                role="log",
-                id="dec-steps-log",
-                classes="card",
-            )
 
     # ── Toolbar actions ────────────────────────────────────────────────────────
 

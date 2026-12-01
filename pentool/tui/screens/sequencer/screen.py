@@ -20,7 +20,7 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.action_row import action_buttons, action_of
 from pentool.tui.widgets.content_panel import ContentPanel
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
 logger = get_logger(__name__)
@@ -82,34 +82,33 @@ class SequencerScreen(ContentClipboardMixin, ModuleScreen):
             )
 
         # ── Main area ──────────────────────────────────────────────────────────
-        with Horizontal(id="seq-main-area"):
-            # Left column: token input (one per line)
-            with Vertical(id="seq-input-col", classes="card"):
-                yield Static("Tokens (one per line)", id="seq-tokens-label", classes="seq-col-label panel-title")
-                yield TextArea(id="seq-token-area", language=None)
+        # Row splits tokens/analysis, column splits the main area from the gauge —
+        # the dividers are placed by the wrappers (see widgets/resizable.py).
+        with ResizableColumn(id="seq-body"):
+            with ResizableRow(id="seq-main-area"):
+                # Left column: token input (one per line)
+                with Vertical(id="seq-input-col", classes="card"):
+                    yield Static("Tokens (one per line)", id="seq-tokens-label", classes="seq-col-label panel-title")
+                    yield TextArea(id="seq-token-area", language=None)
 
-            yield ResizeHandle("seq-input-col", "seq-analysis-col", id="seq-resize-h")
+                # Right column: analysis results
+                with Vertical(id="seq-analysis-col"):
+                    yield ContentPanel(
+                        "Analysis",
+                        widget_type="richlog",
+                        wrap=True,
+                        max_lines=500,
+                        role="text-readonly",
+                        id="seq-analysis-log",
+                        classes="card",
+                    )
 
-            # Right column: analysis results
-            with Vertical(id="seq-analysis-col"):
-                yield ContentPanel(
-                    "Analysis",
-                    widget_type="richlog",
-                    wrap=True,
-                    max_lines=500,
-                    role="text-readonly",
-                    id="seq-analysis-log",
-                    classes="card",
-                )
-
-        yield ResizeHandle("seq-main-area", "seq-gauge-area", vertical=True, id="seq-resize-v")
-
-        # ── Entropy gauge ──────────────────────────────────────────────────────
-        with Vertical(id="seq-gauge-area", classes="card"):
-            yield Static("ENTROPY", id="seq-gauge-label")
-            yield Static(" ", id="seq-gauge")
-            yield Static(" ", id="seq-assessment")
-            yield Static(" ", id="seq-bits-label")
+            # ── Entropy gauge ──────────────────────────────────────────────────
+            with Vertical(id="seq-gauge-area", classes="card"):
+                yield Static("ENTROPY", id="seq-gauge-label")
+                yield Static(" ", id="seq-gauge")
+                yield Static(" ", id="seq-assessment")
+                yield Static(" ", id="seq-bits-label")
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
     @on(ToolbarButton.Pressed, ".tool-act")

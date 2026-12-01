@@ -42,7 +42,7 @@ from pentool.tui.widgets.proxy_helpers import COL_NAMES as _COL_NAMES
 from pentool.tui.widgets.proxy_helpers import make_empty_table as _make_empty_table
 from pentool.tui.widgets.proxy_helpers import rows_to_arrow as _rows_to_arrow
 from pentool.tui.widgets.request_editor import HttpView
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.table_factory import make_table
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
@@ -177,31 +177,23 @@ class ProxyScreen(
         # they are actions of this sub-tab, so they belong to the header spec
         # rather than to the panel. Only the hint stays here.
         yield Label("(enable Intercept to capture requests)", id="intercept-hint")
-        with Vertical(id="intercept-req-area"):
-            yield ContentPanel(
-                "Intercept",
-                widget_type="textarea",
-                initial_text="(No requests waiting for intercept)",
-                role="request-with-format",
-                id="intercept-panel",
-                classes="card",
-            )
-        yield ResizeHandle(
-            "intercept-req-area",
-            "intercept-bottom-area",
-            vertical=True,
-            id="resize-intercept",
-        )
-        with Horizontal(id="intercept-bottom-area"):
-            with Vertical(id="intercept-sent-panel", classes="card"):
-                yield HttpView("Sent Request", id="intercept-sent-req")
-            yield ResizeHandle(
-                "intercept-sent-panel",
-                "intercept-resp-panel",
-                id="resize-intercept-sent-resp",
-            )
-            with Vertical(id="intercept-resp-panel", classes="card"):
-                yield HttpView("Response", id="intercept-resp-viewer")
+        # Column: request on top, sent/response below; inside the bottom row the sent
+        # request and the response sit side by side. The wrappers place the dividers.
+        with ResizableColumn(id="intercept-split"):
+            with Vertical(id="intercept-req-area"):
+                yield ContentPanel(
+                    "Intercept",
+                    widget_type="textarea",
+                    initial_text="(No requests waiting for intercept)",
+                    role="request-with-format",
+                    id="intercept-panel",
+                    classes="card",
+                )
+            with ResizableRow(id="intercept-bottom-area"):
+                with Vertical(id="intercept-sent-panel", classes="card"):
+                    yield HttpView("Sent Request", id="intercept-sent-req")
+                with Vertical(id="intercept-resp-panel", classes="card"):
+                    yield HttpView("Response", id="intercept-resp-viewer")
 
     def _compose_history_tab(self) -> ComposeResult:
         """Children of the ``tab-http-history`` pane (the pane is created by `compose`).
@@ -215,31 +207,22 @@ class ProxyScreen(
                 # handles instead of by gaps between separate cards.
                 with Vertical(id="history-body", classes="card"):
                     yield FilterBar(id="filter-bar")
-                    with Vertical(id="table-area"):
-                        yield make_table(
-                            _COL_NAMES,
-                            table_id="request-list",
-                            widths=[5, 24, 8, 24, 6, 8, 8],
-                            initial_table=_make_empty_table(),
-                            table_class=ProxyDataTable,
-                        )
-                        yield Static("", id="history-count", classes="history-count")
-                    yield ResizeHandle(
-                        "table-area",
-                        "detail-area",
-                        vertical=True,
-                        id="resize-table-detail",
-                    )
-                    with Horizontal(id="detail-area"):
-                        with Vertical(id="req-panel", classes="card"):
-                            yield HttpView("Request", id="req-editor")
-                        yield ResizeHandle(
-                            "req-panel",
-                            "resp-panel",
-                            id="resize-req-resp",
-                        )
-                        with Vertical(id="resp-panel", classes="card"):
-                            yield HttpView("Response", id="resp-viewer")
+                    # Column: the table above, the request/response split below (a row).
+                    with ResizableColumn(id="history-split"):
+                        with Vertical(id="table-area"):
+                            yield make_table(
+                                _COL_NAMES,
+                                table_id="request-list",
+                                widths=[5, 24, 8, 24, 6, 8, 8],
+                                initial_table=_make_empty_table(),
+                                table_class=ProxyDataTable,
+                            )
+                            yield Static("", id="history-count", classes="history-count")
+                        with ResizableRow(id="detail-area"):
+                            with Vertical(id="req-panel", classes="card"):
+                                yield HttpView("Request", id="req-editor")
+                            with Vertical(id="resp-panel", classes="card"):
+                                yield HttpView("Response", id="resp-viewer")
             yield InspectorPanel(id="inspector-panel")
 
     def _compose_ws_tab(self) -> ComposeResult:
@@ -249,49 +232,36 @@ class ProxyScreen(
         """
         with Horizontal(id="ws-body"):
             with Vertical(id="ws-main-panel"):
-                with Vertical(id="ws-history-body", classes="card"):
-                    yield WsFilterBar(id="ws-filter-bar")
-                    with Vertical(id="ws-table-area"):
-                        yield make_table(
-                            _COL_NAMES,
-                            table_id="ws-request-list",
-                            widths=[5, 24, 8, 24, 6, 8, 8],
-                            initial_table=_make_empty_table(),
-                            table_class=ProxyDataTable,
+                # Two nested wrappers: the outer splits the history card from the
+                # messages log, the inner splits table from request/response details.
+                with ResizableColumn(id="ws-split"):
+                    with Vertical(id="ws-history-body", classes="card"):
+                        yield WsFilterBar(id="ws-filter-bar")
+                        with ResizableColumn(id="ws-history-split"):
+                            with Vertical(id="ws-table-area"):
+                                yield make_table(
+                                    _COL_NAMES,
+                                    table_id="ws-request-list",
+                                    widths=[5, 24, 8, 24, 6, 8, 8],
+                                    initial_table=_make_empty_table(),
+                                    table_class=ProxyDataTable,
+                                )
+                                yield Static("", id="ws-history-count", classes="history-count")
+                            with ResizableRow(id="ws-detail-area"):
+                                with Vertical(id="ws-req-panel", classes="card"):
+                                    yield HttpView("Request", id="ws-req-editor")
+                                with Vertical(id="ws-resp-panel", classes="card"):
+                                    yield HttpView("Response", id="ws-resp-viewer")
+                    with Vertical(id="ws-messages-area"):
+                        yield ContentPanel(
+                            "WebSocket Messages",
+                            widget_type="richlog",
+                            wrap=True,
+                            max_lines=1000,
+                            role="log",
+                            id="ws-msg-panel",
+                            classes="card",
                         )
-                        yield Static("", id="ws-history-count", classes="history-count")
-                    yield ResizeHandle(
-                        "ws-table-area",
-                        "ws-detail-area",
-                        vertical=True,
-                        id="resize-ws-table-detail",
-                    )
-                    with Horizontal(id="ws-detail-area"):
-                        with Vertical(id="ws-req-panel", classes="card"):
-                            yield HttpView("Request", id="ws-req-editor")
-                        yield ResizeHandle(
-                            "ws-req-panel",
-                            "ws-resp-panel",
-                            id="resize-ws-req-resp",
-                        )
-                        with Vertical(id="ws-resp-panel", classes="card"):
-                            yield HttpView("Response", id="ws-resp-viewer")
-                yield ResizeHandle(
-                    "ws-detail-area",
-                    "ws-messages-area",
-                    vertical=True,
-                    id="resize-ws-detail-msg",
-                )
-                with Vertical(id="ws-messages-area"):
-                    yield ContentPanel(
-                        "WebSocket Messages",
-                        widget_type="richlog",
-                        wrap=True,
-                        max_lines=1000,
-                        role="log",
-                        id="ws-msg-panel",
-                        classes="card",
-                    )
 
     def compose(self) -> ComposeResult:
         # The module toolbar (proxy / intercept / skip / M&R / clear) lives in the

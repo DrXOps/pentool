@@ -131,7 +131,7 @@ class ResizableRow(_Resizable, Horizontal):
 
     def __init__(
         self,
-        *,
+        *children: Widget,
         min_child: int = 18,
         thickness: int | None = None,
         ratios: Sequence[float] | None = None,
@@ -141,6 +141,9 @@ class ResizableRow(_Resizable, Horizontal):
     ) -> None:
         """
         Args:
+            children: blocks in order; also accepted through a `with` block, so both
+                the composed (`with ResizableRow(): ...`) and the imperative
+                (`ResizableRow(a, b, id=...)`) styles work.
             min_child: smallest outer size of any block, in cells (each side of a divider).
             thickness: grab strip in cells; `None` — the configured default.
             ratios: starter shares (`[2, 1]`); `None` — evenly.
@@ -148,7 +151,7 @@ class ResizableRow(_Resizable, Horizontal):
                 a layout change costs a full frame, and dragging that repaints on every
                 pointer move visibly lags. `True` is for cheap layouts.
         """
-        super().__init__(id=id, classes=classes)
+        super().__init__(*children, id=id, classes=classes)
         self._setup(min_child=min_child, thickness=thickness, ratios=ratios, live=live)
 
     def on_mount(self) -> None:
@@ -170,7 +173,7 @@ class ResizableColumn(_Resizable, Vertical):
 
     def __init__(
         self,
-        *,
+        *children: Widget,
         min_child: int = 6,
         thickness: int | None = None,
         ratios: Sequence[float] | None = None,
@@ -180,12 +183,13 @@ class ResizableColumn(_Resizable, Vertical):
     ) -> None:
         """
         Args:
+            children: blocks in order; also accepted through a `with` block.
             min_child: smallest outer size of any block, in cells.
             thickness: grab strip in cells; `None` — the configured default.
             ratios: starter shares by height; `None` — evenly.
             live: see `ResizableRow`.
         """
-        super().__init__(id=id, classes=classes)
+        super().__init__(*children, id=id, classes=classes)
         self._setup(min_child=min_child, thickness=thickness, ratios=ratios, live=live)
 
     def on_mount(self) -> None:

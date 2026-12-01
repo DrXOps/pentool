@@ -22,7 +22,7 @@ from pentool.tui.screens.base import BaseModuleScreen
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.diff_panel import DiffPanel
 from pentool.tui.widgets.request_editor import RequestEditor, ResponseViewer
-from pentool.tui.widgets.resize_handle import ResizeHandle
+from pentool.tui.widgets.resizable import ResizableRow
 from pentool.tui.widgets.search_bar import SearchBar
 from pentool.tui.widgets.tab_panel import TabbedContentPanel
 from pentool.tui.widgets.tab_registry import TabRegistry
@@ -357,13 +357,15 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         """Build one tab's whole body synchronously.
 
         The widgets keep their per-tab ids (`req-editor-<tab_id>` and friends), so the
-        screen's lookups, the ResizeHandle wiring and the CSS did not change. The panel
+        screen's lookups and the CSS did not change. The panel
         mounts this pane together with the tab — that is why the old chain of
         `call_after_refresh` builders is gone. The one thing that still has to wait is
         the editor's own TextArea: handled in `_load_request_into` when the tab is
         announced.
         """
-        row = Horizontal(
+        # The wrappers place the divider between the editors; the per-tab ids stay on the
+        # panels (the screen's lookups and the CSS use them).
+        row = ResizableRow(
             Vertical(
                 RequestEditor(
                     label="Request Editor",
@@ -372,11 +374,6 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
                 ),
                 classes="req-panel card",
                 id=f"req-panel-{tab_id}",
-            ),
-            ResizeHandle(
-                f"req-panel-{tab_id}",
-                f"resp-panel-{tab_id}",
-                id=f"resize-{tab_id}",
             ),
             Vertical(
                 ResponseViewer(id=f"resp-viewer-{tab_id}"),
