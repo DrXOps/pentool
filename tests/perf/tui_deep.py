@@ -164,7 +164,7 @@ async def run() -> dict:
         await pilot.pause(0.3)
         rss_after_load = _rss_mb()
 
-        rows_loaded = len(proxy_screen._rows_cache)
+        rows_loaded = len(proxy_screen._http.rows)
         results["proxy_full_history_load"] = {
             "rows_loaded": rows_loaded,
             "load_elapsed_s": round(load_elapsed, 2),
@@ -216,7 +216,7 @@ async def run() -> dict:
             "rss_before_mb": round(rss_before_live, 1),
             "rss_after_mb": round(rss_after_live, 1),
             "delta_mb": round(rss_after_live - rss_before_live, 1),
-            "rows_cache_len_after": len(proxy_screen._rows_cache),
+            "rows_cache_len_after": len(proxy_screen._http.rows),
         }
         print(f"[proxy_live_append_100] {results['proxy_live_append_100']}")
 

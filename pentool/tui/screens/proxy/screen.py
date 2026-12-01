@@ -16,7 +16,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Label, Static, TabbedContent, TabPane
 
 from pentool.api.proxy_api import InterceptedRequest, MatchReplaceRule
-from pentool.collections.filter_predicate import FilterOp, FilterPredicate, FilterSpec
+from pentool.collections.filter_predicate import FilterSpec
 from pentool.core.logging import get_logger
 from pentool.services.proxy_service import ProxyService
 from pentool.tui.header import HeaderAction, HeaderSpec, HeaderTab
@@ -26,10 +26,8 @@ from pentool.tui.messages import SendToIntruder, SendToRepeater, SyncScopeToTarg
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.request_context_menu import RequestContextMenuMixin
 from pentool.tui.screens.module_screen import ModuleScreen
+from pentool.tui.screens.proxy.history_tab import HistoryTab
 from pentool.tui.screens.proxy.history_view import (
-    HistoryCounter,
-    merge_older,
-    page_window,
     pick_row,
 )
 from pentool.tui.widgets.content_panel import ContentPanel
@@ -42,7 +40,6 @@ from pentool.tui.widgets.proxy_filter_bar import ProxyFilterBar as FilterBar
 from pentool.tui.widgets.proxy_filter_bar import WsFilterBar
 from pentool.tui.widgets.proxy_helpers import COL_NAMES as _COL_NAMES
 from pentool.tui.widgets.proxy_helpers import make_empty_table as _make_empty_table
-from pentool.tui.widgets.proxy_helpers import row_to_record as _row_to_record
 from pentool.tui.widgets.proxy_helpers import rows_to_arrow as _rows_to_arrow
 from pentool.tui.widgets.request_editor import HttpView
 from pentool.tui.widgets.resize_handle import ResizeHandle
@@ -126,27 +123,14 @@ class ProxyScreen(
         # WS load either silently drop (ids rarely match) or — worse — apply a
         # stale entry when numeric ids collided. Keep a distinct value.
         self._selected_ws_req_id: int | None = None
-        # _rows_cache is kept in DISPLAY order: oldest first (top), newest
-        # last (bottom) — matches the table's top-to-bottom rendering, so
-        # new live requests append at the end instead of requiring a prepend
-        # + full backend rebuild (see _append_row_to_table).
-        self._rows_cache: list[dict] = []
-        self._ws_rows_cache: list[dict] = []
-        # Last Arrow table painted into each history table: prepending an older page
-        # concatenates with it instead of rebuilding every row (534 ms -> 1 ms at 200k).
-        self._rows_arrow = None
-        self._ws_rows_arrow = None
-        #: Last text written to the "Showing N of M" label — a repeated `update()`
-        #: re-measures the widget and costs a layout pass over the whole screen.
-        self._history_count_text: str = ""
-        # Counters: "Showing N of M" for HTTP and WS history (proxy/history_view.py).
-        self._history_counter = HistoryCounter("#history-count", "history")
-        self._ws_history_counter = HistoryCounter("#ws-history-count", "ws history")
-        self._sort_col: int | None = None
-        self._sort_reverse: bool = False
+        # Rows, paging, counters and sort state of the two history tables live in one
+        # object each (`history_tab.HistoryTab`): they were field-pairs here, and the
+        # copies drifted three times. `rows` is kept in DISPLAY order — oldest first
+        # (top), newest last (bottom) — so live requests append at the end instead of
+        # requiring a prepend plus a full backend rebuild.
+        self._http = HistoryTab("http", self._HISTORY_VIEWS["http"])
+        self._ws = HistoryTab("ws", self._HISTORY_VIEWS["ws"])
         self._inspector_visible: bool = False
-        self._current_filters: FilterSpec | None = None
-        self._ws_current_filters: FilterSpec | None = None
         self._pending_req_ids: dict[str, int] = {}
         self._pending_req_ids_ts: dict[str, float] = {}  # BUG-C: timestamps for periodic cleanup
         self._intercept_req: InterceptedRequest | None = None
@@ -159,39 +143,15 @@ class ProxyScreen(
         self._proxy_transition: str = ""
         self._intercept_show_special_chars: bool = False
         self._intercept_raw_full: str = ""
-        # Debounce: batch rapid row appends into one incremental add_rows() call
-        self._pending_append_rows: list[tuple] = []  # (req, row_id) pairs
-        # Adaptive debounce for _append_row_to_table: under light traffic (≤5
-        # rows/burst) use 0.2s; under heavy traffic (bursts from many tabs)
-        # use 0.8s so the main loop isn't flooded with add_rows()/scroll_end().
-        # Reset to fast debounce whenever the queue drains completely.
+        # Adaptive debounce for live rows: under light traffic (≤5 rows/burst) the
+        # table is repainted quickly; under heavy traffic the flush is postponed so
+        # the main loop is not flooded with add_rows()/scroll_end(). The queue itself
+        # and its timer handle belong to the HistoryTab of that table.
         self._append_debounce_fast = 0.2
         self._append_debounce_slow = 0.8
         self._append_debounce_heavy = 0.8
         self._append_burst_count = 0
         self._last_append_burst_ts = 0.0
-        self._debounce_timer = None
-        # Same incremental-append batching for the WS History table, so a live
-        # WS row is added to the tail without a full `_reload_ws_table` rebuild
-        # (which would otherwise reset any scroll-up pagination the user was
-        # navigating). See _append_ws_row_to_table / _flush_pending_ws_rows.
-        self._pending_ws_append_rows: list[dict] = []
-        self._ws_debounce_timer = None
-        # Cap on in-memory _rows_cache size — beyond this, oldest loaded rows
-        # are dropped and _history_oldest_offset is bumped so "scroll up to
-        # load more" can re-fetch them from storage on demand instead of
-        # keeping the whole session's history resident in memory forever.
-        self._ROWS_CACHE_MAX = 1200
-        # "Showing N of M" + scroll-up-to-load-more state (HTTP History only)
-        self._history_total: int = 0  # total rows matching current filters (from COUNT(*))
-        self._history_oldest_offset: int = 0  # how many older rows are NOT yet loaded (above what's in _rows_cache)
-        self._history_loading_more: bool = False
-        self._ws_history_total: int = 0  # total WS rows (from COUNT(*)), for the WS "Showing N of M" label
-        # WS History pagination (scroll-up-to-load-more), mirroring HTTP's
-        # _history_* state. Same rationale: bounded 300-row page so the renderer
-        # isn't starved, older rows re-fetched from storage on demand.
-        self._ws_history_oldest_offset: int = 0
-        self._ws_history_loading_more: bool = False
         # Debounce full reloads while a filter is active: each live request
         # used to trigger a full `_reload_table(filters)` (COUNT + SELECT +
         # Arrow rebuild + refresh) in the main loop. Under dense background
@@ -386,7 +346,7 @@ class ProxyScreen(
 
     def _refresh_tab_data(self, tab_id: str) -> None:
         if tab_id == "tab-http-history":
-            self.run_worker(self._reload_table(self._current_filters))
+            self.run_worker(self._reload_table(self._http.filters))
         elif tab_id == "tab-ws-history":
             self.run_worker(self._reload_ws_table())
         else:
@@ -675,17 +635,17 @@ class ProxyScreen(
     #: The newer-page pipeline is `_reload_history(kind)`; the older-page pipeline is
     #: `_load_more_history(kind)`. Both read the same table, so a difference between the two
     #: tables can only be expressed here — that is the point of the dict.
+    #: What differs between the two history tables — everything else (rows, paging,
+    #: counter, sort state, Arrow snapshot, the debounce buffer) lives in
+    #: `history_tab.HistoryTab`, one object per table. A third history table means one
+    #: entry here plus one `HistoryTab` instance.
     _HISTORY_VIEWS: dict[str, dict[str, object]] = {
         "http": {
             "log_name": "http-history",
             "table_id": "#request-list",
-            "cache": "_rows_cache",
-            "total": "_history_total",
-            "offset": "_history_oldest_offset",
-            "filters": "_current_filters",
-            "arrow": "_rows_arrow",
-            "loading_more": "_history_loading_more",
-            "counter": "_update_history_count_label",
+            "count_id": "#history-count",
+            # HTTP History is a log tail: storage order reversed, cursor on the newest
+            # row, and the whole update painted inside one batch.
             "reverse": True,
             "cursor": "last",
             "batch": True,
@@ -694,13 +654,7 @@ class ProxyScreen(
         "ws": {
             "log_name": "ws-history",
             "table_id": "#ws-request-list",
-            "cache": "_ws_rows_cache",
-            "total": "_ws_history_total",
-            "offset": "_ws_history_oldest_offset",
-            "filters": "_ws_current_filters",
-            "arrow": "_ws_rows_arrow",
-            "loading_more": "_ws_history_loading_more",
-            "counter": "_update_ws_history_count_label",
+            "count_id": "#ws-history-count",
             "reverse": False,
             "cursor": "first",
             "batch": False,
@@ -708,17 +662,33 @@ class ProxyScreen(
         },
     }
 
-    def _history_query_filters(self, kind: str, filters: FilterSpec | None) -> FilterSpec | None:
-        """Filters as they go to storage for one history table.
+    def _history_tab(self, kind: str) -> HistoryTab:
+        """The state object of one history table (see `history_tab.py`)."""
+        return self._http if kind == "http" else self._ws
 
-        WS History is "the websocket rows of the same history": when the user has not
-        narrowed anything down, it adds the `is_websocket` predicate itself. Explicit
-        filters are passed through untouched — the user asked for those rows.
-        """
-        view = self._HISTORY_VIEWS[kind]
-        if view["only_websocket"] and not (filters and not filters.is_empty):
-            return FilterSpec(predicates=[FilterPredicate("is_websocket", FilterOp.EQ, True)])
-        return filters
+    # ── HistoryTab host: the object reaches the widget tree only through these ────
+
+    def history_service(self):
+        """The proxy storage service, or None while it is not open yet."""
+        return self._proxy_service
+
+    async def history_table(self, selector: str, timeout: float = 2.0):
+        """The mounted table, waiting up to *timeout*; None when it never appears."""
+        return await self._table_or_wait(selector, timeout=timeout)
+
+    def history_table_now(self, selector: str):
+        """The mounted table right now, or None — never waits, never raises."""
+        try:
+            return self.query_one(selector, DataTable)
+        except NoMatches as exc:
+            logger.debug("proxy: history table %s is not mounted: %s", selector, exc)
+            return None
+
+    def history_batch(self):
+        """Context manager for one layout pass over several widget updates."""
+        return self.app.batch_update()
+
+    # ── pipelines: thin delegations, the work is in HistoryTab ───────────────────
 
     async def _reload_history(
         self,
@@ -727,83 +697,8 @@ class ProxyScreen(
         order_by: str | None = None,
         order_dir: str = "desc",
     ) -> None:
-        """Load/reload the newest page of one history table from storage.
-
-        Storage returns newest-first; HTTP History shows the page as a log tail
-        (oldest at the top, newest at the bottom), WS History keeps the storage order.
-        Older rows are loaded by `_load_more_history(kind)`.
-        """
-        view = self._HISTORY_VIEWS[kind]
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        try:
-            query_filters = self._history_query_filters(kind, filters)
-            logger.info(
-                "PROXY SCREEN: %s called, predicates=%s order_by=%s %s",
-                view["log_name"],
-                "none" if not query_filters else f"{len(query_filters.predicates)} predicates",
-                order_by or "id",
-                order_dir,
-            )
-            total = await self._proxy_service.count_history(filters=query_filters)
-            newest_first_rows = await self._proxy_service.get_history(
-                limit=_HISTORY_PAGE_SIZE,
-                filters=query_filters,
-                order_by=order_by,
-                desc=(order_dir == "desc"),
-            )
-            rows = list(reversed(newest_first_rows)) if view["reverse"] else list(newest_first_rows)
-            logger.debug(
-                "PROXY SCREEN: %s loaded %d/%d rows (kind=%s)",
-                view["log_name"],
-                len(rows),
-                total,
-                kind,
-            )
-            setattr(self, str(view["cache"]), rows)
-            setattr(self, str(view["total"]), total)
-            setattr(self, str(view["offset"]), max(total - len(rows), 0))
-            setattr(self, str(view["filters"]), filters)
-            # The caches were just replaced: whatever snapshot the table had describes
-            # rows that are no longer loaded. Dropping it before painting means an early
-            # return below leaves "no snapshot" (rebuild from cache) instead of "wrong
-            # snapshot" (prepend onto rows the user cannot see).
-            setattr(self, str(view["arrow"]), None)
-            arrow = _rows_to_arrow(rows)
-            table = await self._table_or_wait(str(view["table_id"]))
-            if table is None:
-                return
-            if view["batch"]:
-                # One layout pass for the whole update instead of one per widget.
-                with self.app.batch_update():
-                    table.set_data(arrow)
-                    # Column widths are owned by the table itself (ProxyDataTable.fit_columns).
-                    table._clear_caches()
-                    table._require_update_dimensions = True
-                    table.refresh()
-                    if rows:
-                        table.move_cursor(row=len(rows) - 1)
-                    getattr(self, str(view["counter"]))()
-            else:
-                getattr(self, str(view["counter"]))()
-                table.set_data(arrow)
-                table._clear_caches()
-                table._require_update_dimensions = True
-                table.refresh()
-                if rows:
-                    table.move_cursor(row=0)
-            # Snapshot for the "load older rows" path: it prepends a page to this
-            # table instead of rebuilding it from the cache. Anything that appends
-            # to the table afterwards invalidates the snapshot (see
-            # `_invalidate_history_arrow`), because a snapshot that no longer
-            # matches the cache would silently drop live rows on the next prepend.
-            setattr(self, str(view["arrow"]), arrow)
-        except Exception:
-            logger.error("%s failed (kind=%s)", view["log_name"], kind, exc_info=True)
-
-    def _invalidate_history_arrow(self, kind: str) -> None:
-        """Forget the Arrow snapshot of *kind* — the table moved on without it."""
-        setattr(self, str(self._HISTORY_VIEWS[kind]["arrow"]), None)
+        """Load/reload the newest page of one history table from storage."""
+        await self._history_tab(kind).reload(self, filters, order_by, order_dir)
 
     async def _reload_table(
         self,
@@ -823,113 +718,25 @@ class ProxyScreen(
         """WS History: the shared pipeline with the WS view configuration."""
         await self._reload_history("ws", filters, order_by, order_dir)
 
-    def _update_history_count_label(self) -> None:
-        """HTTP History counter (the rule lives in proxy/history_view.py).
+    async def _load_more_history(self, kind: str = "http") -> None:
+        """Load one older page of one history table (see `HistoryTab.load_older`)."""
+        await self._history_tab(kind).load_older(self)
 
-        ``oldest_offset > 0`` means older pages exist: the table is capped on purpose, and
-        scroll-up loads the next 300 rows.
-        """
-        self._history_counter.update(
-            self.query_one,
-            len(self._rows_cache),
-            self._history_total,
-            more_available=self._history_oldest_offset > 0,
-        )
+    async def _load_more_ws_history(self) -> None:
+        """WS History: the shared older-page pipeline with the WS view configuration."""
+        await self._load_more_history("ws")
+
+    def _update_history_count_label(self) -> None:
+        """HTTP History counter ("Showing N of M")."""
+        self._http.update_counter(self)
 
     def _update_ws_history_count_label(self) -> None:
-        """WS History counter — same rule and same text cache as HTTP.
+        """WS History counter — the same rule and the same text cache as HTTP."""
+        self._ws.update_counter(self)
 
-        The WS copy used to repaint on every append while HTTP skipped no-op updates;
-        now both share `HistoryCounter`, so a layout pass happens only when the numbers
-        actually change.
-        """
-        self._ws_history_counter.update(
-            self.query_one,
-            len(self._ws_rows_cache),
-            self._ws_history_total,
-            more_available=self._ws_history_oldest_offset > 0,
-        )
-
-    #: How long the older-page loader waits for its table before giving up. The table is
-    #: normally mounted (it is the widget that reported the scroll), so the wait only
-    #: covers a tab switch that happened between the event and the worker.
-    _LOAD_MORE_TABLE_TIMEOUT = 0.5
-
-    async def _load_more_history(self, kind: str = "http") -> None:
-        """Load one older page of one history table when the user scrolls to the top.
-
-        One pipeline for both tables (step 6.1 of the TUI unification): everything that
-        differed between the two copies — table, caches, counters, re-entry flag, and the
-        `is_websocket` predicate — is data in `_HISTORY_VIEWS`. Older rows are prepended to
-        the loaded ones without touching what is already on screen; the scroll offset is
-        re-anchored by the number of prepended rows so the user stays where they were.
-        """
-        view = self._HISTORY_VIEWS[kind]
-        loading_attr = str(view["loading_more"])
-        offset_attr = str(view["offset"])
-        cache_attr = str(view["cache"])
-        if getattr(self, loading_attr) or getattr(self, offset_attr) <= 0:
-            return
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        setattr(self, loading_attr, True)
-        try:
-            page_offset, page_limit = page_window(getattr(self, offset_attr), _HISTORY_PAGE_SIZE)
-            if page_limit <= 0:
-                return
-            older_newest_first = await self._proxy_service.get_history(
-                offset=page_offset,
-                limit=page_limit,
-                filters=self._history_query_filters(kind, getattr(self, str(view["filters"]))),
-            )
-            if not older_newest_first:
-                return
-            current_rows = getattr(self, cache_attr)
-            merged = merge_older(current_rows, older_newest_first)
-            older_rows = merged[: len(merged) - len(current_rows)]
-            setattr(self, cache_attr, merged)
-            setattr(self, offset_attr, page_offset)
-            await self._prepend_history_rows(kind, older_rows)
-            getattr(self, str(view["counter"]))()
-            logger.info(
-                "PROXY SCREEN: %s loaded %d older rows, oldest_offset now %d",
-                view["log_name"],
-                len(older_rows),
-                page_offset,
-            )
-        except Exception:
-            logger.error("%s: loading older rows failed (kind=%s)", view["log_name"], kind, exc_info=True)
-        finally:
-            setattr(self, loading_attr, False)
-
-    async def _prepend_history_rows(self, kind: str, older_rows: list[dict]) -> None:
-        """Put one older page on top of a history table, keeping the view anchored.
-
-        Only the new page is converted to Arrow; the rest is the snapshot the table was
-        last painted from (measured: 534 ms to rebuild 200k rows versus 1 ms for the page
-        plus a concat). When there is no snapshot — live traffic appended rows since the
-        last paint, which invalidates it — the table is rebuilt from the cache.
-        """
-        view = self._HISTORY_VIEWS[kind]
-        table = await self._table_or_wait(str(view["table_id"]), timeout=self._LOAD_MORE_TABLE_TIMEOUT)
-        if table is None:
-            return
-        try:
-            arrow_attr = str(view["arrow"])
-            previous = getattr(self, arrow_attr)
-            if previous is not None:
-                import pyarrow as pa
-
-                arrow = pa.concat_tables([_rows_to_arrow(older_rows), previous])
-            else:
-                arrow = _rows_to_arrow(getattr(self, str(view["cache"])))
-            setattr(self, arrow_attr, arrow)
-            table.set_data(arrow)  # set_data already resets caches and dimensions
-            # After prepending N rows the previously visible row sits N rows lower;
-            # scrolling down by N keeps it in view instead of jumping to the top.
-            table.scroll_to(y=table.scroll_y + len(older_rows), animate=False)
-        except Exception:
-            logger.warning("proxy: %s rows not shown after loading older page", view["log_name"], exc_info=True)
+    def _invalidate_history_arrow(self, kind: str) -> None:
+        """Forget the Arrow snapshot of *kind* — the table moved on without it."""
+        self._history_tab(kind).invalidate_arrow()
 
     def on_proxy_data_table_scrolled_to_top(self, event: ProxyDataTable.ScrolledToTop) -> None:
         """Load one older page when a history table hits the top (infinite scroll).
@@ -946,10 +753,6 @@ class ProxyScreen(
             logger.debug("proxy: scrolled-to-top from %s — not a history table", event.table_id)
             return
         self.run_worker(self._load_more_history(kind), group="proxy-history")
-
-    async def _load_more_ws_history(self) -> None:
-        """WS History: the shared older-page pipeline with the WS view configuration."""
-        await self._load_more_history("ws")
 
     def _setup_tooltips(self) -> None:
         # The module toolbar moved to the header (see header_spec): those buttons
@@ -1118,7 +921,7 @@ class ProxyScreen(
                 actual_row_id = new_row_id
         if req.is_websocket:
             if actual_row_id and actual_row_id != -1:
-                if self._current_filters:
+                if self._http.filters:
                     # With filters active (including "Comments: ON") reload the
                     # whole WS table from the DB, so the 💬 marker and the
                     # filtering take effect immediately (same as HTTP).
@@ -1138,7 +941,7 @@ class ProxyScreen(
                 req.method,
                 req.url[:60],
             )
-        elif self._current_filters:
+        elif self._http.filters:
             self._schedule_filter_reload()
         elif actual_row_id and actual_row_id != -1:
             self._append_row_to_table(req, actual_row_id)
@@ -1166,8 +969,8 @@ class ProxyScreen(
         if not self._filter_reload_pending:
             return
         self._filter_reload_pending = False
-        await self._reload_table(self._current_filters)
-        await self._reload_ws_table(self._current_filters)
+        await self._reload_table(self._http.filters)
+        await self._reload_ws_table(self._http.filters)
 
     def _append_row_to_table(self, req: InterceptedRequest, row_id: int) -> None:
         """Incrementally add a single row — debounced at 150 ms.
@@ -1188,97 +991,21 @@ class ProxyScreen(
             "timestamp": ts,
             "is_websocket": req.is_websocket,
         }
-        self._pending_append_rows.append(row)
-        if self._debounce_timer is None:
-            # Adaptive debounce: if a burst just drained, start fast; if
-            # the burst count keeps growing, use slow debounce so the
-            # main loop doesn't drown in table rebuilds.
-            now = time.time()
-            if now - self._last_append_burst_ts < 0.5:
-                self._append_burst_count += 1
-            else:
-                self._append_burst_count = 0
-            self._last_append_burst_ts = now
-            delay = self._append_debounce_slow if self._append_burst_count > 10 else self._append_debounce_fast
-            self._debounce_timer = self.set_timer(delay, self._flush_pending_rows)
+        # Adaptive debounce: if a burst just drained, start fast; if the burst count
+        # keeps growing, use the slow delay so the main loop does not drown in table
+        # rebuilds. The queue and its timer handle belong to the tab.
+        now = time.time()
+        if now - self._last_append_burst_ts < 0.5:
+            self._append_burst_count += 1
+        else:
+            self._append_burst_count = 0
+        self._last_append_burst_ts = now
+        delay = self._append_debounce_slow if self._append_burst_count > 10 else self._append_debounce_fast
+        self._http.add_pending(self, row, delay)
 
     def _flush_pending_rows(self) -> None:
-        """Append pending rows incrementally (add_rows, no full rebuild), tail-scroll."""
-        self._debounce_timer = None
-        if not self._pending_append_rows:
-            return
-        new_rows = self._pending_append_rows
-        self._pending_append_rows = []
-        self._rows_cache.extend(new_rows)
-        self._history_total += len(new_rows)
-        # See _flush_pending_ws_rows: appended rows make the Arrow snapshot stale.
-        self._invalidate_history_arrow("http")
-        _t0 = time.monotonic()
-        try:
-            table = self.query_one("#request-list", DataTable)
-            _t1 = time.monotonic()
-            records = [_row_to_record(r) for r in new_rows]
-            _t2 = time.monotonic()
-            old_tail = len(self._rows_cache) - len(new_rows) - 1
-            was_at_tail = table.cursor_row >= old_tail
-            try:
-                table.add_rows(records)
-            except Exception as exc:
-                logger.error("PROXY SCREEN: _flush_pending_rows: add_rows crashed: %s", exc, exc_info=True)
-                # Fall back to full rebuild (slow but safe)
-                arrow = _rows_to_arrow(self._rows_cache)
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-            _t3 = time.monotonic()
-            if was_at_tail or table.cursor_row >= len(self._rows_cache) - 1:
-                table.scroll_end(animate=False)
-            _t4 = time.monotonic()
-            if len(new_rows) > 50 or (_t4 - _t0) > 0.05:
-                logger.warning(
-                    "PROXY SCREEN: _flush_pending_rows: %d rows, "
-                    "query_one=%.1fms _row_to_record=%.1fms add_rows=%.1fms scroll_end=%.1fms total=%.1fms",
-                    len(new_rows),
-                    (_t1 - _t0) * 1000,
-                    (_t2 - _t1) * 1000,
-                    (_t3 - _t2) * 1000,
-                    (_t4 - _t3) * 1000,
-                    (_t4 - _t0) * 1000,
-                )
-            # add_rows() appends at the BOTTOM and never shifts existing row
-            # indexes, so a highlighted row keeps pointing at the same request
-            # even while live traffic streams in. Auto-scroll to the bottom
-            # ONLY when the user was already sitting at the tail (following
-            # the stream, tail -f style) — if they have selected an older row
-            # further up, don't yank their cursor/selection down to the newest
-            # entry. That is the second barrier behind the _selected_req_id
-            # race guard.
-            #
-            # Previous logic keyed the "follow the stream" decision on
-            # `table.has_focus`, which goes False the instant a context menu
-            # (or any other widget) takes focus — so opening the right-click
-            # menu over a selected row made the next incoming request fire
-            # scroll_end() and yank the table to the newest entry, moving the
-            # requested row out from under the user's cursor. We now judge by
-            # the cursor's position relative to the OLD tail *before* the
-            # append, independent of focus: only follow the stream when the
-            # cursor was at (or past) the last row already there.
-        except Exception:
-            logger.warning("proxy: pending rows not flushed", exc_info=True)
-        # Cap unbounded growth of the in-memory cache during very long
-        # sessions: drop the oldest rows once we exceed the cap and mark
-        # them as available again via _history_oldest_offset so scrolling
-        # up re-fetches them from storage instead of leaking memory.
-        if len(self._rows_cache) > self._ROWS_CACHE_MAX:
-            overflow = len(self._rows_cache) - self._ROWS_CACHE_MAX
-            self._rows_cache = self._rows_cache[overflow:]
-            self._history_oldest_offset += overflow
-            try:
-                table = self.query_one("#request-list", DataTable)
-                arrow = _rows_to_arrow(self._rows_cache)
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-                table.scroll_end(animate=False)
-            except Exception:
-                logger.warning("proxy: rows cache trim failed", exc_info=True)
-        self._update_history_count_label()
+        """Append queued HTTP rows incrementally (see `HistoryTab.flush`)."""
+        self._http.flush(self)
 
     def _append_ws_row_to_table(self, req: InterceptedRequest, row_id: int) -> None:
         """Incrementally add a single WS row — debounced like HTTP.
@@ -1301,52 +1028,15 @@ class ProxyScreen(
             "timestamp": ts,
             "is_websocket": True,
         }
-        self._pending_ws_append_rows.append(row)
-        if self._ws_debounce_timer is None:
-            self._ws_debounce_timer = self.set_timer(0.15, self._flush_pending_ws_rows)
+        self._ws.add_pending(self, row, 0.15)
 
     def _flush_pending_ws_rows(self) -> None:
-        """Flush pending WS rows via incremental add_rows(), tail-append."""
-        self._ws_debounce_timer = None
-        if not self._pending_ws_append_rows:
-            return
-        new_rows = self._pending_ws_append_rows
-        self._pending_ws_append_rows = []
-        self._ws_rows_cache.extend(new_rows)
-        self._ws_history_total += len(new_rows)
-        # The table now holds rows the Arrow snapshot does not know about: keeping it
-        # would make the next "load older page" prepend to a stale table and drop them.
-        self._invalidate_history_arrow("ws")
-        try:
-            table = self.query_one("#ws-request-list", DataTable)
-            records = [_row_to_record(r) for r in new_rows]
-            old_tail = len(self._ws_rows_cache) - len(new_rows) - 1
-            was_at_tail = table.cursor_row >= old_tail
-            try:
-                table.add_rows(records)
-            except Exception as exc:
-                logger.error("PROXY SCREEN: _flush_pending_ws_rows: add_rows crashed: %s", exc, exc_info=True)
-                arrow = _rows_to_arrow(self._ws_rows_cache)
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-            if was_at_tail or table.cursor_row >= len(self._ws_rows_cache) - 1:
-                table.scroll_end(animate=False)
-        except Exception:
-            logger.warning("proxy: pending WS rows not flushed", exc_info=True)
-        # Cap unbounded growth of _ws_rows_cache during long sessions — oldest
-        # rows become re-fetchable via scroll-up (_ws_history_oldest_offset),
-        # same strategy as HTTP's _flush_pending_rows.
-        if len(self._ws_rows_cache) > self._ROWS_CACHE_MAX:
-            overflow = len(self._ws_rows_cache) - self._ROWS_CACHE_MAX
-            self._ws_rows_cache = self._ws_rows_cache[overflow:]
-            self._ws_history_oldest_offset += overflow
-            try:
-                table = self.query_one("#ws-request-list", DataTable)
-                arrow = _rows_to_arrow(self._ws_rows_cache)
-                table.set_data(arrow)  # set_data already resets caches and dimensions
-                table.scroll_end(animate=False)
-            except Exception:
-                logger.warning("proxy: WS rows cache trim failed", exc_info=True)
-        self._update_ws_history_count_label()
+        """Append queued WS rows incrementally (see `HistoryTab.flush`).
+
+        A live WS row only touches the tail, so any scroll-up pagination the user
+        was navigating stays intact.
+        """
+        self._ws.flush(self)
 
     def _select_row(self, row_idx: int) -> None:
         """Highlight of an HTTP History row → details, debounced by 0.25 s.
@@ -1354,7 +1044,7 @@ class ProxyScreen(
         The debounce exists because the highlight event fires while the cursor moves
         through rows; loading details for every passed row would flood the storage.
         """
-        row = pick_row(self._rows_cache, row_idx)
+        row = pick_row(self._http.rows, row_idx)
         if row is None:
             return
         new_id = row.get("id")
@@ -1367,7 +1057,7 @@ class ProxyScreen(
 
     def _select_ws_row(self, row_idx: int) -> None:
         """Highlight of a WS History row → details, loaded at once (WS rows are few)."""
-        row = pick_row(self._ws_rows_cache, row_idx)
+        row = pick_row(self._ws.rows, row_idx)
         if row is None:
             return
         row_id = row.get("id")
@@ -1389,9 +1079,9 @@ class ProxyScreen(
         Enter/double-click which just select the row as usual."""
         if event.row_index < 0 or event.column_index != 1:  # column 1 = Host
             return
-        if not (0 <= event.row_index < len(self._rows_cache)):
+        if not (0 <= event.row_index < len(self._http.rows)):
             return
-        row = self._rows_cache[event.row_index]
+        row = self._http.rows[event.row_index]
         comment = str(row.get("comment", "") or "")
         if comment.strip():
             self._comment_dialog(initial_comment=comment)
@@ -1459,6 +1149,13 @@ class ProxyScreen(
         self.call_after_refresh(self._render_entry_details, entry, "ws")
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        """Sort one history table by clicking its header.
+
+        Each table carries its own `SortState` (in its `HistoryTab`): with one shared
+        state, clicking a header in WS History then in HTTP History treated the other
+        table's column index as "the same column" and flipped the wrong direction, so
+        the SQL `ORDER BY` did not match the arrow the user saw.
+        """
         order_by_map = {
             "ID": "id",
             "Host": "host",
@@ -1468,39 +1165,25 @@ class ProxyScreen(
             "Size": "length",
             "Time": "timestamp",
         }
-        if event.data_table.id == "ws-request-list":
-            self._sort_table_sql(
-                event,
-                _COL_NAMES,
-                order_by_map=order_by_map,
-                reload_cb=lambda order_by, order_dir: self._reload_ws_table(
-                    filters=self._ws_current_filters,
-                    order_by=order_by,
-                    order_dir=order_dir,
-                ),
-            )
-        else:
-            self._sort_table_sql(
-                event,
-                _COL_NAMES,
-                order_by_map=order_by_map,
-                reload_cb=lambda order_by, order_dir: self._reload_table(
-                    filters=self._current_filters,
-                    order_by=order_by,
-                    order_dir=order_dir,
-                ),
-            )
+        tab = self._ws if event.data_table.id == "ws-request-list" else self._http
+        self._sort_table_sql(
+            event,
+            _COL_NAMES,
+            order_by_map=order_by_map,
+            reload_cb=lambda order_by, order_dir: tab.reload(self, tab.filters, order_by, order_dir),
+            state=tab.sort,
+        )
 
     def on_proxy_filter_bar_filter_changed(self, event: FilterBar.FilterChanged) -> None:
         """HTTP History filter changed → reload."""
         spec = event.spec if event.spec and not event.spec.is_empty else None
-        self._current_filters = spec
+        self._http.filters = spec
         self.run_worker(self._reload_table(spec))
 
     def on_ws_filter_bar_filter_changed(self, event: WsFilterBar.FilterChanged) -> None:
         """WS History filter changed → reload."""
         spec = event.spec if event.spec and not event.spec.is_empty else None
-        self._ws_current_filters = spec
+        self._ws.filters = spec
         self.run_worker(self._reload_ws_table(spec))
 
     def action_toggle_inspector(self) -> None:
@@ -1538,18 +1221,15 @@ class ProxyScreen(
             logger.debug("proxy: switch to tab %s failed: %s", tab_id, exc)
 
     def _reload_http_history_on_switch(self) -> None:
-        """Rebuild the backend from _rows_cache when switching to HTTP History."""
+        """Rebuild the backend from the row cache when switching to HTTP History."""
         try:
             table = self.query_one("#request-list", DataTable)
-            if not self._rows_cache:
+            if not self._http.rows:
                 return
-            import pentool.tui.screens.proxy.screen as _ps
-
-            arrow = _ps._rows_to_arrow(self._rows_cache)
+            arrow = _rows_to_arrow(self._http.rows)
             table.set_data(arrow)  # set_data already resets caches and dimensions
-            self._rows_arrow = arrow  # the table and the snapshot agree again
-            if self._rows_cache:
-                table.scroll_end(animate=False)
+            self._http.arrow = arrow  # the table and the snapshot agree again
+            table.scroll_end(animate=False)
         except Exception:
             # The table keeps its old contents even though rows are in the cache —
             # exactly the case this method was written to fix.
@@ -1798,7 +1478,7 @@ class ProxyScreen(
         try:
             await self._proxy_service.delete_request(self._selected_req_id)
             self._selected_req_id = None
-            await self._reload_table(self._current_filters)
+            await self._reload_table(self._http.filters)
         except Exception as exc:
             logger.error("Delete failed: %s", exc)
 
@@ -1884,7 +1564,7 @@ class ProxyScreen(
             logger.warning("proxy: inspector not loaded for entry %s", entry_id, exc_info=True)
 
     def action_load_history(self) -> None:
-        self.run_worker(self._reload_table(self._current_filters))
+        self.run_worker(self._reload_table(self._http.filters))
 
     def action_toggle_proxy(self) -> None:
         proxy = self._get_proxy()
@@ -1927,11 +1607,7 @@ class ProxyScreen(
             get_event_bus().clear_history((ProxyRequestCaptured, ProxyRequestCompleted))
         except Exception as exc:
             logger.debug("PROXY SCREEN: _do_clear_table: EventBus history purge failed: %s", exc)
-        self._rows_cache = []
-        self._current_filters = None
-        self._history_total = 0
-        self._history_oldest_offset = 0
-        self._invalidate_history_arrow("http")
+        self._http.clear()
         try:
             table = self.query_one("#request-list", DataTable)
             table.clear_data()
@@ -2161,8 +1837,8 @@ class ProxyScreen(
         try:
             table = self.query_one("#request-list", DataTable)
             cursor_row = table.cursor_row
-            if 0 <= cursor_row < len(self._rows_cache):
-                self._selected_req_id = self._rows_cache[cursor_row].get("id")
+            if 0 <= cursor_row < len(self._http.rows):
+                self._selected_req_id = self._http.rows[cursor_row].get("id")
         except NoMatches as exc:
             # The menu opens, but its actions will be applied to the wrong row —
             # not the one the user clicked: the table is not in the tree (the
@@ -2269,8 +1945,8 @@ class ProxyScreen(
         try:
             table = self.query_one("#request-list", DataTable)
             row_idx = table.cursor_row
-            if 0 <= row_idx < len(self._rows_cache):
-                host = str(self._rows_cache[row_idx].get("host", ""))
+            if 0 <= row_idx < len(self._http.rows):
+                host = str(self._http.rows[row_idx].get("host", ""))
                 if host:
                     return host
         except Exception as exc:
@@ -2278,9 +1954,9 @@ class ProxyScreen(
             # hide that the primary path stopped working.
             logger.debug("proxy: host by cursor row unavailable: %s", exc)
         # Fallback — look up by _selected_req_id
-        if self._selected_req_id is None or not self._rows_cache:
+        if self._selected_req_id is None or not self._http.rows:
             return ""
-        for row in self._rows_cache:
+        for row in self._http.rows:
             if row.get("id") == self._selected_req_id:
                 return str(row.get("host", ""))
         return ""
@@ -2426,13 +2102,13 @@ class ProxyScreen(
                 msg = f"Marked: {label}" if color else "Mark cleared"
                 self.notify(msg, timeout=2)
                 # Update cache
-                for row in self._rows_cache:
+                for row in self._http.rows:
                     if row.get("id") == request_id:
                         row["color"] = color
                         row["tags"] = color
                         break
                 # Visual update: rebuild table to show color dot in Host column
-                await self._reload_table(self._current_filters)
+                await self._reload_table(self._http.filters)
         except Exception as exc:
             logger.error("Failed to mark request: %s", exc)
 
@@ -2469,13 +2145,13 @@ class ProxyScreen(
                 self._current_comment = comment
             # Keep cache in sync so the list-row indicator (💬) updates
             # immediately, same as _mark_request does for color/tags.
-            for row in self._rows_cache:
+            for row in self._http.rows:
                 if row.get("id") == request_id:
                     row["comment"] = comment
                     break
             # Visual update: rebuild table so the 💬 marker in Host shows up
             # right away instead of only after the next reload/restart.
-            await self._reload_table(self._current_filters)
+            await self._reload_table(self._http.filters)
             self.notify_user("Comment saved" if comment else "Comment cleared", timeout=2)
         except Exception:
             logger.error("proxy: comment not saved", exc_info=True)

@@ -136,7 +136,7 @@ class TestProxyScreen:
             screen = app.query_one(ProxyScreen)
 
             # Seed the display cache so _select_row has rows to pick from.
-            screen._rows_cache = [{"id": 1, "host": "a"}, {"id": 2, "host": "b"}]
+            screen._http.rows = [{"id": 1, "host": "a"}, {"id": 2, "host": "b"}]
 
             # get_full_entry: id=1 is SLOW, id=2 returns immediately.
             async def fake_get_full_entry(row_id: int) -> dict | None:

@@ -139,7 +139,7 @@ facts:
     since: "2026-11-25"
 
   - id: proxy.history_counter
-    claim: "Счётчик истории Proxy («Showing N of M») — одна реализация для HTTP и WS"
+    claim: "История Proxy: счётчик «Showing N of M», строки, пагинация и снимок таблицы — один объект `HistoryTab` на таблицу; у HTTP и WS нет копий"
     kind: code
     check: proxy_history_counter
     since: "2026-11-25"

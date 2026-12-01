@@ -261,37 +261,47 @@ def recon_prompts() -> tuple[bool, str]:
 def proxy_history_counter() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/proxy/history_view.py")
     screen = _read("pentool/tui/screens/proxy/screen.py")
-    two_counters = screen.count("HistoryCounter(") >= 2
-    # No hand-rolled "Showing N of M" left in the screen.
-    no_inline_text = "Showing {shown" not in screen and 'f"Showing ' not in screen
-    delegates = screen.count("_counter.update(") >= 2
-    # Pagination window/prepend: one implementation, driven by `_HISTORY_VIEWS` (step 6.1).
-    # Before the unification each table had a copy, so the count was >= 2; now a second
-    # occurrence is exactly the regression this line guards against.
-    paging_shared = screen.count("page_window(") == 1 and screen.count("merge_older(") == 1
-    loading_shared = (
+    # Step 6.2: the per-table state and both pipelines live in one object; the screen
+    # keeps thin delegations. So the "one implementation" checks now look at
+    # history_tab.py, and the screen must NOT contain a second copy of them.
+    tab_module = _exists("pentool/tui/screens/proxy/history_tab.py")
+    tab = _read("pentool/tui/screens/proxy/history_tab.py") if tab_module else ""
+    two_counters = tab.count("HistoryCounter(") == 1
+    # No hand-rolled "Showing N of M" left anywhere in the two files.
+    no_inline_text = "Showing {shown" not in screen + tab and 'f"Showing ' not in screen + tab
+    delegates = tab.count("self.counter.update(") == 1
+    # Pagination window/prepend: one implementation, in the object, absent from the screen.
+    paging_shared = (
+        tab.count("page_window(") == 1 and tab.count("merge_older(") == 1 and screen.count("page_window(") == 0
+    )
+    # One reload pipeline and one older-page pipeline, both in the object.
+    pipelines = tab.count("async def reload(") == 1 and tab.count("async def load_older(") == 1
+    no_second_copy = (
         screen.count("async def _load_more_history(") == 1
-        and screen.count('_load_more_history("ws")') == 1
-        and screen.count('"loading_more": "') == 2
+        and screen.count("_history_tab(kind).load_older(self)") == 1
+        and screen.count("_history_tab(kind).reload(self") == 1
     )
     # Row picking for both tables (step 6.3): bounds check and "same row" shortcut.
     picking_shared = screen.count("pick_row(") >= 2
     # Both counters must say how to reach older pages (step 6.4).
-    hint_shared = screen.count("more_available=") >= 2
+    hint_shared = tab.count("more_available=") == 1
     ok = (
         module
+        and tab_module
         and two_counters
         and no_inline_text
         and delegates
         and paging_shared
-        and loading_shared
+        and pipelines
+        and no_second_copy
         and picking_shared
         and hint_shared
     )
     return ok, (
-        f"модуль: {module}; счётчиков на общей реализации: {two_counters}; "
-        f"формат в одном месте: {no_inline_text}; оба делегируют: {delegates}; "
-        f"пагинация одна на обе таблицы: {paging_shared}; догрузка одна на обе: {loading_shared}; "
+        f"модуль: {module}; объект таблицы: {tab_module}; "
+        f"счётчик один на обе таблицы: {two_counters}; формат в одном месте: {no_inline_text}; "
+        f"делегирует объекту: {delegates}; пагинация в объекте: {paging_shared}; "
+        f"конвейеры в объекте: {pipelines}; в экране только делегирование: {no_second_copy}; "
         f"выбор строки общий: {picking_shared}; подсказка пагинации: {hint_shared}"
     )
 
