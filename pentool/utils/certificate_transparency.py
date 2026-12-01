@@ -27,11 +27,17 @@ logger = logging.getLogger(__name__)
 
 CRT_SH_URL = "https://crt.sh/?q=%25.{domain}&output=json"
 
+#: Statuses worth another attempt: crt.sh is a free, heavily loaded service and answers
+#: 502/503/504 under load, 429 when it throttles, 408 on its own slow reads.
+_TRANSIENT_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+
 
 def _describe(exc: BaseException) -> str:
     """`Type: message` — several HTTP client errors have an empty message."""
     message = str(exc).strip()
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
 # Rate-limit: crt.sh has no documented limit but will throttle heavy usage.
 # 10 req/min is a safe default for casual use.
 MAX_REQUESTS_PER_MINUTE = 10
@@ -126,7 +132,8 @@ class CertTransparencyClient:
                     logger.debug("retrying crt.sh in %.0fs", delay)
                     await asyncio.sleep(delay)
                 else:
-                    result.error = _describe(exc)
+                    status = getattr(exc, "status", None)
+                    result.error = f"HTTP {status}" if status else _describe(exc)
             except json.JSONDecodeError as exc:
                 logger.warning("crt.sh JSON decode error for %s: %s", domain, exc)
                 result.error = f"JSON decode: {exc}"
@@ -174,6 +181,19 @@ class CertTransparencyClient:
         session = await self._ensure_session()
 
         async with session.get(url) as resp:
+            if resp.status in _TRANSIENT_STATUSES:
+                # crt.sh answers 502/503/504 when it is loaded and 429 when it throttles.
+                # Returning "no data" here (the old behaviour) turned the first hiccup into
+                # "crt.sh error" on the Recon screen with no retry at all; raising a
+                # ClientError lets the retry loop below back off and try again.
+                logger.debug("crt.sh busy (%d) for %s", resp.status, domain)
+                raise aiohttp.ClientResponseError(
+                    resp.request_info,
+                    resp.history,
+                    status=resp.status,
+                    message="crt.sh is busy",
+                    headers=resp.headers,
+                )
             if resp.status != 200:
                 logger.warning(
                     "crt.sh HTTP %d for %s",

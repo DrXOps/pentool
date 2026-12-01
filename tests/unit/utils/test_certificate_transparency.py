@@ -76,3 +76,82 @@ async def test_client_error_with_empty_message_still_names_its_type(monkeypatch)
     result = await client.get_subdomains_detailed("example.com")
 
     assert result.error == "ClientError", "пустое сообщение не должно давать пустую причину"
+
+
+class _RequestInfo:
+    """Minimal stand-in: aiohttp's `str(error)` reads `request_info.real_url`."""
+
+    url = real_url = "https://crt.sh/"
+    method = "GET"
+
+
+def _busy_status(status: int) -> aiohttp.ClientResponseError:
+    """What `_fetch` raises for a status worth another attempt."""
+    return aiohttp.ClientResponseError(
+        request_info=_RequestInfo(),  # type: ignore[arg-type]
+        history=(),
+        status=status,
+        message="crt.sh is busy",
+    )
+
+
+@pytest.mark.parametrize("status", [502, 503, 504, 429, 500, 408])
+async def test_a_busy_crt_sh_is_retried_and_the_lookup_succeeds(monkeypatch, status: int) -> None:
+    """Owner report (2026-12-01): an "crt.sh error" in the Recon module.
+
+    crt.sh answers 502/503 while it is loaded; the client used to return "no data" on any
+    non-200 **without a retry**, so the first hiccup became an error on the Recon screen.
+    """
+    client = _client()
+    attempts = {"n": 0}
+
+    async def fetch(domain: str) -> Any:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise _busy_status(status)
+        return [{"name_value": "a.example.com", "id": 1}]
+
+    monkeypatch.setattr(client, "_fetch", fetch)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    assert result.error is None, f"status {status} must not become an error: {result.error!r}"
+    assert attempts["n"] == 2, f"status {status} was not retried"
+    assert "a.example.com" in result.subdomains
+
+
+async def test_a_busy_crt_sh_reports_the_status_after_the_last_attempt(monkeypatch) -> None:
+    """The error text must say HTTP 503, not an exception repr with an empty message."""
+    client = _client(retries=2)
+
+    async def always_busy(_domain: str) -> Any:
+        raise _busy_status(503)
+
+    monkeypatch.setattr(client, "_fetch", always_busy)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    assert result.error == "HTTP 503", result.error
+
+
+async def test_a_hard_status_is_not_retried(monkeypatch) -> None:
+    """403 means "no", not "later": retrying it only wastes the rate limit."""
+    client = _client(retries=3)
+    attempts = {"n": 0}
+
+    async def forbidden(_domain: str) -> Any:
+        attempts["n"] += 1
+        return None  # what `_fetch` returns for a non-retryable status
+
+    monkeypatch.setattr(client, "_fetch", forbidden)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    assert attempts["n"] == 1, "a hard status must not be retried"
+    assert result.error == "empty response"
