@@ -90,9 +90,7 @@ def test_no_partial_paint_when_nothing_was_found() -> None:
     from types import SimpleNamespace as _NS
 
     screen, _logged = _screen()
-    screen._runner = _NS(
-        last_report=_NS(errors=[], subdomains=[], endpoints=[], param_fuzz=[], real_ips=[])
-    )
+    screen._runner = _NS(last_report=_NS(errors=[], subdomains=[], endpoints=[], param_fuzz=[], real_ips=[]))
     painted: list = []
     screen._display_results = lambda report: painted.append(report)  # type: ignore[method-assign]
 

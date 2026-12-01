@@ -277,9 +277,7 @@ class ResizeHandle(Widget):
         if region is None:
             return
         ghost = Static(
-            _GHOST_VERTICAL * max(1, region.height)
-            if not self._vertical
-            else _GHOST_HORIZONTAL * max(1, region.width),
+            _GHOST_VERTICAL * max(1, region.height) if not self._vertical else _GHOST_HORIZONTAL * max(1, region.width),
             classes="resize-ghost",
         )
         ghost.styles.position = "absolute"

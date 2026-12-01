@@ -37,7 +37,7 @@ from pentool.core.logging import get_logger
 from pentool.tui.dialogs.intruder_generate import GenerateDialog
 from pentool.tui.dialogs.intruder_input import InputDialog
 from pentool.tui.dialogs.intruder_smart_payloads import SmartPayloadsDialog
-from pentool.tui.header import HeaderSpec
+from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import INTRUDER_BINDINGS
 from pentool.tui.markup import esc
 from pentool.tui.messages import SendToRepeater
@@ -157,6 +157,10 @@ class _TabId:
     ACTIONS_BOX = "actions-box"
     PROGRESS_BOX = "progress-box"
     ACTIONS_ROW = "actions-row"
+    OPTIONS_ROW = "options-row"
+    THREADS_INPUT = "threads-input"
+    DELAY_INPUT = "delay-input"
+    LIMIT_INDICATOR = "limit-indicator"
     BTN_TAB_START = "btn-tab-start"
     BTN_TAB_STOP = "btn-tab-stop"
     BTN_TAB_EXPORT = "btn-tab-export"
@@ -572,6 +576,27 @@ class IntruderScreen(
                 id=self._wid(tab_id, _TabId.ACTIONS_ROW),
                 classes="intruder-actions-row",
             ),
+            Horizontal(
+                Label("Threads:", classes="toolbar-label"),
+                Input(
+                    str(tab.thread_count if tab else 10),
+                    id=self._wid(tab_id, _TabId.THREADS_INPUT),
+                    placeholder="10",
+                    compact=True,
+                    type="integer",
+                ),
+                Label("Delay(ms):", classes="toolbar-label"),
+                Input(
+                    str(tab.delay_ms if tab else 0),
+                    id=self._wid(tab_id, _TabId.DELAY_INPUT),
+                    placeholder="0",
+                    compact=True,
+                    type="integer",
+                ),
+                Static("adaptive: —", id=self._wid(tab_id, _TabId.LIMIT_INDICATOR), classes="toolbar-label"),
+                id=self._wid(tab_id, _TabId.OPTIONS_ROW),
+                classes="intruder-actions-row",
+            ),
             id=self._wid(tab_id, _TabId.ACTIONS_BOX),
             classes="card intruder-actions",
         )
@@ -755,16 +780,9 @@ class IntruderScreen(
         first tab is created in ``on_mount`` before layout), and that is no
         reason to break tab switching.
         """
-        if self._toolbar_tab_id != state.tab_id:
-            # The toolbar shows a DIFFERENT tab (batch restore creates tabs in a
-            # row, and _sync_toolbar_from_tab only gets through for the active
-            # one). Saving now would write somebody else's values into this tab:
-            # 55 threads restored from the DB turned into the default 10 on the
-            # very first switch.
-            return
         try:
-            threads = self.query_one("#intruder-threads", Input)
-            delay = self.query_one("#intruder-delay", Input)
+            threads = self.query_one(f"#{self._wid(state.tab_id, _TabId.THREADS_INPUT)}", Input)
+            delay = self.query_one(f"#{self._wid(state.tab_id, _TabId.DELAY_INPUT)}", Input)
         except NoMatches:
             return
         # An empty field is not zero threads but "the user erased the value";
@@ -801,9 +819,12 @@ class IntruderScreen(
         active one.
         """
         try:
-            self.query_one("#intruder-threads", Input).value = str(tab.thread_count if tab.thread_count else 10)
-            self.query_one("#intruder-delay", Input).value = str(tab.delay_ms if tab.delay_ms else 0)
-            self._toolbar_tab_id = tab.tab_id
+            self.query_one(f"#{self._wid(tab.tab_id, _TabId.THREADS_INPUT)}", Input).value = str(
+                tab.thread_count if tab.thread_count else 10
+            )
+            self.query_one(f"#{self._wid(tab.tab_id, _TabId.DELAY_INPUT)}", Input).value = str(
+                tab.delay_ms if tab.delay_ms else 0
+            )
         except Exception as exc:
             logger.debug("_sync_toolbar_from_tab: %s", exc)
         self._sync_limit_indicator(tab)
@@ -815,7 +836,7 @@ class IntruderScreen(
     def _sync_limit_indicator(self, tab: _IntruderTabState) -> None:
         """Show the active tab's last adaptive-limit note (or the resting state)."""
         try:
-            indicator = self.query_one("#intruder-limit", Static)
+            indicator = self.query_one(f"#{self._wid(tab.tab_id, _TabId.LIMIT_INDICATOR)}", Static)
         except NoMatches as exc:
             # The control row is not composed yet (a restored tab before mount).
             logger.debug("intruder: limit indicator not found: %s", exc)
@@ -927,21 +948,8 @@ class IntruderScreen(
     # ── Compose ──────────────────────────────────────────────────────────
 
     def compose(self) -> ComposeResult:
-        # ── One control row: attack settings + tab add/remove ────────────────
-        # The owner asked for the settings (threads/delay) to sit on the same line
-        # as the ➕/➖ Tab buttons: one strip instead of a settings toolbar plus two header
-        # buttons. Start/Pause/Stop and Export/Clear stay in the module header.
-        with Horizontal(id="intruder-control-row"):
-            yield Label("Threads:", classes="toolbar-label")
-            yield Input("10", id="intruder-threads", placeholder="10", compact=True, type="integer")
-            yield Label("Delay(ms):", classes="toolbar-label")
-            yield Input("0", id="intruder-delay", placeholder="0", compact=True, type="integer")
-            # The Turbo checkbox is gone: it was a transport profile behind a switch. What the
-            # user needs to see is the current adaptive limit and why it moved (PRO).
-            yield Static("adaptive: —", id="intruder-limit", classes="toolbar-label")
-            yield ToolbarButton("➕ Tab", "btn-intruder-new-tab")
-            yield ToolbarButton("➖ Tab", "btn-intruder-close-tab")
-
+        # No module-level control row: threads/delay/adaptive are per-tab (they belong
+        # with Start/Stop), and ➕/➖ are module actions in the strip — owner's rule.
         # ── TabbedContentPanel (full per-tab UI inside) ───────────────────
         yield TabbedContentPanel[_IntruderTabState](
             id="intruder-tabs",
@@ -963,10 +971,15 @@ class IntruderScreen(
         tab = self._active_tab
         done = tab.result_count if tab else 0
         counters: tuple[str, ...] = (f"{done} req",) if done else ()
-        # Every attack control belongs to the tab (owner rule 2026-12-01): Start/Pause/Stop,
-        # Export and Clear sit in the tab's framed box above Payloads. The module strip
-        # keeps only what is not an action — the request counter.
-        return HeaderSpec(counters=counters)
+        # Attack controls belong to the tab (Start/Pause/Stop, Export, Clear, and the
+        # density: threads/delay/adaptive). The strip keeps the counter and the tab pair.
+        return HeaderSpec(
+            counters=counters,
+            actions=(
+                HeaderAction("new_tab", "➕ Tab"),
+                HeaderAction("close_tab", "➖ Tab"),
+            ),
+        )
 
     #: Header buttons (see `header_spec`) → methods that run them.
     ACTIONS = {
@@ -976,14 +989,6 @@ class IntruderScreen(
         "export": "_export_csv",
         "clear": "_clear_results",
     }
-
-    @on(ToolbarButton.Pressed, "#btn-intruder-new-tab")
-    def _on_new_tab_button(self, _event: ToolbarButton.Pressed) -> None:
-        self.action_new_tab()
-
-    @on(ToolbarButton.Pressed, "#btn-intruder-close-tab")
-    def _on_close_tab_button(self, _event: ToolbarButton.Pressed) -> None:
-        self.action_close_tab()
 
     def _header_start_or_resume(self) -> None:
         """One button for both: a paused attack resumes, anything else starts."""
@@ -1421,9 +1426,12 @@ class IntruderScreen(
         license_info = get_session_license()
         is_pro = license_info.is_pro() if license_info else False
         try:
-            threads_input = self.query_one("#intruder-threads", Input)
-            delay_input = self.query_one("#intruder-delay", Input)
-            limit_indicator = self.query_one("#intruder-limit", Static)
+            tab_id = self._active_tab_id
+            if not tab_id:
+                return
+            threads_input = self.query_one(f"#{self._wid(tab_id, _TabId.THREADS_INPUT)}", Input)
+            delay_input = self.query_one(f"#{self._wid(tab_id, _TabId.DELAY_INPUT)}", Input)
+            limit_indicator = self.query_one(f"#{self._wid(tab_id, _TabId.LIMIT_INDICATOR)}", Static)
             # The numbers live in `core/features.py` (LIMITS), not here: the site, the
             # licence portal and the input hints must not drift apart.
             plan = "pro" if is_pro else "free"

@@ -57,6 +57,7 @@ def test_without_an_app_the_last_pushed_state_is_used(monkeypatch) -> None:
 
     assert "8081" in spec.state[0].label
 
+
 def test_running_scan_is_shown_from_the_activity_registry(monkeypatch) -> None:
     """Scan state is a push too: the registry is the live source, so a scan started while the
     Dashboard was unmounted still shows up."""

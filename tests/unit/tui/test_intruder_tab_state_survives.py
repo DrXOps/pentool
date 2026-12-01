@@ -76,7 +76,7 @@ class TestToolbarValuesSurviveTabSwitch:
             screen, panel = await _mounted(pilot)
             first = panel.active_tab_id
 
-            screen.query_one("#intruder-threads", Input).value = "77"
+            screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value = "77"
             await _settle(pilot)
 
             panel.action_new_tab()
@@ -85,7 +85,7 @@ class TestToolbarValuesSurviveTabSwitch:
 
             panel.switch_to(first)
             await _settle(pilot)
-            assert screen.query_one("#intruder-threads", Input).value == "77", (
+            assert screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value == "77", (
                 "threads typed on the first tab were lost: the toolbar was pushed "
                 "into the new tab on activation but never read back out of the tab "
                 "being left behind"
@@ -93,7 +93,7 @@ class TestToolbarValuesSurviveTabSwitch:
 
             panel.switch_to(second)
             await _settle(pilot)
-            assert screen.query_one("#intruder-threads", Input).value == "10", (
+            assert screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value == "10", (
                 "the second tab must keep its own thread count, not inherit 77"
             )
 
@@ -103,7 +103,7 @@ class TestToolbarValuesSurviveTabSwitch:
             screen, panel = await _mounted(pilot)
             first = panel.active_tab_id
 
-            screen.query_one("#intruder-delay", Input).value = "250"
+            screen.query_one(f"#delay-input-{panel.active_tab_id}", Input).value = "250"
             await _settle(pilot)
 
             panel.action_new_tab()
@@ -111,7 +111,7 @@ class TestToolbarValuesSurviveTabSwitch:
             panel.switch_to(first)
             await _settle(pilot)
 
-            assert screen.query_one("#intruder-delay", Input).value == "250", (
+            assert screen.query_one(f"#delay-input-{panel.active_tab_id}", Input).value == "250", (
                 "delay typed on the first tab was lost on the round trip"
             )
 
@@ -126,24 +126,24 @@ class TestToolbarValuesSurviveTabSwitch:
         async with app.run_test(size=(200, 60)) as pilot:
             screen, panel = await _mounted(pilot)
             first = panel.active_tab_id
-            threads = screen.query_one("#intruder-threads", Input)
+            threads = screen.query_one(f"#threads-input-{panel.active_tab_id}", Input)
 
             threads.value = "42"
             panel.action_new_tab()
             await _settle(pilot)
             panel.switch_to(first)
             await _settle(pilot)
-            assert screen.query_one("#intruder-threads", Input).value == "42", (
+            assert screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value == "42", (
                 "precondition: 42 must have been committed to the tab"
             )
 
-            screen.query_one("#intruder-threads", Input).value = ""
+            screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value = ""
             panel.action_new_tab()
             await _settle(pilot)
             panel.switch_to(first)
             await _settle(pilot)
 
-            assert screen.query_one("#intruder-threads", Input).value == "42", (
+            assert screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value == "42", (
                 "clearing the field erased the tab's thread count instead of leaving the last real value in place"
             )
 
@@ -176,8 +176,8 @@ class TestToolbarValuesSurviveTabSwitch:
 
             panel.switch_to(first.tab_id)
             await _settle(pilot)
-            assert screen.query_one("#intruder-threads", Input).value == "55"
-            assert screen.query_one("#intruder-delay", Input).value == "300"
+            assert screen.query_one(f"#threads-input-{panel.active_tab_id}", Input).value == "55"
+            assert screen.query_one(f"#delay-input-{panel.active_tab_id}", Input).value == "300"
             assert panel.get_state(second.tab_id).thread_count == 7, (
                 "leaving the second tab stamped the first tab's values onto it"
             )
@@ -205,7 +205,8 @@ class TestTooltipsReachTheirButtons:
             assert {"start", "stop"} <= verbs, f"бокс вкладки потерял управление атакой: {verbs}"
             spec = screen.header_spec()
             offered = {item.action for item in (*spec.state, *spec.actions, *spec.more)}
-            assert not offered, f"в шапке снова появились действия: {sorted(offered)}"
+            # The strip keeps only the tab pair: every attack control lives in the tab.
+            assert offered == {"new_tab", "close_tab"}, f"unexpected header actions: {sorted(offered)}"
 
     async def test_first_tab_gets_its_tooltips(self) -> None:
         """Applied after the body mounts, not from on_mount where it is empty."""

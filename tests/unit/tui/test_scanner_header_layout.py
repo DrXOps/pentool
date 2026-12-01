@@ -33,10 +33,18 @@ def test_the_action_box_sits_above_the_stats_card() -> None:
     """Owner: per-tab buttons in their own framed box over the statistics."""
     source = SCANNER.read_text(encoding="utf-8")
 
-    assert 'classes="card scan-actions"' in source, "бокс действий должен быть в рамке"
+    assert 'classes="card scan-actions"' in source, "the action box must be framed"
     assert 'id=f"scan-actions-{tab_id}"' in source
-    for verb in ("start", "stop", "repeater", "export", "clear", "passive", "fp", "new_tab", "close_tab"):
-        assert f'self._scan_button("{verb}"' in source, f"кнопка {verb} не в боксе вкладки"
+    for verb in ("start", "stop", "repeater", "export", "clear", "passive", "fp"):
+        assert f'self._scan_button("{verb}"' in source, f"button {verb} is not in the tab box"
+    # The tab pair is a module action (like Repeater's) — outside the tab.
+    for verb in ("new_tab", "close_tab"):
+        assert f'self._scan_button("{verb}"' not in source, f"{verb} must not be a tab button"
+    header = source[source.index("def header_spec") : source.index("def header_action")]
+    assert '"new_tab"' in header and '"close_tab"' in header, "the tab pair is missing from the strip"
+    # Threads/Delay/Depth/Pages are the density of the run: they sit with Start/Stop.
+    box = source[source.index("actions_box = Vertical(") : source.index("right_column = Vertical(")]
+    assert "options_row" in box, "options are not in the action box"
 
 
 def test_target_lives_in_the_settings_card() -> None:

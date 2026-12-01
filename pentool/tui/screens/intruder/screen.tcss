@@ -1,72 +1,19 @@
-IntruderScreen .intruder-progress-box {
-    /* Progress + Processing checkboxes: their own framed block under Payloads
-       (owner layout 2026-12-01). Height = frame 2 + title 1 + checkboxes 1 + bar 1. */
-    height: 6;
-    padding: 0 1;
-    border: round $surface-lighten-2;
-    layout: vertical;
-}
-IntruderScreen .intruder-progress-box .progress-row {
-    height: 1;
-    layout: horizontal;
-}
-IntruderScreen .intruder-actions {
-    /* Per-tab actions: Start/Pause/Stop, Export CSV, Clear results — one framed row above
-       the payloads card (owner rule: tab actions live with the tab). */
-    height: 3;
-    padding: 0 1;
-    border: round $surface-lighten-2;
-}
-IntruderScreen .intruder-actions-row {
-    layout: horizontal;
-    height: 1;
-}
-IntruderScreen {
-    layout: vertical;
-}
-
-/* ── Tabs ────────────────────────────────────────────────────────────── */
-IntruderScreen TabbedContent ContentSwitcher {
-    height: 1fr;
-}
-IntruderScreen TabbedContent ContentTabs {
-    background: transparent;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-size: 0 0;
-}
-IntruderScreen TabbedContent ContentTabs Tabs {
-    background: transparent;
-    min-width: 100%;
-    max-width: 100%;
-    overflow-x: auto;
-}
-IntruderScreen TabbedContent ContentTabs Tabs Tab {
-    max-width: 30;
-}
-
-/* ── Tab body (вертикальная стопка всего таба) ──────────────────────── */
-IntruderScreen .intruder-tab-body {
-    layout: vertical;
-    height: 1fr;
-}
-
-/* ── Global toolbar (табы + атака) ───────────────────────────────────── */
-IntruderScreen #intruder-control-row {
-    height: 1;
-}
-IntruderScreen #intruder-control-row Label.toolbar-label {
+/* ── Tab options (threads/delay/adaptive) ─────────────────────────────── */
+/* The module-level control row is gone: these inputs live in the tab's action box. */
+IntruderScreen .intruder-actions Label.toolbar-label {
     width: auto;
     padding: 0 1;
     color: $text-muted;
 }
-IntruderScreen #intruder-control-row Input {
+IntruderScreen .intruder-actions Input {
     width: 6;
     height: 1;
     border: round $foreground;
     padding: 0 1;
     background: transparent;
 }
+
+
 /* Start / Pause / Stop moved to the module header (see `header_spec()`), so the
    StartStopWidget rules that used to live here are gone with the widget. */
 

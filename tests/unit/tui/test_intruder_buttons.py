@@ -79,18 +79,17 @@ class TestIntruderButtons:
         from pentool.tui.screens.intruder.screen import IntruderScreen
 
         src = inspect.getsource(IntruderScreen.compose)
-        # Attack parameters stay in the panel...
-        assert '"intruder-threads"' in src
-        assert '"intruder-delay"' in src
-        # The settings share one row with the tab +/- buttons (owner's layout).
-        assert '"intruder-control-row"' in src
-        assert '"btn-intruder-new-tab"' in src
-        assert '"btn-intruder-close-tab"' in src
+        # Threads/delay are per-tab inputs inside the tab's action box (owner layout
+        # 2026-12-02): no module-level control row, no global inputs.
+        assert "_TabId.THREADS_INPUT" in inspect.getsource(IntruderScreen._mount_tab_body)
+        assert "_TabId.DELAY_INPUT" in inspect.getsource(IntruderScreen._mount_tab_body)
+        assert "intruder-control-row" not in src, "the module-level control row is back"
+        assert '"intruder-threads"' not in src and '"intruder-delay"' not in src
         # Start/Pause/Stop are per-tab buttons in the tab's framed action box
         # (owner rule 2026-12-01): the header carries no actions at all.
         assert "StartStopWidget(" not in src
         spec_src = inspect.getsource(IntruderScreen.header_spec)
-        assert "HeaderAction" not in spec_src, "в шапке модуля снова появились действия"
+        assert '"start"' not in spec_src and '"stop"' not in spec_src, "attack controls returned"
         from pentool.tui.screens.intruder.screen import _TabId
 
         mount_src = inspect.getsource(IntruderScreen._mount_tab_body)
@@ -98,19 +97,10 @@ class TestIntruderButtons:
         for kind in ("BTN_TAB_START", "BTN_TAB_STOP", "BTN_TAB_EXPORT", "BTN_TAB_CLEAR"):
             assert f"_TabId.{kind}" in mount_src, f"{kind} нет в боксе вкладки"
         assert _TabId.BTN_TAB_START == "btn-tab-start"
-        # Tab add/remove moved into the control row next to the settings (owner's layout),
-        # so the header must NOT offer them any more.
-        for moved in ('"new_tab"', '"close_tab"'):
-            assert moved not in spec_src, f"{moved} still duplicates the control row in the header"
-        # The per-tab toolbar still has content buttons, but no StartStop.
-        # The identifiers are built from _TabId (F-023), so we assert the
-        # constant and its value rather than a literal in the method text.
-        from pentool.tui.screens.intruder.screen import _TabId
-
-        mount_src = inspect.getsource(IntruderScreen._mount_tab_body)
-        assert _TabId.BTN_ADD_MARKER == "btn-add-marker"
-        assert "_TabId.BTN_ADD_MARKER" in mount_src
-        assert "StartStopWidget(" not in mount_src
+        # Tab add/remove are module actions: they live in the strip (owner layout
+        # 2026-12-02), and the obsolete control row must not come back.
+        for wanted in ('"new_tab"', '"close_tab"'):
+            assert wanted in spec_src, f"{wanted} is missing from the module strip"
 
     def test_intruder_has_attack_methods(self, mock_intruder_deps):
         from pentool.tui.screens.intruder.screen import IntruderScreen
@@ -141,7 +131,9 @@ class TestIntruderButtons:
         for verb in ("start", "stop", "export", "clear"):
             assert f'"{verb}",' in mount_src, f"button {verb} is not in the tab box"
         header_src = inspect.getsource(IntruderScreen.header_spec)
-        assert "HeaderAction" not in header_src, "the header offers actions again"
+        # The strip keeps only the tab pair; the attack verbs must not be back in it.
+        assert '"start"' not in header_src and '"stop"' not in header_src, "attack controls returned"
+        assert '"export"' not in header_src and '"clear"' not in header_src
 
     def test_intruder_action_stop_resets_running(self, mock_intruder_deps):
         from pentool.tui.screens.intruder.screen import IntruderScreen

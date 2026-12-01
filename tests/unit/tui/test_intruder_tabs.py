@@ -454,6 +454,10 @@ class TestIntruderTabContent:
                 )
                 progress_box.query_one(f"#attack-progress-{tid}")
                 progress_box.query_one(f"#progress-label-{tid}")
+                # Density (threads/delay/adaptive) belongs to the same tab, next to Start/Stop.
+                box.query_one(f"#threads-input-{tid}")
+                box.query_one(f"#delay-input-{tid}")
+                box.query_one(f"#limit-indicator-{tid}")
                 for checkbox in ("proc-url-encode", "proc-base64", "proc-html-encode", "proc-md5"):
                     progress_box.query_one(f"#{checkbox}-{tid}")
 

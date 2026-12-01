@@ -226,6 +226,7 @@ class TestFixedPartners:
 
         assert h.dragging is False
 
+
 class TestKeyboard:
     def test_nudge_moves_the_divider(self) -> None:
         h = _handle()

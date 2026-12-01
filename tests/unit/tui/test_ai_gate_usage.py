@@ -30,9 +30,7 @@ def test_ai_gated_controls_use_the_shared_helper(name: str, path: Path) -> None:
         pytest.skip(f"{name}: not checked out (PRO tree absent)")
     source = path.read_text(encoding="utf-8")
 
-    assert ("apply_ai_gate(" in source or "apply_gates(" in source), (
-        f"{name}: AI/PRO контрол не использует общее правило"
-    )
+    assert "apply_ai_gate(" in source or "apply_gates(" in source, f"{name}: AI/PRO контрол не использует общее правило"
     assert "display = ai_on" not in source, f"{name}: контрол скрывается по AI — это регрессия"
     assert "display=ai_on" not in source, f"{name}: контрол скрывается по AI — это регрессия"
 

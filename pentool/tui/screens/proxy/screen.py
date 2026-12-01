@@ -88,6 +88,30 @@ class _LazyTabBody(Vertical):
         yield from self._builder()
 
 
+def _raw_request_from_entry(entry: dict) -> str:
+    """Rebuild a request line + headers + body from a stored history row.
+
+    Used when the detail panel is empty: the row is selected, the data is in the database,
+    and refusing to copy it because a widget has no text was the whole bug.
+    """
+    from urllib.parse import urlparse
+
+    method = str(entry.get("method") or "GET").upper()
+    parsed = urlparse(str(entry.get("url") or ""))
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    headers = entry.get("request_headers") or {}
+    if not isinstance(headers, dict):
+        headers = {}
+    lines = [f"{method} {path} HTTP/1.1"]
+    if parsed.netloc and not any(name.lower() == "host" for name in headers):
+        lines.append(f"Host: {parsed.netloc}")
+    lines.extend(f"{name}: {value}" for name, value in headers.items())
+    body = entry.get("request_body") or ""
+    return "\r\n".join(lines) + "\r\n\r\n" + str(body)
+
+
 class ProxyScreen(
     ContentClipboardMixin,
     SortableTableMixin,
@@ -117,6 +141,9 @@ class ProxyScreen(
         super().__init__(**kwargs)
         self._proxy_service: ProxyService | None = proxy_service
         self._selected_req_id: int | None = None
+        #: Last entry painted into the detail panes — the fallback source for the
+        #: context menu when the panel has no text (see `_cm_get_raw_request`).
+        self._rendered_entry: dict | None = None
         # WebSocket-history selection is tracked separately from the HTTP one.
         # The two tables share no id space (WS rows come from a different
         # storage key), so reusing _selected_req_id for the WS guard made every
@@ -1474,6 +1501,7 @@ class ProxyScreen(
         selected = self._selected_entry_id(kind)
         if selected is not None and entry_id is not None and entry_id != selected:
             return
+        self._rendered_entry = entry
         req_editor_id, resp_viewer_id, inspector_id = self._DETAIL_PANES[kind]
 
         from pentool.utils.parser import ParsedRequest, ParsedResponse
@@ -1896,18 +1924,29 @@ class ProxyScreen(
     # ── RequestContextMenuMixin impl ──────────────────────────────────────────
 
     def _cm_get_raw_request(self) -> str:
-        """Raw HTTP from the Request panel (HttpView#req-editor → TextArea#http-body)."""
-        try:
-            from textual.widgets import TextArea
+        """Raw HTTP of the selected request, whichever history tab is in front.
 
-            view = self.query_one("#req-editor", HttpView)
-            area = view.query_one("#http-body", TextArea)
-            return area.text or ""
-        except NoMatches as exc:
-            # Return an "empty request" — the caller sends it as is, so Repeater
-            # receives a blank instead of the selected request.
-            logger.debug("proxy: request text not read: %s", exc)
-            return ""
+        Two sources, in order: the drawn panel (what the user sees) and the selected
+        entry's stored fields. The panel lookup used to go straight to `#http-body`, a
+        textarea id from before the cards refactor — it raised `NoMatches` for every row,
+        so "Copy as …" and "Send to …" answered **"No request"** on a perfectly good
+        selection. The panel's own `get_text()` is the supported way in.
+        """
+        for panel_id in ("#req-editor", "#ws-req-editor"):
+            try:
+                view = self.query_one(panel_id, HttpView)
+            except NoMatches as exc:
+                # That history tab was never opened in this run — the other one may be it.
+                logger.debug("proxy: detail panel %s not mounted: %s", panel_id, exc)
+                continue
+            if not view.content_mounted:
+                continue
+            text = view.get_text()
+            if text.strip():
+                return text
+        if self._rendered_entry:
+            return _raw_request_from_entry(self._rendered_entry)
+        return ""
 
     def _get_selected_host_sync(self) -> str:
         """Synchronously get the host of the selected request from the cache."""

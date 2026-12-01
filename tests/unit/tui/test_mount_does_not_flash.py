@@ -49,8 +49,7 @@ async def test_background_mount_hides_the_screen_before_mounting() -> None:
     await _mount(app, switcher)
 
     assert switcher.display_at_mount == [False], (
-        "the screen was mounted visible: it would cover the current one for a frame "
-        "(the startup flash)"
+        "the screen was mounted visible: it would cover the current one for a frame (the startup flash)"
     )
 
 

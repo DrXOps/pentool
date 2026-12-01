@@ -118,29 +118,20 @@ class TestDispatchTableHasWidgets:
             assert {"export", "clear"} <= set(screen.TAB_ACTIONS), screen.TAB_ACTIONS
             body_src = inspect.getsource(IntruderScreen._mount_tab_body)
             for kind in ("BTN_TAB_EXPORT", "BTN_TAB_CLEAR", "ACTIONS_BOX"):
-                assert f"_TabId.{kind}" in body_src, f"{kind} не создаётся в теле вкладки"
+                assert f"_TabId.{kind}" in body_src, f"{kind} is not built in the tab body"
             spec = screen.header_spec()
-            assert not (*spec.state, *spec.actions, *spec.more), "в шапке снова появились действия"
+            offered = {item.action for item in (*spec.state, *spec.actions, *spec.more)}
+            assert offered == {"new_tab", "close_tab"}, f"unexpected header actions: {offered}"
 
-    async def test_navigation_actions_live_in_the_control_row(self) -> None:
-        """Tab add/remove sit next to the attack settings (owner's layout), not the header."""
+    async def test_navigation_actions_live_in_the_module_strip(self) -> None:
+        """Tab add/remove are module actions (owner layout 2026-12-02), like Repeater's."""
         app = _App()
         async with app.run_test(size=(200, 60)) as pilot:
             await pilot.pause()
             screen = pilot.app.query_one(IntruderScreen)
-
-            row = screen.query_one("#intruder-control-row")
-            ids = {widget.id for widget in row.walk_children() if getattr(widget, "id", None)}
-            for widget_id in ("btn-intruder-new-tab", "btn-intruder-close-tab"):
-                assert widget_id in ids, f"{widget_id} нет в строке с настройками"
-
-            spec = screen.header_spec()
-            offered = {item.action for item in (*spec.state, *spec.actions, *spec.more)}
-            assert not {"new_tab", "close_tab"} & offered, "кнопки вкладок не должны дублироваться в шапке"
-
-
-class TestLayoutPiecesSurviveTheTabPort:
-    """The pre-multitab layout had two drag handles; the port kept only one."""
+            offered = {item.action for item in (*screen.header_spec().state, *screen.header_spec().actions)}
+            assert {"new_tab", "close_tab"} <= offered, f"the strip lost the tab pair: {offered}"
+            assert not screen.query("#intruder-control-row"), "the obsolete control row is mounted"
 
     async def test_positions_and_payloads_can_be_resized(self) -> None:
         from pentool.tui.widgets.resize_handle import ResizeHandle
