@@ -152,6 +152,8 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         #: without notice), so a single seeded host is never lost.
         self._sitemap_dirty: bool = False
         self._sitemap_save_timer = None
+        #: Set once the project's site map has been read from the database.
+        self._sitemap_ready = asyncio.Event()
 
     #: Header buttons (see `header_spec`) → methods that run them.
     ACTIONS = {
@@ -311,6 +313,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
 
     async def _switch_project(self, *, is_new: bool) -> None:
         """Persist and drop the old SiteMap, then open the new one."""
+        self._sitemap_ready.clear()
         await self._close_target_api()
         self._get_api()
         if is_new:
@@ -345,6 +348,20 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             db_path = str(getattr(self.app, "db_path", "") or "")
             self._target_api = TargetAPI(db_path=db_path)
         return self._target_api
+
+    async def wait_sitemap_ready(self, timeout: float = 5.0) -> bool:
+        """Wait until the project's site map has been read into memory.
+
+        The read clears the in-memory nodes; anything added before it finishes (the
+        `--url` seed is exactly that case) is thrown away and the host never lands.
+        Returns False on timeout — the caller still adds, it just cannot be sure.
+        """
+        try:
+            await asyncio.wait_for(self._sitemap_ready.wait(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            logger.warning("target: site map not loaded in %.1fs", timeout)
+            return False
 
     def _load_sitemap(self) -> None:
         # Reset selection/details BEFORE the async reload — otherwise a stale
@@ -405,6 +422,9 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # The tree is left over from the previous project or empty: the
             # Target screen shows something other than the open database holds.
             logger.exception("TargetScreen._load_worker failed")
+        finally:
+            # Ready or not: a failed load must not leave writers waiting forever.
+            self._sitemap_ready.set()
 
     def _build_tree(self, tree_data: dict) -> None:
         tree = self.query_one("#site-tree", Tree)

@@ -78,6 +78,12 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+
+def module_id_hint(screen: Any) -> str:
+    """The screen's id without the `screen-` prefix, for log lines."""
+    return str(getattr(screen, "id", "") or type(screen).__name__)
+
+
 # Nicer checkbox glyph applied project-wide — Checkbox is a subclass of
 # ToggleButton, whose BUTTON_LEFT/INNER/RIGHT class attributes control the
 # rendered glyph. Overriding them here (once, at import time) changes every
@@ -1427,6 +1433,33 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             thread=False,
         )
 
+    def _settle_layout(self, screen: Any) -> None:
+        """Re-layout a screen that was mounted hidden, and nudge its tables.
+
+        A screen is mounted with `display = False` on purpose (a visible mount paints
+        over the current screen for a frame), and Textual lays such a subtree out with
+        zero sizes. When the switcher reveals it, not every child re-runs its layout:
+        the fast data table keeps its stale dimensions and paints only part of itself —
+        "the first visit to Proxy history leaves half the screen, switching away and back
+        fixes it". The Intruder body mounts its panes a few frames later, which is the
+        same symptom with a bigger area.
+
+        The nudge is cheap: two layout passes (now and next frame) plus the dimension
+        flag the tables ask for. It runs on *first* mount only — coming back to a screen
+        that is already in the DOM stays a single visibility change.
+        """
+        try:
+            screen.refresh(layout=True)
+            for child in screen.query("*"):
+                if hasattr(child, "_require_update_dimensions"):
+                    child._require_update_dimensions = True
+                if hasattr(child, "refresh"):
+                    child.refresh(layout=True)
+        except Exception:
+            # A partially painted screen is the symptom this prevents; the reason has to
+            # stay in the log so the next "half a screen" report is diagnosable.
+            logger.debug("screens: layout settle failed for %s", module_id_hint(screen), exc_info=True)
+
     async def _activate_module(self, module_id: str) -> None:
         """Mount-and-show the module screen, then repeat the switch bookkeeping.
 
@@ -1437,6 +1470,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         screen = await self._screens.activate(module_id)
         if screen is None:
             return
+        self._settle_layout(screen)
+        # The Intruder body assembles its panes over the next frames; a second pass after
+        # the frame is what makes its first view complete.
+        self.call_after_refresh(self._settle_layout, screen)
         self.call_after_refresh(self._after_module_switch, module_id)
 
     # ── Bottom hints row: one line, Global/Module switch ──────────────────
@@ -2423,6 +2460,13 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             if target is None:
                 logger.warning("on_send_url_to_target: Target screen unavailable")
                 return
+            # A freshly mounted Target reads the project's site map in a worker, and that
+            # read *clears* the in-memory nodes. Adding the seed before it finishes put the
+            # host into a map that was then replaced by the (empty) database read — the
+            # host never landed ("with --url Target stays empty").
+            wait_ready = getattr(target, "wait_sitemap_ready", None)
+            if wait_ready is not None:
+                await wait_ready()
             target.add_request_from_proxy(msg.req)
             # The `--url` seed adds ONE host, so the debounced flush may never run
             # before the user restarts: write it through now, otherwise the new
