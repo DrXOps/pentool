@@ -44,15 +44,16 @@ class _ClipboardHost(ContentClipboardMixin, App):
 
 
 @pytest.fixture
-def clipboard(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
-    state: dict[str, str | None] = {"text": "CLIP"}
+def clipboard(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Clipboard stand-in: `text` is what paste returns, `copied` records copies."""
+    state: dict = {"text": "CLIP", "copied": []}
     monkeypatch.setattr(
         "pentool.utils.copy_as.paste_from_clipboard",
         lambda: state["text"],
     )
     monkeypatch.setattr(
         "pentool.utils.copy_as.copy_to_clipboard",
-        lambda text: True,
+        lambda text: state["copied"].append(text) or True,
     )
     return state
 
@@ -88,6 +89,11 @@ class TestMixinDispatchesByConvention:
             assert any("clipboard" in n.lower() for n in app.notices)
 
     async def test_copy_requested_reaches_mixin(self, clipboard) -> None:
+        """Success is silent: the panel button flashes the tick (owner decision 2026-12-02).
+
+        The toast stayed for failures only — "no clipboard backend" is something the tick
+        cannot say.
+        """
         app = _ClipboardHost()
         async with app.run_test() as pilot:
             panel = ContentPanel("t", widget_type="richlog", id="cp")
@@ -97,7 +103,21 @@ class TestMixinDispatchesByConvention:
             panel.post_message(ContentPanel.CopyRequested(panel, "hello"))
             await pilot.pause()
 
-            assert any("copied" in n.lower() for n in app.notices)
+            assert not any("copied" in n.lower() for n in app.notices), app.notices
+            assert clipboard["copied"] == ["hello"], "the text did not reach the clipboard"
+
+    async def test_a_failed_copy_still_says_why(self, monkeypatch) -> None:
+        monkeypatch.setattr("pentool.utils.copy_as.copy_to_clipboard", lambda _text: False)
+        app = _ClipboardHost()
+        async with app.run_test() as pilot:
+            panel = ContentPanel("t", widget_type="richlog", id="cp")
+            await app.mount(panel)
+            await pilot.pause()
+
+            panel.post_message(ContentPanel.CopyRequested(panel, "hello"))
+            await pilot.pause()
+
+            assert any("failed" in n.lower() for n in app.notices), app.notices
 
     def test_mixin_uses_no_on_decorators(self) -> None:
         """ADR-3: mixins must not use @on — it is not dispatched from the MRO."""

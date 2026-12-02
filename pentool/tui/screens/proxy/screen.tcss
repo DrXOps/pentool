@@ -2,8 +2,13 @@
    below by a gap — otherwise it reads as a header line of the table. */
 ProxyScreen .history-filters {
     height: auto;
-    border: dashed $surface-lighten-2;
-    margin-bottom: 1;
+    /* `$foreground` is what Textual paints the table header with (`DataTable > .datatable-
+       header` uses it, bold), so the frame reads as the same light blue as the column
+       titles. The 70% blend keeps the dashes from shouting — the owner asked for a thinner
+       line, and a dashed border has no sub-cell weight to shrink. */
+    border: dashed $foreground 70%;
+    /* A single empty row was too much air between the frame and the table. */
+    margin-bottom: 0;
     padding: 0 1;
 }
 

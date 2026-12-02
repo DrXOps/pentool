@@ -31,9 +31,10 @@ class ContentClipboardMixin:
             return
         from pentool.utils.copy_as import copy_to_clipboard
 
-        if copy_to_clipboard(text):
-            self._notify_clipboard("Copied")
-        else:
+        if not copy_to_clipboard(text):
+            # Success needs no toast: the panel button flashes the tick (owner decision
+            # 2026-12-02: with the animation there is nothing left to explain). A failure
+            # still has to say why.
             self._notify_clipboard("Copy failed — no clipboard backend", severity="warning")
 
     def on_content_panel_paste_requested(self, event: ContentPanel.PasteRequested) -> None:
@@ -64,7 +65,7 @@ class ContentClipboardMixin:
             widget.write(escape(text))
         else:  # pragma: no cover — ContentPanel only composes the two above
             return
-        self._notify_clipboard("Pasted")
+        # No "Pasted" toast: the panel button shows the tick for exactly this.
 
     def _notify_clipboard(self, message: str, *, severity: str = "information") -> None:
         """Show a toast; a screen mounted without an App must not raise."""
