@@ -241,7 +241,7 @@ class InterceptMixin:
             self._intercept_pending.append(req)
             try:
                 self.query_one("#intercept-hint", Label).update(
-                    f"⏸ {esc(req.method)} {esc(req.url)}  (+{len(self._intercept_pending)} queued)"
+                    f"▮▮ {esc(req.method)} {esc(req.url)}  (+{len(self._intercept_pending)} queued)"
                 )
             except NoMatches as exc:
                 # The request was queued, but the queue counter on screen did not
@@ -288,7 +288,7 @@ class InterceptMixin:
         # Forward/Drop are header buttons now: redraw so they become enabled.
         self.refresh_header()  # type: ignore[attr-defined]
         queued = len(self._intercept_pending)
-        hint = f"⏸ Intercepted: {req.method} {req.url}"
+        hint = f"▮▮ Intercepted: {req.method} {req.url}"
         if queued:
             hint += f"  (+{queued} queued)"
         try:

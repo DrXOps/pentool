@@ -362,7 +362,7 @@ class ProxyScreen(
             queued = len(self._intercept_pending)
             hint = "(enable Intercept to capture requests)"
             if self._intercept_req is not None:
-                hint = f"⏸ Intercepted: {self._intercept_req.method} {self._intercept_req.url}"
+                hint = f"▮▮ Intercepted: {self._intercept_req.method} {self._intercept_req.url}"
                 if queued:
                     hint += f"  (+{queued} queued)"
             self.query_one("#intercept-hint", Label).update(hint)
@@ -442,7 +442,7 @@ class ProxyScreen(
             actions.append(HeaderAction("special", "⏎ Special"))
 
         pending = len(self._intercept_pending) + (1 if self._intercept_req is not None else 0)
-        counters: tuple[str, ...] = (f"⏸ {pending}",) if intercepting and pending else ()
+        counters: tuple[str, ...] = (f"▮▮ {pending}",) if intercepting and pending else ()
 
         return HeaderSpec(
             state=(

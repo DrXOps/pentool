@@ -459,7 +459,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # rows and two columns — see `#app-shell` in app.tcss.
         with Vertical(id="app-shell"):
             # Row 1 of the module header: the module tabs and, on the right, the
-            # active module's state (`○ Proxy on`, `⏸ 2`) — see `pentool/tui/header.py`.
+            # active module's state (`○ Proxy on`, `▮▮ 2`) — see `pentool/tui/header.py`.
             with Horizontal(id="module-bar"):
                 yield ModuleTabs(id="module-tabs")
             # Row 2: actions of the active sub-tab, sub-tab chips, then the

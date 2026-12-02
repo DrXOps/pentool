@@ -1,6 +1,6 @@
 """E2E: IntruderScreen — the Start button label tells the truth about state.
 
-``#btn-start`` toggles "▶ Start" / "⏸ Pause" / "▶▶ Resume" as
+``#btn-start`` toggles "▶ Start" / "▮▮ Pause" / "▶▶ Resume" as
 ``action_toggle_pause()`` and ``action_stop()`` run. The state these labels
 mirror lives on the active tab (``_IntruderTabState.running/.paused``), not on
 the screen: when Intruder became multi-tab, per-tab attack state moved into the
@@ -9,9 +9,9 @@ tab and the screen kept only the toolbar sync.
 These tests were failing before the audit for two different reasons, and both
 are pinned here:
 
-* a fresh tab showed "⏸ Pause" — ``_sync_toolbar_from_tab`` calls
+* a fresh tab showed "▮▮ Pause" — ``_sync_toolbar_from_tab`` calls
   ``set_running(False)`` and then ``set_paused(False)``, and the latter used to
-  relabel the button to "⏸ Pause" regardless of whether anything was running;
+  relabel the button to "▮▮ Pause" regardless of whether anything was running;
 * the tests themselves still poked ``screen._attack_running`` / ``_paused`` /
   ``_api``, attributes that stopped existing with the multi-tab refactor. They
   are rewritten against the tab, which is what the production code reads.
@@ -62,7 +62,7 @@ class TestIntruderScreen:
 
         This is the state the label bug produced: restoring a tab called
         ``set_paused(False)`` after ``set_running(False)`` and the button left
-        as "⏸ Pause".
+        as "▮▮ Pause".
         """
         app = PentoolApp()
         app._skip_project_guard = True
@@ -72,7 +72,7 @@ class TestIntruderScreen:
             assert btn.has_class("active") is True, "Stop-equivalent state must offer Start as the action"
 
     async def test_pause_resume_button_label_toggles(self) -> None:
-        """Pause → "▶▶ Resume", resume → "⏸ Pause", both reflected on the tab."""
+        """Pause → "▶▶ Resume", resume → "▮▮ Pause", both reflected on the tab."""
         app = PentoolApp()
         app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
@@ -80,7 +80,7 @@ class TestIntruderScreen:
             _start_fake_attack(screen)
             tab = screen._active_tab
 
-            assert btn.label == "⏸ Pause"
+            assert btn.label == "▮▮ Pause"
 
             screen.action_toggle_pause()
             await pilot.pause()
@@ -90,7 +90,7 @@ class TestIntruderScreen:
             screen.action_toggle_pause()
             await pilot.pause()
             assert tab.paused is False
-            assert btn.label == "⏸ Pause"
+            assert btn.label == "▮▮ Pause"
 
     async def test_stop_resets_pause_label_even_when_paused(self) -> None:
         """Stopping while paused resets to "▶ Start".

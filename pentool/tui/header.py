@@ -3,7 +3,7 @@
 The header has two fixed levels (see `MYPLANS/plan-redesign-2026-11-20.md`):
 
 * row 1 — the module tabs (owned by the app) and, on the right, the module's
-  **state** (``○ Proxy on``, ``⏸ 2``): things the user only reads or flips;
+  **state** (``○ Proxy on``, ``▮▮ 2``): things the user only reads or flips;
 * row 2 — the **actions of the active sub-tab** on the left, the **sub-tab chips**
   in the middle and **rare actions** (plus ``⋯``) on the right.
 
@@ -41,7 +41,7 @@ class HeaderSpec:
 
     #: Right side of row 1 — state toggles and counters, in order.
     state: tuple[HeaderAction, ...] = ()
-    #: Extra read-only counters drawn after the state buttons (e.g. ``⏸ 2``).
+    #: Extra read-only counters drawn after the state buttons (e.g. ``▮▮ 2``).
     counters: tuple[str, ...] = ()
     #: Sub-tab chips; empty when the module has a single view.
     tabs: tuple[HeaderTab, ...] = ()
