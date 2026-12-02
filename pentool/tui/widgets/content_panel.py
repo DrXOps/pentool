@@ -23,7 +23,7 @@ from textual.widgets import RichLog, Static, TextArea
 from pentool.core.logging import get_logger
 from pentool.tui.markup import esc
 from pentool.tui.mixins.notify import NotifyMixin
-from pentool.tui.widgets.toolbar_button import ToolbarButton
+from pentool.tui.widgets.toolbar_button import PanelToolbarButton, ToolbarButton
 
 logger = get_logger(__name__)
 
@@ -222,7 +222,7 @@ class ContentPanel(NotifyMixin, Widget):
                         tooltip=tip,
                     )
                 else:
-                    yield ToolbarButton(lbl, f"cp-btn-{bk}", tooltip=tip)
+                    yield PanelToolbarButton(lbl, f"cp-btn-{bk}", tooltip=tip)
         with Vertical(id="cp-body"):
             if self._widget_type == "textarea":
                 yield TextArea(

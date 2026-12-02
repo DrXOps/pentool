@@ -188,29 +188,52 @@ class TestToolbarButtonClasses:
 
 
 class TestPressFeedback:
-    """A click must look like a click: the label turns into a ✓ for a moment.
+    """The ✓ confirmation belongs to the request/response panel buttons only.
 
-    Two owner reports shaped this. First, the buttons had no feedback at all. Then a
-    colour flash of 150 ms was "nothing" — a changed label is read at a glance, a subtle
-    background shift is not. And a flash armed synchronously was invisible in the live
-    app, because a click handler that blocks the loop (copying to the clipboard spawns a
-    subprocess, 100–300 ms) let the timer clear it before a single frame was painted;
-    that is why the countdown starts only after a frame.
+    Two owner reports shaped this: first the buttons had no feedback at all, then a colour
+    flash of 150 ms was "nothing" (a changed label is read at a glance). Finally the tick was
+    on *every* toolbar button — a checkmark on a module-header action or a filter toggle reads
+    as "the setting was applied". So the behaviour lives in `PanelToolbarButton`, and the base
+    `ToolbarButton` never flashes.
     """
 
     @staticmethod
-    def _make_app() -> tuple:
+    def _make_app(button_class):
         from textual.app import App, ComposeResult
 
         class _App(App):
             def compose(self) -> ComposeResult:
-                yield ToolbarButton("Copy", "btn-copy")
+                yield button_class("Copy", "btn-copy")
 
         return _App()
 
-    async def test_a_click_shows_the_tick_and_restores_the_label(self, monkeypatch) -> None:
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
-        app = self._make_app()
+    async def test_a_panel_click_shows_the_tick_and_restores_the_label(self, monkeypatch) -> None:
+        from pentool.tui.widgets.toolbar_button import PanelToolbarButton
+
+        monkeypatch.setattr(PanelToolbarButton, "PRESS_FEEDBACK", 0.4)
+        app = self._make_app(PanelToolbarButton)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            button = app.query_one("#btn-copy", PanelToolbarButton)
+
+            await pilot.mouse_down(button)
+            await pilot.pause()
+
+            assert "✓" in button.label, f"the tick was not shown: {button.label!r}"
+            assert button.has_class("-confirmed")
+
+            for _ in range(80):
+                await pilot.pause(0.05)
+                if button.label.strip() == "Copy":
+                    break
+            assert button.label == "Copy", "the label did not come back"
+            assert not button.has_class("-confirmed")
+            await pilot.mouse_up(button)
+
+    async def test_a_plain_toolbar_button_stays_calm(self) -> None:
+        """Header actions and filter toggles must not flash a checkmark."""
+        app = self._make_app(ToolbarButton)
 
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -219,14 +242,7 @@ class TestPressFeedback:
             await pilot.mouse_down(button)
             await pilot.pause()
 
-            assert "✓" in button.label, f"вспышка не показала галочку: {button.label!r}"
-            assert button.has_class("-confirmed")
-
-            for _ in range(80):
-                await pilot.pause(0.05)
-                if button.label.strip() == "Copy":
-                    break
-            assert button.label == "Copy", "подпись не вернулась после галочки"
+            assert button.label == "Copy", f"a plain toolbar button showed the tick: {button.label!r}"
             assert not button.has_class("-confirmed")
             await pilot.mouse_up(button)
 
@@ -234,28 +250,32 @@ class TestPressFeedback:
         """A one-cell ✓ would shift every button after it in the toolbar row."""
         from rich.cells import cell_len
 
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
-        app = self._make_app()
+        from pentool.tui.widgets.toolbar_button import PanelToolbarButton
+
+        monkeypatch.setattr(PanelToolbarButton, "PRESS_FEEDBACK", 0.4)
+        app = self._make_app(PanelToolbarButton)
 
         async with app.run_test() as pilot:
             await pilot.pause()
-            button = app.query_one("#btn-copy", ToolbarButton)
+            button = app.query_one("#btn-copy", PanelToolbarButton)
             before = cell_len(button.label)
 
             await pilot.mouse_down(button)
             await pilot.pause()
 
-            assert cell_len(button.label) == before, "галочка изменила ширину кнопки"
+            assert cell_len(button.label) == before, "the tick changed the button width"
             await pilot.mouse_up(button)
 
     async def test_a_screen_label_change_wins_over_the_tick(self, monkeypatch) -> None:
         """Start → Pause during the feedback must not be reverted to "Start"."""
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 5.0)
-        app = self._make_app()
+        from pentool.tui.widgets.toolbar_button import PanelToolbarButton
+
+        monkeypatch.setattr(PanelToolbarButton, "PRESS_FEEDBACK", 5.0)
+        app = self._make_app(PanelToolbarButton)
 
         async with app.run_test() as pilot:
             await pilot.pause()
-            button = app.query_one("#btn-copy", ToolbarButton)
+            button = app.query_one("#btn-copy", PanelToolbarButton)
 
             await pilot.mouse_down(button)
             await pilot.pause()
@@ -267,34 +287,38 @@ class TestPressFeedback:
             assert not button.has_class("-confirmed")
             await pilot.mouse_up(button)
 
-    async def test_a_disabled_button_shows_no_tick(self, monkeypatch) -> None:
+    async def test_a_disabled_panel_button_shows_no_tick(self, monkeypatch) -> None:
         from textual.app import App, ComposeResult
 
-        monkeypatch.setattr(ToolbarButton, "PRESS_FEEDBACK", 0.4)
+        from pentool.tui.widgets.toolbar_button import PanelToolbarButton
+
+        monkeypatch.setattr(PanelToolbarButton, "PRESS_FEEDBACK", 0.4)
 
         class _App(App):
             def compose(self) -> ComposeResult:
-                yield ToolbarButton("Stop", "btn-stop", classes="disabled")
+                yield PanelToolbarButton("Stop", "btn-stop", classes="disabled")
 
         app = _App()
         async with app.run_test() as pilot:
             await pilot.pause()
-            button = app.query_one("#btn-stop", ToolbarButton)
+            button = app.query_one("#btn-stop", PanelToolbarButton)
 
             await pilot.click("#btn-stop")
             await pilot.pause()
 
-            assert button.label == "Stop", "недоступная кнопка показала галочку"
+            assert button.label == "Stop", "a disabled button showed the tick"
 
     async def test_the_pressed_message_still_fires_once(self) -> None:
         """The feedback must not swallow the click the screens rely on."""
         from textual.app import App, ComposeResult
 
+        from pentool.tui.widgets.toolbar_button import PanelToolbarButton
+
         pressed: list[str] = []
 
         class _App(App):
             def compose(self) -> ComposeResult:
-                yield ToolbarButton("Copy", "btn-copy")
+                yield PanelToolbarButton("Copy", "btn-copy")
 
             def on_toolbar_button_pressed(self, event: ToolbarButton.Pressed) -> None:
                 pressed.append(event.button.id or "")

@@ -113,6 +113,10 @@ class ToolbarButton(Static):
 
     # ── press feedback ─────────────────────────────────────────────────────────
 
+    #: A subclass may turn the tick on; the plain toolbar button never shows it (owner
+    #: decision 2026-12-02: the confirmation is for the request/response panel buttons).
+    PRESS_FEEDBACK_ENABLED = False
+
     #: How long the confirmation tick stays on the button. A colour flash of 150 ms was
     #: reported as "nothing" — a changed label is read even at a glance.
     PRESS_FEEDBACK = 0.4
@@ -130,7 +134,7 @@ class ToolbarButton(Static):
         no feedback at all. `call_after_refresh` guarantees the tick was on screen at
         least once before its countdown starts.
         """
-        if self._disabled:
+        if self._disabled or not self.PRESS_FEEDBACK_ENABLED:
             return
         self._start_press_feedback()
 
@@ -179,3 +183,13 @@ class ToolbarButton(Static):
         """Set the text without going through the setter (the feedback owns it)."""
         self._label = value
         self.update(value)
+
+
+class PanelToolbarButton(ToolbarButton):
+    """Toolbar button of a request/response panel: shows a ✓ for a moment when pressed.
+
+    The base class deliberately does not: a checkmark on a module-header action or a filter
+    toggle reads as "the setting was applied" and was the owner's complaint.
+    """
+
+    PRESS_FEEDBACK_ENABLED = True
