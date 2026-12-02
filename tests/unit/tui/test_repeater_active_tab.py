@@ -92,6 +92,8 @@ async def test_sending_a_request_asks_for_its_tab(monkeypatch) -> None:
     panel = _Panel({"tab-1": "uid-1"}, active="tab-1")
     state = _TabState("tab-2", "Tab 2", tab_uid="uid-2")
     panel.action_new_tab = lambda **_kwargs: "tab-2"  # type: ignore[method-assign]
+    # The base layer decides whether the untouched example tab goes; here it just creates.
+    panel.claim_or_create = lambda create: create()  # type: ignore[method-assign]
     panel.get_state = lambda _tab_id: state  # type: ignore[method-assign]
     screen = _screen(panel)
     screen._tabs_loaded = False  # the DB restore is still in flight

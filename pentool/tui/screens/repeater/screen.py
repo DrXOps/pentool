@@ -247,6 +247,8 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         yield SearchBar(id="repeater-search-bar")
 
     def on_mount(self) -> None:
+        # Which tab counts as the untouched example one (see `TabbedContentPanel.claim_tab`).
+        self._tabs_panel.set_pristine_predicate(lambda state: not (getattr(state, "request_text", "") or "").strip())
         # Load tabs from database first, then create default tab if empty
         self._load_tabs_from_db()
 
@@ -1122,7 +1124,9 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         user was working in while the new tab stayed empty — exactly "Send to Repeater opens
         a tab without the request".
         """
-        tab_id = self._tabs_panel.action_new_tab()
+        # The example tab the module opens with is scaffolding, not a document: a request
+        # sent from Proxy takes its place instead of landing in a second, inactive tab.
+        tab_id = self._tabs_panel.claim_or_create(self._tabs_panel.action_new_tab)
         state = self._tabs_panel.get_state(tab_id)
         if state is None:
             logger.warning("repeater: new tab %s has no state; request not loaded", tab_id)

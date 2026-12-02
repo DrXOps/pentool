@@ -263,7 +263,12 @@ class ProxyScreen(
                 # messages log, the inner splits table from request/response details.
                 with ResizableColumn(id="ws-split"):
                     with Vertical(id="ws-history-body", classes="card"):
-                        yield WsFilterBar(id="ws-filter-bar")
+                        # Same thin dashed block as the HTTP tab (owner request).
+                        yield Vertical(
+                            WsFilterBar(id="ws-filter-bar"),
+                            id="ws-filter-card",
+                            classes="history-filters",
+                        )
                         with ResizableColumn(id="ws-history-split"):
                             with Vertical(id="ws-table-area"):
                                 yield make_table(

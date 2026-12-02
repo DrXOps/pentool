@@ -1001,14 +1001,21 @@ class IntruderScreen(
 
     # ── Tab lifecycle (action_*) — delegates to TabbedContentPanel ─────
 
-    def action_new_tab(self) -> None:
-        """Create a new tab with the default state."""
+    def action_new_tab(self, *, claim_pristine: bool = False) -> None:
+        """Create a new tab with the default state.
+
+        `claim_pristine=True` is the "a request was sent here" path: the untouched example
+        tab is scaffolding and the request takes its place (base-layer rule).
+        """
         self._tab_counter_adjust()
         # The new tab's data is loaded by _load_active_tab_content, which
         # _mount_tab_body schedules after mounting the content. Scheduling it
         # here is not allowed: at this point _post_tab_messages has not created
         # a single per-tab widget yet.
-        self._tc_panel.action_new_tab()
+        if claim_pristine:
+            self._tc_panel.claim_or_create(self._tc_panel.action_new_tab)
+        else:
+            self._tc_panel.action_new_tab()
 
     def _tab_counter_adjust(self) -> None:
         """Adjust _tab_counter to match TabbedContentPanel (test compatibility)."""

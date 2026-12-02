@@ -2453,7 +2453,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             if scanner is None:
                 self.notify("Scanner is unavailable", severity="error")
                 return
-            scanner.action_new_tab(seed_request=msg.request)
+            scanner.action_new_tab(seed_request=msg.request, claim_pristine=True)
             self.action_switch_module("scanner")
             url = getattr(msg.request, "url", "?")
             self.notify(f"Sent to Scanner: {url[:60]}", severity="information", timeout=2)

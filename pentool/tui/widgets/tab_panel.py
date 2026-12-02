@@ -195,6 +195,9 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
         self._rename_input_id = rename_input_id
         self._rename_tab = rename_tab
         self._min_tabs = min_tabs
+        #: Screen-specific test for "this tab is still the untouched example one";
+        #: None means no tab is ever reclaimed.
+        self._pristine_predicate = None
 
         # ── State ──────────────────────────────────────────────────────
         # Tab bookkeeping lives in `TabRegistry` (step 11): the panel keeps the panes
@@ -487,6 +490,86 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
     def set_default_state_factory(self, factory):
         """Set the factory used to create the default TabState."""
         self._default_state_factory = factory
+
+    def set_pristine_predicate(self, predicate) -> None:
+        """Teach the panel which tab is still the untouched "example" one.
+
+        Each screen knows its own state shape, so the rule lives with the screen; the panel
+        only needs a yes/no answer. Without a predicate nothing is ever reclaimed.
+        """
+        self._pristine_predicate = predicate
+
+    def claim_or_create(self, create: Callable[[], str]) -> str:
+        """Create a tab through *create*, first dropping the untouched example tab.
+
+        The screens build a tab in their own way (a name, a pending request, a restored
+        uid), so the panel only owns the decision *whether* the old tab should go.
+        """
+        pristine = self._pristine_tab_id()
+        if pristine is not None:
+            logger.debug("tab_panel: reclaiming the untouched example tab %s", pristine)
+            self.close_tab(pristine)
+        tab_id = create()
+        if tab_id:
+            self.switch_to(tab_id)
+        return tab_id
+
+    def claim_tab(self, state: TState) -> str:
+        """The tab a request sent from another module belongs to.
+
+        When the only tab is still the untouched example one, it is the scaffolding the
+        module opened with — the request takes its place instead of landing in a second,
+        inactive tab (owner report 2026-12-02: the request opened in a second tab while the
+        example tab stayed active). Otherwise a normal new tab is created.
+
+        Closing happens *before* the new tab exists so the user never sees an empty second
+        tab; the incoming state is mounted into the new one and becomes active.
+        """
+        pristine = self._pristine_tab_id()
+        if pristine is not None:
+            logger.debug("tab_panel: reclaiming the untouched example tab %s", pristine)
+            self.close_tab(pristine)
+        tab_id = self.action_new_tab(state=state)
+        self.switch_to(tab_id)
+        return tab_id
+
+    def _pristine_tab_id(self) -> str | None:
+        """The single untouched tab, or None (no predicate, several tabs, or edited)."""
+        predicate = getattr(self, "_pristine_predicate", None)
+        if predicate is None or len(self._registry) != 1:
+            return None
+        tab_id = self._registry.active_id
+        if tab_id is None:
+            return None
+        state = self._registry.get(tab_id)
+        if state is None:
+            return None
+        try:
+            return tab_id if predicate(state) else None
+        except Exception:  # noqa: BLE001 — a broken predicate must not lose the request
+            logger.warning("tab_panel: pristine predicate failed", exc_info=True)
+            return None
+
+    def close_tab(self, tab_id: str) -> bool:
+        """Close *tab_id* (the caller has already decided it should go)."""
+        if tab_id not in self._registry.ids:
+            return False
+        state = self._registry.get(tab_id)
+        try:
+            self.tabs_content.remove_pane(tab_id)
+        except Exception as exc:  # noqa: BLE001 — the pane may already be gone
+            logger.debug("tab_panel: pane %s not removed: %s", tab_id, exc)
+        self._registry.close(tab_id)
+        self._meta.pop(tab_id, None)
+        remaining = self._registry.active_id
+        if remaining is not None:
+            try:
+                self._set_active(self.tabs_content, remaining)
+            except Exception as exc:  # noqa: BLE001 — teardown
+                logger.debug("tab_panel: cannot switch to %s: %s", remaining, exc)
+        if state is not None:
+            self.post_message(self.TabClosed(self, tab_id, state))
+        return True
 
     def action_close_tab(self) -> None:
         """Close the active tab (when > min_tabs)."""
