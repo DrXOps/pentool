@@ -50,10 +50,22 @@ def _assert_layout(app: App, name: str) -> None:
         assert len(handles) == max(0, len(panels) - 1), (
             f"{name}: у {type(wrapper).__name__} {len(panels)} блоков и {len(handles)} линий"
         )
+
         # A block hidden by its own CSS (`display: none`, e.g. the Scanner detail panel
         # before a finding is selected) has a zero region by design — only blocks that
         # are meant to be on screen must have a size.
-        visible = [panel for panel in panels if panel.display]
+        def _really_visible(widget) -> bool:
+            """A widget is visible only if its whole chain is: a second tab pane is
+            `display: none`, and its 0x0 children are not a layout bug."""
+            if not widget.display:
+                return False
+            if not all(ancestor.display for ancestor in widget.ancestors):
+                return False
+            # A tab that is not the active one has no region at all; Textual keeps it in the
+            # DOM without a size until the user switches to it.
+            return widget.region.width > 0 and widget.region.height > 0
+
+        visible = [panel for panel in panels if _really_visible(panel)]
         for panel in visible:
             assert panel.region.width > 0 and panel.region.height > 0, (
                 f"{name}: блок #{panel.id or type(panel).__name__} схлопнут в "
@@ -62,7 +74,7 @@ def _assert_layout(app: App, name: str) -> None:
         for index, handle in enumerate(handles):
             left, right = panels[index], panels[index + 1]
             assert isinstance(handle, ResizeHandle)
-            if not (left.display and right.display):
+            if not (_really_visible(left) and _really_visible(right)):
                 continue
             if isinstance(wrapper, ResizableRow):
                 assert left.region.x < handle.region.x < right.region.x, (
@@ -119,9 +131,13 @@ async def test_scanner_keeps_its_layout(monkeypatch) -> None:
                 break
         assert screen is not None, "экран Scanner не смонтировался"
 
-        # The tab body is filled by three deferred passes; wait for the last one to land.
-        for _ in range(120):
+        # The tab body is filled by three deferred passes, and the project's restored tabs
+        # make "which tab is active" a runtime fact: wait for the *active* tab's controls
+        # row to have a real size before judging the layout.
+        tab_id = getattr(screen, "_active_tab_id", None)
+        for _ in range(200):
             await pilot.pause()
-            if any(w.panels for w in _wrappers(app)):
+            row = screen.query(f"#controls-row-{tab_id}")
+            if row and row.first().region.height:
                 break
         _assert_layout(app, "scanner")

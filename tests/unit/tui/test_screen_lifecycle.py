@@ -55,6 +55,12 @@ class FakeHost:
         self.calls.append(("show", module_id))
         self.visible = module_id
 
+    def hide_module(self, module_id: str) -> None:
+        """The outgoing screen stops painting while the incoming one mounts."""
+        self.calls.append(("hide", module_id))
+        if self.visible == module_id:
+            self.visible = None
+
 
 class FakeScreen:
     """Registered screen class: remembers which module it renders."""
@@ -122,9 +128,15 @@ async def test_activate_mounts_then_shows_and_drops_the_previous_screen() -> Non
 
     screen = await manager.activate("proxy")
 
-    # Order matters: the new screen becomes visible *before* the old one is
-    # dropped, otherwise the switcher points at a removed child for a frame.
-    assert host.calls == [("mount", "proxy"), ("show", "proxy"), ("unmount", "dashboard")]
+    # Order matters twice: the outgoing screen stops painting *before* the mount (its live
+    # widgets otherwise draw over the incoming one), and the new screen becomes visible
+    # before the old one is dropped (a removed child would blank the switcher for a frame).
+    assert host.calls == [
+        ("hide", "dashboard"),
+        ("mount", "proxy"),
+        ("show", "proxy"),
+        ("unmount", "dashboard"),
+    ]
     assert host.visible == "proxy"
     assert screen is host.get_module("proxy")
     assert manager.is_mounted("proxy")

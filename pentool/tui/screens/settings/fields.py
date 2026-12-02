@@ -20,9 +20,10 @@ from typing import Any, Literal
 
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
-from textual.widgets import Checkbox, Input, Static
+from textual.widgets import Input, Static
 
 from pentool.core.logging import get_logger
+from pentool.tui.widgets.nice_checkbox import NiceCheckbox as Checkbox
 from pentool.tui.widgets.paste_button import PasteButton
 
 logger = get_logger(__name__)
@@ -121,6 +122,41 @@ def render_rows(fields: Iterable[FieldSpec], cfg: Any) -> Iterator[Any]:
             if spec.label:
                 yield Static(f"{spec.label}:", classes="row-label")
             yield render_field(spec, cfg)
+
+
+def apply_section(screen: Any, section: SectionSpec, cfg: Any) -> list[str]:
+    """Prefill a section's widgets from *cfg*; return the ids that could not be set.
+
+    The screen used to prefill by hand and by *assumed* widget type, which is how a field
+    turned into a `NumberField` (or a `NiceCheckbox`) while the prefill still asked for
+    `Input`/`Checkbox`: `WrongType` aborted the whole block and every field after it kept
+    the previous project's value. Here the type comes from the same spec that renders the
+    widget, so the two cannot disagree.
+    """
+    missing: list[str] = []
+    for spec in section.fields:
+        try:
+            widget = screen.query_one(f"#{spec.widget_id}")
+        except NoMatches:
+            missing.append(spec.widget_id)
+            continue
+        current = getattr(cfg, spec.key, None)
+        try:
+            if spec.kind == "bool":
+                widget.value = bool(current)
+            elif spec.kind == "int":
+                widget.value = int(current or 0)
+            elif spec.kind == "option":
+                # OptionCycler.value is read-only by design: the widget picks an option
+                # by its API, and assigning raised AttributeError that the prefill then
+                # reported as "field not prefilled".
+                widget.set_value(str(current or ""))
+            else:
+                widget.value = "" if current is None else str(current)
+        except Exception:  # noqa: BLE001 — one bad field must not blank the rest
+            logger.warning("settings: %s not prefilled", spec.widget_id, exc_info=True)
+            missing.append(spec.widget_id)
+    return missing
 
 
 def _read_widget(screen: Any, spec: FieldSpec) -> Any:

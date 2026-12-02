@@ -80,6 +80,10 @@ class ScreenHost(Protocol):
         """Make the module's screen the visible one."""
         ...
 
+    def hide_module(self, module_id: str) -> None:
+        """Stop painting the module's screen without removing it from the DOM."""
+        ...
+
 
 @dataclass(frozen=True)
 class SwitchPlan:
@@ -229,6 +233,14 @@ class LazyScreenManager:
                 keep_alive=self._keep_alive | frozenset(self._recent[: self._keep_recent]),
             )
             if plan.to_mount:
+                # Stop the outgoing screen *now*, not when it is unmounted a second later:
+                # its live widgets (the Dashboard's chart timers, the Proxy table) keep
+                # painting over the incoming screen while the mount runs, which is the
+                # "part of the dashboard hangs over Proxy for a few seconds" report.
+                # Hiding keeps the last painted frame on screen, so there is no blank flash.
+                for other in self._host.mounted_modules():
+                    if other != module_id:
+                        self._host.hide_module(other)
                 screen = await self._host.mount_module(module_id, self._registry(module_id))  # type: ignore[arg-type]
                 self._mounted.add(module_id)
                 logger.debug("screens: mounted %s", module_id)

@@ -23,6 +23,7 @@ from pentool.tui.screens.settings.fields import (
     PRIVACY,
     PROJECT,
     PROXY,
+    apply_section,
     collect_changes,
     render_rows,
 )
@@ -244,55 +245,23 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
         self._refresh_license_ui()
 
     def _load_current_config(self) -> None:
-        try:
-            from pentool.core.config import get_config
+        """Prefill every pane from the config, through the section specs.
 
-            cfg = get_config()
-            self.query_one("#set-proxy-host", Input).value = cfg.proxy_host
-            # The port is a `NumberField` (bounded integer), not a text input.
-            from pentool.tui.widgets.number_field import NumberField
+        Hand-written queries assumed widget types and broke silently when they changed
+        (`NumberField` became an int field; checkboxes became `NiceCheckbox`): `WrongType`
+        aborted the block and the remaining fields kept the previous values. The specs know
+        both the id and the type, so they do the prefill.
+        """
+        from pentool.core.config import get_config
 
-            self.query_one("#set-proxy-port", NumberField).value = int(cfg.proxy_port)
-        except Exception:
-            # The field stays empty and Save then writes an empty string over the
-            # saved host — so staying silent here costs more than it looks.
-            logger.warning("settings: proxy fields not prefilled", exc_info=True)
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            enabled = getattr(cfg, "auto_save_enabled", False)
-            interval = getattr(cfg, "auto_save_interval", 5)
-            self.query_one("#set-autosave-enabled", Checkbox).value = enabled
-            self.query_one("#set-autosave-interval", Input).value = str(interval)
-        except Exception:
-            logger.warning("settings: auto-save fields not prefilled", exc_info=True)
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            self.query_one("#set-user-agent", Input).value = getattr(cfg, "default_user_agent", "")
-            self.query_one("#set-req-timeout", Input).value = str(getattr(cfg, "request_timeout", 15))
-            self.query_one("#set-conn-timeout", Input).value = str(getattr(cfg, "connect_timeout", 10))
-            self.query_one("#set-max-redirects", Input).value = str(getattr(cfg, "max_redirects", 10))
-            self.query_one("#set-verify-ssl", Checkbox).value = getattr(cfg, "verify_ssl", False)
-            self.query_one("#set-collaborator-url", Input).value = getattr(cfg, "collaborator_url", "")
-            self.query_one("#set-scan-marker-enabled", Checkbox).value = getattr(cfg, "scan_marker_enabled", False)
-            self.query_one("#set-scan-marker-name", Input).value = getattr(cfg, "scan_marker_name", "X-Scanner")
-            self.query_one("#set-scan-marker-value", Input).value = getattr(cfg, "scan_marker_value", "pentool/1.0")
-        except Exception:
-            # Nine fields in one block: without this log there is no sign that Save
-            # will submit defaults instead of the saved values.
-            logger.warning("settings: request/scan fields not prefilled", exc_info=True)
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            self.query_one("#set-send-crash-reports", Checkbox).value = getattr(cfg, "send_crash_reports", True)
-            self.query_one("#set-check-updates", Checkbox).value = getattr(cfg, "check_updates", True)
-            self.query_one("#set-auto-scope", Checkbox).value = getattr(cfg, "auto_scope", False)
-        except Exception:
-            logger.warning("settings: checkbox fields not prefilled", exc_info=True)
+        cfg = get_config()
+        for section in (PROXY, PROJECT, NETWORK, INTERFACE, PRIVACY):
+            missing = apply_section(self, section, cfg)
+            if missing:
+                # The widget ids are built from the specs, so a miss here means the pane
+                # was not composed — say which, instead of an empty field in a form that
+                # looks filled.
+                logger.warning("settings: %s not prefilled: %s", section.name, ", ".join(missing))
         try:
             from pentool.core.config import get_config
 

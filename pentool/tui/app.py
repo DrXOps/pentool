@@ -1778,6 +1778,17 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         """ScreenHost: make the module's screen the visible one."""
         self.query_one(ContentSwitcher).current = f"{SCREEN_ID_PREFIX}{module_id}"
 
+    def hide_module(self, module_id: str) -> None:
+        """ScreenHost: stop painting a screen that is not the current one.
+
+        `display = False` keeps the widget in the DOM (its state survives) and stops its
+        timers from drawing over the screen that is being mounted. The switcher shows the
+        incoming screen right after; the outgoing one is unmounted later, as before.
+        """
+        screen = self.get_module(module_id)
+        if screen is not None and screen.display:
+            screen.display = False
+
     def module_screen(self, module_id: str, expect: type | None = None) -> Any | None:
         """The mounted screen for *module_id*, or None. Never mounts, never raises.
 
