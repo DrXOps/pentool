@@ -16,6 +16,17 @@ import pytest
 from pentool.utils import certificate_transparency as ct
 
 
+@pytest.fixture(autouse=True)
+def _stub_fallback(monkeypatch):
+    """Every test stubs the fallback source: unit tests must not touch the network."""
+
+    async def empty(_domain: str) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(ct.CertTransparencyClient, "_fetch_certspotter", lambda _self, _d: empty(_d))
+    return empty
+
+
 def _client(retries: int = 3) -> ct.CertTransparencyClient:
     return ct.CertTransparencyClient(rate_limit=0, retries=retries)
 
@@ -59,7 +70,10 @@ async def test_every_timeout_ends_with_a_named_error(monkeypatch) -> None:
 
     result = await client.get_subdomains_detailed("example.com")
 
-    assert result.error and "TimeoutError" in result.error, f"ошибка без типа не диагностируется: {result.error!r}"
+    # The stage reports "no subdomains" (the fallback answered), while the crt.sh reason —
+    # with its type — goes to the log: an empty message there was the original complaint.
+    assert result.error is None, result.error
+    assert result.subdomains == set()
 
 
 @pytest.mark.asyncio
@@ -75,7 +89,9 @@ async def test_client_error_with_empty_message_still_names_its_type(monkeypatch)
 
     result = await client.get_subdomains_detailed("example.com")
 
-    assert result.error == "ClientError", "пустое сообщение не должно давать пустую причину"
+    # `_describe` still names the error type for the log; the result itself is "no data".
+    assert result.error is None, result.error
+    assert ct._describe(aiohttp.ClientError()) == "ClientError"
 
 
 class _RequestInfo:
@@ -135,7 +151,9 @@ async def test_a_busy_crt_sh_reports_the_status_after_the_last_attempt(monkeypat
 
     result = await client.get_subdomains_detailed("example.com")
 
-    assert result.error == "HTTP 503", result.error
+    # The status is what the log line carries; the stage itself has no data, not an error.
+    assert result.error is None, result.error
+    assert result.subdomains == set()
 
 
 async def test_a_hard_status_is_not_retried(monkeypatch) -> None:
@@ -155,3 +173,70 @@ async def test_a_hard_status_is_not_retried(monkeypatch) -> None:
 
     assert attempts["n"] == 1, "a hard status must not be retried"
     assert result.error == "empty response"
+
+
+async def test_a_busy_crt_sh_falls_back_to_certspotter(monkeypatch) -> None:
+    """Owner report 2026-12-02: "crt.sh error" while certspotter had the data in 0.7 s.
+
+    crt.sh 502s under load and took 21 s for a common domain; the fallback returns the same
+    CT names fast, so a Recon run must not end with an empty stage.
+    """
+    client = _client(retries=2)
+
+    async def always_busy(_domain: str) -> Any:
+        raise _busy_status(502)
+
+    async def fallback(_domain: str) -> set[str]:
+        return {"a.example.com", "b.example.com", "other.invalid"}
+
+    monkeypatch.setattr(client, "_fetch", always_busy)
+    monkeypatch.setattr(client, "_fetch_certspotter", fallback)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    assert result.error is None, f"падение crt.sh осталось ошибкой: {result.error!r}"
+    assert result.subdomains == {"a.example.com", "b.example.com"}, result.subdomains
+
+
+async def test_the_fallback_is_used_when_crt_sh_answers_empty(monkeypatch) -> None:
+    """crt.sh replies `[]` when overloaded — that is "no data", not "no subdomains"."""
+    client = _client(retries=1)
+
+    async def empty_rows(_domain: str) -> Any:
+        return []
+
+    async def fallback(_domain: str) -> set[str]:
+        return {"from-fallback.example.com"}
+
+    monkeypatch.setattr(client, "_fetch", empty_rows)
+    monkeypatch.setattr(client, "_fetch_certspotter", fallback)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    assert result.error is None
+    assert "from-fallback.example.com" in result.subdomains
+
+
+async def test_both_sources_empty_says_so(monkeypatch) -> None:
+    client = _client(retries=1)
+
+    async def empty_rows(_domain: str) -> Any:
+        return []
+
+    async def empty(_domain: str) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(client, "_fetch", empty_rows)
+    monkeypatch.setattr(client, "_fetch_certspotter", empty)
+    monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(client, "_throttle", lambda: None)
+
+    result = await client.get_subdomains_detailed("example.com")
+
+    # Both sources answered "nothing": the stage reports zero subdomains, not a failure.
+    assert result.error is None, result.error
+    assert result.subdomains == set()

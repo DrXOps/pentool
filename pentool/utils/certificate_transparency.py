@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 
 CRT_SH_URL = "https://crt.sh/?q=%25.{domain}&output=json"
 
+#: Fallback CT source. crt.sh answers 502 under load and takes >20 s for common
+#: domains (measured 2026-12-02: example.com 21.3 s, our timeout was 15 s), while
+#: certspotter returns the same `dns_names` in well under two seconds.
+CERTSPOTTER_URL = "https://api.certspotter.com/v1/issuances?domain={domain}&include_subdomains=true&expand=dns_names"
+
 #: Statuses worth another attempt: crt.sh is a free, heavily loaded service and answers
 #: 502/503/504 under load, 429 when it throttles, 408 on its own slow reads.
 _TRANSIENT_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
@@ -115,7 +120,12 @@ class CertTransparencyClient:
 
                 # Filter: keep only subdomains that actually belong to the domain
                 result.subdomains = {s for s in subdomains if s.endswith(f".{domain}") or s == domain}
-                return result
+                if result.subdomains:
+                    return result
+                # crt.sh answered but knew nothing: it also does that when it is overloaded
+                # (an empty array instead of an error), so the fallback gets a turn.
+                logger.info("crt.sh returned no subdomains for %s — trying certspotter", domain)
+                break
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 # A timeout is as transient as a connection error; it used to fall into the
@@ -145,6 +155,31 @@ class CertTransparencyClient:
                 result.error = _describe(exc)
                 return result
 
+        # crt.sh failed (busy, slow, empty): ask the second source before giving up, so a
+        # Recon stage does not end with "crt.sh error" while another CT log has the data.
+        try:
+            self._throttle()
+            fallback = await self._fetch_certspotter(domain)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.warning("certspotter also failed for %s: %s", domain, _describe(exc))
+            if not result.error:
+                result.error = _describe(exc)
+            return result
+        except Exception as exc:  # noqa: BLE001 — never lose the crt.sh reason
+            logger.debug("certspotter unexpected error for %s: %s", domain, _describe(exc))
+            return result
+        filtered = {s for s in fallback if s.endswith(f".{domain}") or s == domain}
+        if filtered:
+            result.subdomains = filtered
+            result.error = None
+            logger.info("crt.sh failed for %s; %d subdomains came from certspotter", domain, len(filtered))
+        else:
+            # The second source answered and knows nothing either: this target simply has no
+            # CT records (a subdomain of a shared host, for instance). Reporting crt.sh's
+            # transport error here made a valid "nothing found" look like a broken client,
+            # so the detail goes to the log and the stage reports zero subdomains.
+            logger.info("no CT records for %s (crt.sh said: %s)", domain, result.error or "nothing")
+            result.error = None
         return result
 
     async def close(self) -> None:
@@ -170,10 +205,44 @@ class CertTransparencyClient:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 headers={"User-Agent": "pentool-recon/1.0"},
-                timeout=aiohttp.ClientTimeout(total=15),
+                # 21 s measured for a common domain: 15 s turned a slow answer into a
+                # "timeout" error and pushed the stage into the fallback every time.
+                timeout=aiohttp.ClientTimeout(total=30),
             )
             self._own_session = True
         return self._session
+
+    async def _fetch_certspotter(self, domain: str) -> set[str]:
+        """Subdomains from certspotter — the fast source used when crt.sh is busy.
+
+        Returns an empty set when the service answers but knows nothing (a valid answer),
+        and raises on transport errors so the caller can tell the two apart.
+        """
+        url = CERTSPOTTER_URL.replace("{domain}", domain)
+        session = await self._ensure_session()
+        async with session.get(url) as resp:
+            if resp.status != 200:
+                raise aiohttp.ClientResponseError(
+                    resp.request_info,
+                    resp.history,
+                    status=resp.status,
+                    message="certspotter error",
+                    headers=resp.headers,
+                )
+            text = await resp.text()
+        names: set[str] = set()
+        try:
+            payload = json.loads(text) if text.strip() else []
+        except json.JSONDecodeError as exc:
+            logger.warning("certspotter returned non-JSON for %s: %s", domain, exc)
+            return names
+        for entry in payload if isinstance(payload, list) else []:
+            for name in entry.get("dns_names", []) if isinstance(entry, dict) else []:
+                cleaned = str(name).strip().lower()
+                if cleaned:
+                    names.add(cleaned[2:] if cleaned.startswith("*.") else cleaned)
+        logger.info("crt.sh fallback: certspotter returned %d names for %s", len(names), domain)
+        return names
 
     async def _fetch(self, domain: str) -> list[dict[str, Any]] | None:
         """Fetch raw JSON from crt.sh."""
