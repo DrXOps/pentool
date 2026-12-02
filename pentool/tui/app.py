@@ -1778,6 +1778,26 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         """ScreenHost: make the module's screen the visible one."""
         self.query_one(ContentSwitcher).current = f"{SCREEN_ID_PREFIX}{module_id}"
 
+    def busy_modules(self) -> frozenset[str]:
+        """ScreenHost: modules whose screen says it has work in flight.
+
+        A scan, a crawl or an attack runs in a worker of its screen; Textual cancels a
+        removed node's workers, so unmounting a busy screen silently kills the job — the
+        owner's "the scanner stops when I switch modules".
+        """
+        busy: set[str] = set()
+        for module_id in self.mounted_modules():
+            screen = self.get_module(module_id)
+            check = getattr(screen, "keeps_running", None)
+            if check is None:
+                continue
+            try:
+                if check():
+                    busy.add(module_id)
+            except Exception:  # noqa: BLE001 — a broken probe must not block a switch
+                logger.debug("screens: %s keeps_running failed", module_id, exc_info=True)
+        return frozenset(busy)
+
     def hide_module(self, module_id: str) -> None:
         """ScreenHost: stop painting a screen that is not the current one.
 

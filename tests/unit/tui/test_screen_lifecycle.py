@@ -61,6 +61,10 @@ class FakeHost:
         if self.visible == module_id:
             self.visible = None
 
+    def busy_modules(self) -> frozenset[str]:
+        """No work in flight in this fake."""
+        return frozenset()
+
 
 class FakeScreen:
     """Registered screen class: remembers which module it renders."""

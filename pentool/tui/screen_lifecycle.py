@@ -84,6 +84,13 @@ class ScreenHost(Protocol):
         """Stop painting the module's screen without removing it from the DOM."""
         ...
 
+    def busy_modules(self) -> frozenset[str]:
+        """Modules whose screen has work in flight and must stay mounted.
+
+        Optional: a host that does not implement it keeps the old behaviour.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class SwitchPlan:
@@ -227,10 +234,11 @@ class LazyScreenManager:
                 # The start screen was mounted by the app's compose(), not by us:
                 # seed the visit history with it so `keep_recent` can protect it.
                 self._recent = sorted(self._host.mounted_modules())
+            busy = self._host.busy_modules() if hasattr(self._host, "busy_modules") else frozenset()
             plan = plan_switch(
                 module_id,
                 self._host.mounted_modules(),
-                keep_alive=self._keep_alive | frozenset(self._recent[: self._keep_recent]),
+                keep_alive=self._keep_alive | frozenset(self._recent[: self._keep_recent]) | busy,
             )
             if plan.to_mount:
                 # Stop the outgoing screen *now*, not when it is unmounted a second later:

@@ -1170,6 +1170,11 @@ class IntruderScreen(
 
     # ── Mount, show ──────────────────────────────────────────────────────
 
+    def keeps_running(self) -> bool:
+        """A running attack must keep the screen mounted (lazy screens unmount on switch)."""
+        tab = self._active_tab
+        return bool(tab and tab.running)
+
     def on_unmount(self) -> None:
         """The screen is going away — no attack may outlive it.
 
