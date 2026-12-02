@@ -48,7 +48,7 @@ class FieldSpec:
     #: Text inside a checkbox when it differs from the row label.
     widget_label: str = ""
     placeholder: str = ""
-    #: Render a ⎘ button next to the input: the value is typed by pasting
+    #: Render a paste button next to the input: the value is typed by pasting
     #: (header name/value, licence key are copied from tickets and e-mails).
     paste: bool = False
     #: `(label, value)` pairs for an `option` field (an OptionCycler).

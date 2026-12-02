@@ -237,7 +237,7 @@ class TestContentPanelCopy:
 
 class TestContentPanelPaste:
     async def test_paste_emits_paste_requested(self) -> None:
-        """Pressing ⎘ → PasteRequested."""
+        """Pressing the paste button → PasteRequested."""
         app = ContentPanelTestApp(
             panel_kwargs={
                 "buttons": ["paste"],
