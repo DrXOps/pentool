@@ -196,6 +196,7 @@ bash .claude/tmp/perf/run_profiled.sh        # вместо `pentool`; при AI
 | маркер перетаскивания во всю длину пары + слой `overlay` | `resizable.py`/`resize_handle.py` | `tests/unit/tui/test_resize_behavior.py` |
 | размеры сплита переживают пересборку тела под-вкладки | `resize_handle.py` + `app.py` | там же |
 | сплит нельзя сжать ниже `2*min_child+1` (не «схлопывается» в 1 строку) | `resizable.py` | там же |
+| первое открытие вкладки Intruder/Proxy рисует всё тело, а не только шапку | `intruder/screen.py` `_settle_tab_body` + `on_show`, `proxy/screen.py` то же | `tests/unit/tui/test_tab_body_layout_settle.py` |
 
 Баг Intruder (подтверждён на БД владельца, `/home/docx/tr.db`):
 

@@ -752,6 +752,34 @@ class IntruderScreen(
         # so the data always lands in its own widgets. The other tabs are
         # filled on TabActivated, when the user opens them.
         self._load_active_tab_content()
+        # A tab body is mounted while its pane is still being revealed: Textual
+        # laid the subtree out at a zero size, so on the first open only the part
+        # that later invalidates was painted (owner report: just the header, the
+        # tab title and the top of the upper blocks; switching tabs and back
+        # "fixed" it). The module screen gets the same nudge after a hidden
+        # mount (`PentoolApp._settle_layout`), but a tab body mounts after that.
+        self.call_after_refresh(self._settle_tab_body, tab_id)
+
+    def _settle_tab_body(self, tab_id: str) -> None:
+        """Re-layout a freshly mounted tab body and force every block to repaint.
+
+        Cheap (one layout pass, once per body mount) and it is what makes the
+        restored/opened tab appear whole on the first frame instead of after a
+        tab round trip.
+        """
+        try:
+            body = self.query_one(f"#{self._wid(tab_id, _TabId.TAB_BODY)}")
+        except NoMatches:
+            return
+        try:
+            body.refresh(layout=True)
+            for child in body.query("*"):
+                if hasattr(child, "_require_update_dimensions"):
+                    child._require_update_dimensions = True
+                if hasattr(child, "refresh"):
+                    child.refresh(layout=True)
+        except Exception:
+            logger.debug("intruder: tab body layout settle failed for %s", tab_id, exc_info=True)
 
     def _apply_ai_visibility_after_mount(self, tab_id: str) -> None:
         """Re-apply AI visibility once a freshly mounted tab is in the DOM."""
@@ -1311,6 +1339,12 @@ class IntruderScreen(
     def on_show(self) -> None:
         self._rebuild_table_data()
         self._sync_ai_ui()
+        # The screen is revealed only now: a tab body mounted while it was hidden
+        # was laid out at a zero size, and without this nudge the first open
+        # paints only the top of the tab (see `_settle_tab_body`).
+        active = self._active_tab
+        if active is not None:
+            self.call_after_refresh(self._settle_tab_body, active.tab_id)
 
     # ── AI sync ──────────────────────────────────────────────────────────
 
