@@ -209,6 +209,9 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         #: User-dragged split sizes, so they survive a lazy tab body remount:
         #: `{"ScreenClass:handle-id": (left_fr, right_fr)}` (see ResizeHandle).
         self._split_weights: dict[str, tuple[int, int]] = {}
+        #: Recon findings buffered for the Dashboard feed (see `_flush_recon_feed`).
+        self._recon_feed_pending: list[str] = []
+        self._recon_feed_timer: object | None = None
         # Hints row state: which scope is shown and which module's keys they are.
         # One row with a switch instead of two fixed rows (see `_render_hints`).
         self._hints_scope: str = SCOPE_MODULE
@@ -2683,25 +2686,48 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     # All handlers are called from the main event loop (via emit or
     # emit_threadsafe → call_soon_threadsafe), so query_one is safe.
 
+    #: How often recon findings are batched into the Dashboard feed.
+    _RECON_FEED_INTERVAL = 0.5
+
     def _on_bus_recon_discovered(self, event: ReconDiscovered) -> None:
         """A recon-discovered endpoint → Target shows it, Dashboard reports it.
 
         The site map row is already written by the publisher (the PRO runner), so this
         handler is UI only: it marks the Target tree stale — the node may arrive while
         the screen is unmounted, and it must be there when the user opens it — and puts
-        one line in the Dashboard feed.
+        a line in the Dashboard feed.
+
+        A run can discover hundreds of endpoints in a few seconds; writing one feed
+        line per endpoint re-rendered the Dashboard's RichLog per endpoint and made
+        the whole TUI stutter while Recon was working. Lines are buffered and
+        flushed at most twice per second.
         """
         try:
             self.mark_screen_stale("target")
         except Exception as exc:
             logger.debug("bus: recon find did not mark Target stale: %s", exc)
+        self._recon_feed_pending.append(f"🧭 Recon found {event.method} {event.host}{event.path}")
+        if self._recon_feed_timer is None:
+            self._recon_feed_timer = self.set_timer(self._RECON_FEED_INTERVAL, self._flush_recon_feed)
+
+    def _flush_recon_feed(self) -> None:
+        """Write the buffered recon findings to the Dashboard feed, bounded."""
+        self._recon_feed_timer = None
+        lines, self._recon_feed_pending = self._recon_feed_pending, []
+        if not lines:
+            return
         try:
             dashboard = self.require_module_screen("dashboard")
-            dashboard.log_activity(f"🧭 Recon found {event.method} {event.host}{event.path}", level="info")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # logging-ok: UI courtesy, the tree is the data
             # The feed line is a courtesy: the tree is the data, and it is already
             # updated. Losing the line is worth a debug entry, not a warning.
-            logger.debug("bus: recon find not shown on Dashboard: %s", exc)
+            logger.debug("bus: recon findings not shown on Dashboard: %s", exc)
+            return
+        visible = lines[:20]
+        for line in visible:
+            dashboard.log_activity(line, level="info")
+        if len(lines) > len(visible):
+            dashboard.log_activity(f"🧭 …and {len(lines) - len(visible)} more recon findings", level="info")
 
     def _on_bus_finding_discovered(self, event: FindingDiscovered) -> None:
         """Finding from active or passive scanner → Dashboard."""
