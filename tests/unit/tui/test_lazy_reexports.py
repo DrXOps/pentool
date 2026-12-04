@@ -20,6 +20,11 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+PRO_TREE = ROOT / "pro" / "pentool"
+
+#: Modules that live only in the private PRO submodule. CI checks out the public
+#: repository without submodules, so these targets are legitimately absent there.
+PRO_ONLY_MODULES = {"pentool.tui.screens.recon.screen"}
 
 #: (facade file, mapping attribute, value layout)
 #: "name"        — the dict maps public name → module
@@ -136,6 +141,8 @@ def test_every_mapped_name_exists() -> None:
         for public, module in _mapping(facade, attribute, layout):
             path = module_path(module)
             if path is None:
+                if module in PRO_ONLY_MODULES and not PRO_TREE.is_dir():
+                    continue
                 problems.append(f"{rel}: {public} -> {module} не найден")
                 continue
             defined, keys = _defined_names(path)

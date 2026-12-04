@@ -39,7 +39,9 @@ def test_every_registered_module_screen_implements_the_header_protocol() -> None
 @pytest.mark.parametrize("module_id", sorted(SCREEN_MAP))
 def test_class_level_check_matches_the_runtime_protocol(module_id: str) -> None:
     """The guard above uses `hasattr`; make sure it agrees with `isinstance` on an instance."""
-    screen_class = SCREEN_MAP[module_id]
+    screen_class = SCREEN_MAP.get(module_id)
+    if screen_class is None:
+        pytest.skip(f"{module_id}: PRO screen is not installed in this checkout")
     if any(not hasattr(screen_class, name) for name in PROTOCOL_METHODS):
         pytest.skip("covered by the aggregate test")
     instance = object.__new__(screen_class)

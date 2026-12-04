@@ -63,9 +63,18 @@ def test_control_id_is_per_tab() -> None:
     assert looked_up == ["#btn-payload-smart-abc"]
 
 
-def test_availability_follows_ai_mode() -> None:
+def test_availability_follows_ai_mode(monkeypatch) -> None:
     """The button stays visible (hiding it looked like the feature was removed) and is
     disabled with a hint when AI is off."""
+    from pentool.core.license import LicenseInfo
+
+    # PRO gating is a separate axis from the AI mode this test pins: without a licence
+    # the control is disabled in *both* modes, so grant the feature explicitly instead
+    # of depending on the runner's licence cache.
+    monkeypatch.setattr(
+        "pentool.core.license.get_session_license",
+        lambda: LicenseInfo(valid=True, plan="pro", features=["payloads_pro"]),
+    )
     screen = _bare_screen([])
     button = types.SimpleNamespace(display=False, disabled=False, tooltip="")
     screen.query_one = lambda *a, **k: button  # type: ignore[method-assign]

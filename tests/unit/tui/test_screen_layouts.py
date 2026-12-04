@@ -12,6 +12,7 @@ that is also what the lazy sub-tab machinery does in production.
 
 from __future__ import annotations
 
+import pytest
 from textual.app import App
 
 from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
@@ -111,6 +112,10 @@ async def test_scanner_keeps_its_layout(monkeypatch) -> None:
     import pentool.core.license
     from pentool.core.license import LicenseInfo
     from pentool.tui.app import PentoolApp
+    from pentool.tui.screens import SCANNER_SCREEN_AVAILABLE
+
+    if not SCANNER_SCREEN_AVAILABLE:
+        pytest.skip("PRO Scanner is not checked out")
 
     monkeypatch.setattr(
         pentool.core.license,
