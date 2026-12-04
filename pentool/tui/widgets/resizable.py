@@ -83,6 +83,16 @@ class _Resizable:
         panels = self.panels
         for index, panel in enumerate(panels):
             self._apply_ratio(panel, index)
+        # A split with `fr` children can be squeezed by a short window until one
+        # of the panels is a single row ("the main block collapses" when the
+        # terminal is resized). Declaring the minimum the divider needs makes the
+        # squeeze stop at both panels + the line instead of crushing one of them.
+        if panels:
+            minimum = 2 * self._min_child + 1
+            if self._stacked:
+                self.styles.min_height = minimum
+            else:
+                self.styles.min_width = minimum
         for left, right in zip(panels, panels[1:]):
             handle = ResizeHandle(
                 left,

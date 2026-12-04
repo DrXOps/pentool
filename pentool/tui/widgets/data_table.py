@@ -153,6 +153,16 @@ class ArrowBackendDataTable(DataTable):
         mismatch, the backend is left half-broken — `row_count` is 1 while
         `source_data` is empty, i.e. the previous rows are gone. So coercion
         happens up front.
+
+        The cache epoch (`_update_count`) is restored after the append: it is
+        part of every cell/line cache key in fastdatatable, and bumping it makes
+        the whole visible viewport re-render. Appending at the *end* never moves
+        the index of a row already on screen, so that re-render is pure waste:
+        measured on the Proxy/Intruder tables it was the difference between
+        +75-90 ms per live batch and +10-21 ms (a live attack at 17 rows/s was
+        repainting ~1 s worth of frames per second and starving mouse input).
+        `set_data`/`remove_row`/`sort` still bump the epoch — they do move or
+        replace rows and must invalidate the caches.
         """
         try:
             prepared = self._coerce_records(records)
@@ -161,7 +171,9 @@ class ArrowBackendDataTable(DataTable):
             prepared = records
 
         try:
+            epoch = self._update_count
             result = super().add_rows(prepared)
+            self._update_count = epoch
             self.refresh()
             # Rows change whether the vertical scrollbar is drawn, and that
             # takes two cells away from the columns.

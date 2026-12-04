@@ -149,10 +149,12 @@ class TestRestoreFromStorage:
                 pane = panel.tabs_content.get_pane(state.tab_id)
                 assert pane is not None, f"{state.name} has no pane — its body mounted under another id"
 
-            # The last tab of the batch is active and painted without a click. The batch
-            # activates tabs one after another, so give the last activation its frame before
-            # asserting (CI on 3.12 caught the assertion mid-activation).
-            active = by_uid["uid-b"]
+            # The most recently used tab is active after the restore. `get_tabs()`
+            # is newest-first, so that is the *first* row of the batch (it used to
+            # be the last created — the oldest tab — which also depended on the
+            # activation order of the batch).
+            expected_uid = rows[0]["tab_uid"]
+            active = by_uid[expected_uid]
             for _ in range(100):
                 if panel.active_tab_id == active.tab_id:
                     break
@@ -163,18 +165,21 @@ class TestRestoreFromStorage:
                 f"the active restored tab painted {len(listing.children)} payload rows, expected 2"
             )
             button = screen.query_one(f"#btn-attack-type-{active.tab_id}", ToolbarButton)
-            assert "Pitchfork" in button.label
+            expected_label = "Pitchfork" if expected_uid == "uid-b" else "Battering Ram"
+            assert expected_label in button.label
 
             # The other one loads when opened.
-            panel.switch_to(by_uid["uid-a"].tab_id)
+            other_uid = "uid-a" if expected_uid == "uid-b" else "uid-b"
+            panel.switch_to(by_uid[other_uid].tab_id)
             for _ in range(6):
                 await pilot.pause()
-            listing = screen.query_one(f"#payload-list-{by_uid['uid-a'].tab_id}")
+            listing = screen.query_one(f"#payload-list-{by_uid[other_uid].tab_id}")
             assert len(listing.children) == 2, (
                 f"opening a restored tab must paint its own payloads, got {len(listing.children)} rows"
             )
-            button = screen.query_one(f"#btn-attack-type-{by_uid['uid-a'].tab_id}", ToolbarButton)
-            assert "Battering Ram" in button.label
+            button = screen.query_one(f"#btn-attack-type-{by_uid[other_uid].tab_id}", ToolbarButton)
+            other_label = "Pitchfork" if other_uid == "uid-b" else "Battering Ram"
+            assert other_label in button.label
 
 
 class _StubApi:

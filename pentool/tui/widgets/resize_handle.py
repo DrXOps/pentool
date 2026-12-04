@@ -262,6 +262,67 @@ class ResizeHandle(Widget):
     def live(self) -> bool:
         return self._live
 
+    # ── Persisted split sizes ────────────────────────────────────────────────
+    #
+    # A sub-tab body is mounted lazily and dropped when the user leaves it, so
+    # the split the user dragged was rebuilt at its default 1fr/1fr on return —
+    # "the main block collapses when I switch tabs". The weights (the fr values
+    # written into the panels) are remembered on the App, which outlives the
+    # body, and re-applied when the handle mounts again.
+
+    #: Last weights written into the panels, `(left, right)` in fr units.
+    _last_weights: tuple[int, int] | None = None
+
+    def _weights_key(self) -> str:
+        try:
+            screen_name = type(self.screen).__name__
+        except Exception:  # noqa: BLE001  # logging-ok: layout-only, the key is cosmetic
+            screen_name = "?"
+        return f"{screen_name}:{self.id or hex(id(self))}"
+
+    def _split_store(self) -> dict[str, tuple[int, int]] | None:
+        try:
+            app = self.app
+        except Exception:  # noqa: BLE001  # logging-ok: layout-only, no app in tests
+            return None
+        store = getattr(app, "_split_weights", None)
+        if store is None:
+            store = {}
+            try:
+                app._split_weights = store
+            except Exception:  # noqa: BLE001  # logging-ok: layout-only, a hint to the App
+                return None
+        return store
+
+    def _remember_weights(self) -> None:
+        weights = self._last_weights
+        if not weights or min(weights) <= 0:
+            return
+        store = self._split_store()
+        if store is None:
+            return
+        store[self._weights_key()] = weights
+
+    def _restore_weights(self) -> None:
+        store = self._split_store()
+        if not store:
+            return
+        weights = store.get(self._weights_key())
+        if not weights or min(weights) <= 0:
+            return
+        panels = self._panels()
+        if panels is None:
+            return
+        left, right = panels
+        # fr keeps the ratio when the window is resized.
+        self._use_fraction = True
+        self._set_size(left, weights[0])
+        self._set_size(right, weights[1])
+        self._last_weights = weights
+
+    def on_mount(self) -> None:
+        self._restore_weights()
+
     # ── Drag marker ──────────────────────────────────────────────────────────
 
     def _row_region(self):
@@ -270,19 +331,40 @@ class ResizeHandle(Widget):
         return parent.region if parent is not None else None
 
     def _mount_ghost(self, screen_x: int, screen_y: int) -> None:
-        """Mount the dash-dot marker that shows where the divider will land."""
+        """Mount the dash-dot marker that shows where the divider will land.
+
+        The marker must span the whole pair along the divider — a horizontal
+        divider gets a full-width dash-dot row, a vertical one a full-height
+        column. It used to be built as `1x1` for horizontal dividers, so the
+        owner saw a single dash "hidden behind the panels" instead of a line.
+        It is also put on the `overlay` layer (the app defines it above the
+        content), so the panels it is previewing cannot paint over it.
+        """
         from textual.widgets import Static
 
         region = self._row_region()
         if region is None:
             return
-        ghost = Static(
-            _GHOST_VERTICAL * max(1, region.height) if not self._vertical else _GHOST_HORIZONTAL * max(1, region.width),
-            classes="resize-ghost",
-        )
+        if self._vertical:
+            # The divider is horizontal: one dash-dot row across the whole pair.
+            width = max(1, region.width)
+            ghost = Static(_dash_dot_horizontal(width), classes="resize-ghost")
+            ghost.styles.width = width
+            ghost.styles.height = 1
+        else:
+            # The divider is vertical: one dashed column down the whole pair.
+            height = max(1, region.height)
+            ghost = Static("\n".join([_GHOST_VERTICAL] * height), classes="resize-ghost")
+            ghost.styles.width = 1
+            ghost.styles.height = height
         ghost.styles.position = "absolute"
-        ghost.styles.width = 1
-        ghost.styles.height = max(1, region.height) if not self._vertical else 1
+        try:
+            # `overlay` is declared on PentoolApp; if a bare Screen is used in
+            # tests there is no such layer — the marker still mounts, just in
+            # the default layer (where it may be painted over).
+            ghost.styles.layer = "overlay"
+        except Exception:  # noqa: BLE001 — layer is a rendering nicety
+            logger.debug("resize handle: marker layer not set", exc_info=True)
         try:
             self.screen.mount(ghost)
         except Exception:
@@ -377,6 +459,8 @@ class ResizeHandle(Widget):
         self._use_fraction = True
         for panel, size in zip(panels, sizes):
             self._set_size(panel, size)
+        self._last_weights = (sizes[0], sizes[1])
+        self._remember_weights()
 
     def _available(self) -> int:
         """Space the parent actually has along the divider's axis.
@@ -405,6 +489,8 @@ class ResizeHandle(Widget):
             return
         self._set_size(left, new_left)
         self._set_size(right, new_right)
+        self._last_weights = (new_left, new_right)
+        self._remember_weights()
 
     def _set_size(self, widget: Widget, cells: int) -> None:
         value: str | int = f"{int(cells)}fr" if self._use_fraction else int(cells)

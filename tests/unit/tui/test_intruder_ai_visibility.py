@@ -63,12 +63,20 @@ def test_control_id_is_per_tab() -> None:
     assert looked_up == ["#btn-payload-smart-abc"]
 
 
-def test_availability_follows_ai_mode() -> None:
+def test_availability_follows_ai_mode(monkeypatch) -> None:
     """The button stays visible (hiding it looked like the feature was removed) and is
-    disabled with a hint when AI is off."""
+    disabled with a hint when AI is off.
+
+    A licensed session is pinned here: the control is also gated by the PRO feature
+    (`payloads_pro`), and with a free session its tooltip correctly talks about the
+    licence instead of the AI mode. That is a different rule, covered by the
+    pro-gate tests.
+    """
     screen = _bare_screen([])
     button = types.SimpleNamespace(display=False, disabled=False, tooltip="")
     screen.query_one = lambda *a, **k: button  # type: ignore[method-assign]
+    licensed = types.SimpleNamespace(has_feature=lambda _name: True)
+    monkeypatch.setattr("pentool.core.license.get_session_license", lambda: licensed)
 
     screen._sync_ai_ui_for_tab("abc", False)
     assert button.display is True, "кнопка должна оставаться на месте, а не исчезать"

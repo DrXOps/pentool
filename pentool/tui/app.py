@@ -161,6 +161,18 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
     CSS = (Path(__file__).parent / "app.tcss").read_text(encoding="utf-8")
 
+    #: Textual 8 defaults `Widget.ALLOW_SELECT` to True, so *any* mouse drag —
+    #: starting on a button, a table row, a card or a tab — starts a screen-level
+    #: text selection that keeps extending while the pointer moves. In an
+    #: app-like TUI that reads as "text got selected although I never clicked
+    #: into a text field" (owner report 2026-12-04), and a lost `MouseUp`
+    #: leaves the highlight following the bare pointer.
+    #:
+    #: Selection inside `TextArea` is its own widget-internal mechanism and is
+    #: not affected: Ctrl+A / Shift+arrows / dragging in an editor still select,
+    #: and every panel has an explicit Copy button for log text.
+    ALLOW_SELECT = False
+
     BINDINGS = []
 
     def __init__(self, *, now: Callable[[], datetime] | None = None) -> None:
@@ -194,6 +206,9 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         self._proxy_thread: threading.Thread | None = None
         self._proxy_loop: asyncio.AbstractEventLoop | None = None
         self._active_module = "dashboard"
+        #: User-dragged split sizes, so they survive a lazy tab body remount:
+        #: `{"ScreenClass:handle-id": (left_fr, right_fr)}` (see ResizeHandle).
+        self._split_weights: dict[str, tuple[int, int]] = {}
         # Hints row state: which scope is shown and which module's keys they are.
         # One row with a switch instead of two fixed rows (see `_render_hints`).
         self._hints_scope: str = SCOPE_MODULE
