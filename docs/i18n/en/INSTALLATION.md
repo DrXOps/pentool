@@ -96,10 +96,10 @@ Pentool auto-detects the binary on `PATH` (or via `~/.local/bin`, `/usr/local/bi
 `/usr/bin`, or the `LIGHTPANDA_BIN` env var). Without it, crawling still works but
 does not execute JavaScript (falls back to plain HTTP).
 
-> **`--smart` mode** (loading a page through the proxy) also uses Lightpanda
+> **`--url` browser mode** (loading a page through the proxy) also uses Lightpanda
 > for headless browsing — no separate Playwright/Chromium installation needed.
-> Lightpanda handles JS rendering for the `--smart` CLI mode and the Spider module.
-> If it is missing, `pentool --smart` asks before downloading it (about 150 MiB, one time). Non-interactive runs (CI) never download: use `--install-browser` or skip JS rendering (plain HTTP fallback).
+> Lightpanda handles JS rendering for the `--url` built-in browser and the Spider module.
+> If it is missing, `pentool --url` asks before downloading it (about 150 MiB, one time). Non-interactive runs (CI) never download: use `--install-browser`, or skip the browser with `--no-browser` (`--url`) / plain HTTP fallback (`--headless` without `--crawl`).
 
 ---
 

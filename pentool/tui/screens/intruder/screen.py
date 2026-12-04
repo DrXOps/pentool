@@ -988,6 +988,8 @@ class IntruderScreen(
         "stop": "action_stop",
         "export": "_export_csv",
         "clear": "_clear_results",
+        "new_tab": "action_new_tab",
+        "close_tab": "action_close_tab",
     }
 
     def _header_start_or_resume(self) -> None:

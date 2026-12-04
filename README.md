@@ -86,12 +86,13 @@ can start auditing immediately. No lag, no heavy setup.
 # Install (recommended — isolated, single command)
 uv tool install pentool
 
-# Launch the TUI with a new project for the target (proxy starts, target is seeded)
+# Launch the TUI with a new project for the target (proxy starts, target is seeded);
+# the target opens in the built-in browser through the proxy, so real traffic
+# lands in HTTP History + Target (uses Lightpanda, consent prompt on first run)
 pentool --url https://example.com
 
-# Same, but actually load the target in a headless browser THROUGH the proxy,
-# so real traffic lands in HTTP History + Target (requires Lightpanda)
-pentool --url https://example.com --smart
+# Same, but skip the browser: one plain HTTP request, no JavaScript
+pentool --url https://example.com --no-browser
 
 # Headless scan — perfect for CI/CD (GitHub Actions, GitLab CI, Jenkins)
 pentool --url https://example.com --headless --output result.json
