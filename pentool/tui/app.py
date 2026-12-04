@@ -2661,6 +2661,34 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def action_toggle_theme(self) -> None:
         self.run_worker(self.run_action("toggle_dark"), exclusive=False)
 
+    #: Global hotkeys whose implementation lives on the *active module screen*.
+    #: The entries are declared once in `hotkeys/defaults.py` and shown in the
+    #: footer everywhere, but the binding owner is the App — without a forwarder
+    #: the key did nothing at all (BUG-33: Ctrl+F "search does not work").
+    def action_toggle_search(self) -> None:
+        """Ctrl+F: open the active screen's search (Repeater: focused panel)."""
+        self._forward_to_screen("toggle_search")
+
+    def action_toggle_diff(self) -> None:
+        """Ctrl+D: open the active screen's diff (Repeater: request/response)."""
+        self._forward_to_screen("toggle_diff")
+
+    def _forward_to_screen(self, action: str) -> None:
+        """Run *action* on the nearest widget in the focus chain that implements it.
+
+        The module screens are widgets inside the app's single Textual screen, so
+        `self.screen` is not the Repeater/Proxy screen; the focus chain (focused
+        TextArea → panel → tab body → module screen) is what actually knows it.
+        """
+        node = self.focused
+        while node is not None:
+            handler = getattr(node, f"action_{action}", None)
+            if callable(handler):
+                handler()
+                return
+            node = getattr(node, "parent", None)
+        logger.debug("app: action %s is not implemented by the focused widget", action)
+
     def action_new_project(self) -> None:
         self._pm.new_project()
 

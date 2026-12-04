@@ -2849,7 +2849,13 @@ class IntruderScreen(
         try:
             resp_view = self.query_one(f"#{self._wid(tab.tab_id, _TabId.DETAIL_RESPONSE)}", HttpView)
             if resp_raw:
-                resp_view.load_raw_http(resp_raw)
+                # The payload marker is highlighted and the view jumps to the first
+                # occurrence: finding a reflection in a long body by eye is what
+                # makes Intruder slow to read (BUG-36).
+                prefix = self._payload_prefix()
+                resp_view.load_raw_http(resp_raw, highlight_terms=[prefix] if prefix else None)
+                if prefix:
+                    resp_view.scroll_to_match(prefix)
             else:
                 resp_view.clear()
         except Exception:
@@ -3038,7 +3044,28 @@ class IntruderScreen(
         return ops
 
     def _apply_processing(self, payload: str, ops: list[str]) -> str:
-        return process_payload(payload, ops)
+        """Process the payload and prepend the configured marker (BUG-36).
+
+        The prefix goes to the *processed* value — that is the string actually
+        injected into the changed parameter, so it is the one that can be found in
+        the response.
+        """
+        return self._with_payload_prefix(process_payload(payload, ops))
+
+    @staticmethod
+    def _payload_prefix() -> str:
+        """The configured payload marker (empty when the feature is off)."""
+        try:
+            from pentool.core.config import get_payload_prefix
+
+            return get_payload_prefix()
+        except Exception:  # noqa: BLE001  # logging-ok: the inner getter already logs the cause
+            logger.debug("intruder: payload prefix not read", exc_info=True)
+            return ""
+
+    def _with_payload_prefix(self, value: str) -> str:
+        prefix = self._payload_prefix()
+        return f"{prefix}{value}" if prefix else value
 
     def load_request(self, raw: str) -> None:
         """Put a request from another module into the active tab.

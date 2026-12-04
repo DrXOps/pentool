@@ -301,6 +301,23 @@ NETWORK = SectionSpec(
             paste=True,
         ),
         FieldSpec("scan_marker_value", "set-scan-marker-value", "text", label="Header Value", paste=True),
+        # Intruder payload prefix (BUG-36): a short marker put in front of the
+        # injected value and highlighted in the response.
+        FieldSpec(
+            "payload_prefix",
+            "set-payload-prefix",
+            "text",
+            label="Payload prefix",
+            placeholder="e.g. xsspwn",
+            paste=True,
+        ),
+        FieldSpec(
+            "payload_prefix_enabled",
+            "set-payload-prefix-enabled",
+            "bool",
+            label="Use payload prefix",
+            widget_label="Prepend the prefix to the injected payload",
+        ),
     ),
 )
 

@@ -584,6 +584,13 @@ class RequestEditor(_BaseHttpWidget, ContentPanel):
             area = self.query_one("#cp-body-widget", TextArea)
             area.language = None
             area.load_text(normalized)
+            # A document loaded from outside (tab restore, "send to Repeater") has
+            # no user edits to step back to: without this the tab label started with
+            # a step count produced by the load itself (BUG-35).
+            try:
+                area.history.clear()
+            except Exception:  # noqa: BLE001  # logging-ok: the count is cosmetic, the text is loaded
+                logger.debug("editor: undo history not reset after load", exc_info=True)
             # Apply HTTP header highlighting on top of text
             area._highlights = defaultdict(list, _build_http_highlights(normalized))
             area._line_cache.clear()
@@ -761,8 +768,12 @@ class ResponseViewer(_BaseHttpWidget, ContentPanel):
     def compose(self) -> ComposeResult:
         yield from ContentPanel.compose(self)
 
-    def load_response(self, resp: ParsedResponse) -> None:
-        """Display ParsedResponse: raw HTTP with headers+body highlighting."""
+    def load_response(self, resp: ParsedResponse, *, highlight_terms: list[str] | None = None) -> None:
+        """Display ParsedResponse: raw HTTP with headers+body highlighting.
+
+        ``highlight_terms`` marks the configured payload prefix in the body (BUG-36);
+        the view then jumps to its first occurrence so a reflection is found at once.
+        """
         body = resp.body or ""
 
         status_line = f"HTTP/1.1 {resp.status} {resp.reason}"
@@ -802,6 +813,19 @@ class ResponseViewer(_BaseHttpWidget, ContentPanel):
                     body_hl = _build_body_highlights(body_lines, lang, body_lines_start)
                     for row, entries in body_hl.items():
                         hl[row].extend(entries)
+
+            if highlight_terms:
+                for row, line in enumerate(normalized.split("\n")):
+                    for term in highlight_terms:
+                        if not term:
+                            continue
+                        start = 0
+                        while True:
+                            idx = line.find(term, start)
+                            if idx < 0:
+                                break
+                            hl[row].append((idx, idx + len(term), "tag"))
+                            start = idx + len(term)
 
             area._highlights = hl
             area._line_cache.clear()
