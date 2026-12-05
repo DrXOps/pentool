@@ -36,13 +36,10 @@ RepeaterScreen .req-resp-row {
     height: 1fr;
     min-height: 5;
 }
-/* Per-tab search (Ctrl+F): the field belongs to the tab it searches and opens
-   right above the request/response pair, targeting the panel with the cursor. */
+/* Per-panel search (Ctrl+F): each panel owns a bar docked at its bottom edge, so the
+   field appears INSIDE the block the cursor is in (BUG-33 follow-up). */
 RepeaterScreen .repeater-search {
-    dock: none;
     height: 1;
-    border-top: none;
-    border-bottom: solid $primary;
 }
 RepeaterScreen .log-area {
     height: 1;

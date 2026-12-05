@@ -1,17 +1,18 @@
-"""DiffPanel — side/bottom-agnostic panel that shows a unified diff between
-two text snapshots (e.g. Repeater's "last sent" request vs. the current
-editor content). Reuses the same compare() engine as the Comparer module so
-the diff wording/coloring stays consistent across the app.
+"""DiffPanel — a panel that shows unified diffs of one or more text snapshots.
+
+The Repeater uses it to compare both sides of a send: "what I am about to send" vs.
+the last sent request, and the current response vs. the previous answer. Showing both
+sections in one panel is what the owner asked for — the earlier Req/Resp toggle looked
+like "the diff only works for the request".
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal
 from textual.css.query import NoMatches
-from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import RichLog, Static
 
@@ -22,63 +23,60 @@ _CSS = (Path(__file__).parent / "diff_panel.tcss").read_text(encoding="utf-8")
 
 logger = get_logger(__name__)
 
+Section = tuple[str, str | None, str]
+
 
 class DiffPanel(Widget):
-    """Collapsible panel rendering a unified-style diff of two texts.
-
-    Carries its own Req/Resp target: the Repeater compares both the request
-    ("what I am about to send" vs. the last sent text) and the response ("how the
-    new answer differs from the previous one"). The owner asked for the response
-    side explicitly — the panel used to show only the request diff.
-    """
+    """Collapsible panel rendering unified-style diffs of the given sections."""
 
     DEFAULT_CSS = _CSS
 
-    class TargetChanged(Message):
-        """The Req/Resp toggle was clicked; the owner has to rebuild the diff."""
-
-    def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        self._target: str = "request"
-
-    @property
-    def target(self) -> str:
-        """``"request"`` or ``"response"`` — what the panel currently compares."""
-        # `getattr`: a bare instance in a unit test never ran __init__.
-        return getattr(self, "_target", "request")
-
     def compose(self) -> ComposeResult:
-        with Horizontal(id="diff-header"):
-            yield Static("Diff vs. last sent", id="diff-panel-title", classes="panel-title")
-            yield Static("Req", id="diff-target-toggle", classes="diff-target-req")
+        yield Static("Diff vs. last sent", id="diff-panel-title", classes="panel-title")
         yield RichLog(id="diff-panel-log", highlight=True, markup=True, wrap=False, max_lines=2000)
 
-    def toggle_target(self) -> str:
-        """Flip Req/Resp, tell the screen, and return the new target."""
-        self._target = "response" if self.target == "request" else "request"
-        self._apply_target_label()
-        self.post_message(self.TargetChanged())
-        return self._target
+    def show_sections(self, sections: Sequence[Section]) -> None:
+        """Render ``(name, old, new)`` sections one after another.
 
-    def _apply_target_label(self) -> None:
+        ``old is None`` means "there is no baseline yet": the section prints a hint
+        instead of the whole text as insertions (a first-time response is not a diff).
+        """
         try:
-            toggle = self.query_one("#diff-target-toggle", Static)
-            toggle.update("Req" if self.target == "request" else "Resp")
-            toggle.remove_class("diff-target-req", "diff-target-resp")
-            toggle.add_class(f"diff-target-{'req' if self.target == 'request' else 'resp'}")
-        except NoMatches:
-            logger.debug("DiffPanel: target label not updated", exc_info=True)
+            from pentool.api.comparer_api import compare
 
-    def on_click(self, event) -> None:
-        if getattr(event.widget, "id", None) == "diff-target-toggle":
-            self.toggle_target()
+            log = self.query_one("#diff-panel-log", RichLog)
+            log.clear()
+            added = removed = changed = 0
+            for name, old_text, new_text in sections:
+                log.write(f"[bold]── {name} ──[/bold]")
+                if old_text is None:
+                    log.write("[dim]   no previous answer yet — send the request again to compare[/dim]")
+                    continue
+                result = compare(old_text or "", new_text or "")
+                for dl in result.lines:
+                    if dl.tag == "equal":
+                        log.write(f"[dim]  {esc(dl.left[:200])}[/dim]")
+                    elif dl.tag == "insert":
+                        log.write(f"[green]+ {esc(dl.right[:200])}[/green]")
+                    elif dl.tag == "delete":
+                        log.write(f"[red]- {esc(dl.left[:200])}[/red]")
+                    elif dl.tag == "replace":
+                        log.write(f"[red]- {esc(dl.left[:200])}[/red]")
+                        log.write(f"[green]+ {esc(dl.right[:200])}[/green]")
+                stats = result.stats
+                added += stats.added_lines
+                removed += stats.removed_lines
+                changed += stats.changed_lines
+                log.write("")
+            self.query_one("#diff-panel-title", Static).update(
+                f"Diff vs. last sent  [green]+{added}[/green] [red]-{removed}[/red] [yellow]~{changed}[/yellow]"
+            )
+        except Exception as exc:
+            logger.debug("DiffPanel.show_sections: %s", exc)
 
-    def _title(self, stats: object, target: str) -> str:
-        name = "request" if target == "request" else "response"
-        return (
-            f"Diff: {name}  [green]+{stats.added_lines}[/green] "
-            f"[red]-{stats.removed_lines}[/red] [yellow]~{stats.changed_lines}[/yellow]"
-        )
+    def show_diff(self, old_text: str, new_text: str, *, target: str | None = None) -> None:
+        """Single-section form (kept for callers that only have one side)."""
+        self.show_sections([(target or "request", old_text, new_text)])
 
     def show_note(self, note: str) -> None:
         """Show a one-line explanation instead of a diff (no baseline yet)."""
@@ -87,31 +85,6 @@ class DiffPanel(Widget):
             self.query_one("#diff-panel-title", Static).update(f"[dim]{esc(note)}[/dim]")
         except NoMatches:
             logger.debug("DiffPanel.show_note: %s", note)
-
-    def show_diff(self, old_text: str, new_text: str, *, target: str | None = None) -> None:
-        """Render a diff of old_text -> new_text for the panel's target side."""
-        if target is not None:
-            self._target = target
-            self._apply_target_label()
-        try:
-            from pentool.api.comparer_api import compare
-
-            result = compare(old_text or "", new_text or "")
-            log = self.query_one("#diff-panel-log", RichLog)
-            log.clear()
-            for dl in result.lines:
-                if dl.tag == "equal":
-                    log.write(f"[dim]  {esc(dl.left[:200])}[/dim]")
-                elif dl.tag == "insert":
-                    log.write(f"[green]+ {esc(dl.right[:200])}[/green]")
-                elif dl.tag == "delete":
-                    log.write(f"[red]- {esc(dl.left[:200])}[/red]")
-                elif dl.tag == "replace":
-                    log.write(f"[red]- {esc(dl.left[:200])}[/red]")
-                    log.write(f"[green]+ {esc(dl.right[:200])}[/green]")
-            self.query_one("#diff-panel-title", Static).update(self._title(result.stats, self.target))
-        except Exception as exc:
-            logger.debug("DiffPanel.show_diff: %s", exc)
 
     def clear(self) -> None:
         try:

@@ -1,8 +1,10 @@
-"""Ctrl+F search in the Repeater: the field opens in the panel with the cursor.
+"""Ctrl+F search in the Repeater: the field opens inside the block with the cursor.
 
 BUG-33: `ctrl+f` is an App-level binding whose action lived only on the Repeater
-screen — no forwarder, so the key did nothing; and the search followed a global
-Req/Resp toggle instead of the panel the user was reading.
+screen — no forwarder, so the key did nothing. The owner then clarified the field has
+to appear INSIDE the request or response block (not in a row under the Send buttons),
+so every panel owns a search bar docked at its bottom edge and Ctrl+F opens the one
+for the focused panel.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ class _Bar:
         self.counts.append((current, total))
 
 
-def _screen_with_bar(bar: _Bar, monkeypatch) -> RepeaterScreen:  # noqa: ANN001
+def _screen_with_bars(bars: dict[str, _Bar], monkeypatch) -> RepeaterScreen:  # noqa: ANN001
     screen = object.__new__(RepeaterScreen)
     monkeypatch.setattr(RepeaterScreen, "_active_tab_id", property(lambda _self: "tab-1"))
     screen._search_query = ""
@@ -44,34 +46,59 @@ def _screen_with_bar(bar: _Bar, monkeypatch) -> RepeaterScreen:  # noqa: ANN001
     screen._search_matches = []
     screen._search_current = 0
     screen._search_last_query = ""
-    monkeypatch.setattr(RepeaterScreen, "_search_bar", property(lambda _self: bar))
+
+    def bar_for(_self, side: str) -> _Bar:
+        return bars[side]
+
+    def visible(_self) -> _Bar:
+        for side in ("request", "response"):
+            if bars[side].display:
+                return bars[side]
+        return bars["request"]
+
+    monkeypatch.setattr(RepeaterScreen, "_search_bar_for", bar_for)
+    monkeypatch.setattr(RepeaterScreen, "_search_bar", property(visible))
     return screen
 
 
-def test_ctrl_f_opens_the_bar_for_the_panel_under_the_cursor(monkeypatch) -> None:  # noqa: ANN001
-    bar = _Bar()
-    screen = _screen_with_bar(bar, monkeypatch)
+def test_ctrl_f_opens_the_bar_inside_the_focused_panel(monkeypatch) -> None:  # noqa: ANN001
+    bars = {"request": _Bar(), "response": _Bar()}
+    screen = _screen_with_bars(bars, monkeypatch)
     monkeypatch.setattr(screen, "_search_target_for_focus", lambda: "response", raising=False)
 
     screen.action_toggle_search()
 
-    assert bar.shown == 1
-    assert bar.targets == ["response"], "the search must point at the panel the cursor is in"
-    assert bar.display is True
+    assert bars["response"].shown == 1, "the field appears in the response block"
+    assert bars["response"].targets == ["response"]
+    assert bars["request"].display is False
 
     screen.action_toggle_search()
-    assert bar.display is False, "the same key closes it"
+    assert bars["response"].display is False, "the same key closes it"
+
+
+def test_opening_the_other_side_hides_the_first_bar(monkeypatch) -> None:  # noqa: ANN001
+    bars = {"request": _Bar(), "response": _Bar()}
+    screen = _screen_with_bars(bars, monkeypatch)
+    monkeypatch.setattr(screen, "_search_target_for_focus", lambda: "request", raising=False)
+    screen.action_toggle_search()
+    assert bars["request"].display is True
+
+    monkeypatch.setattr(screen, "_search_target_for_focus", lambda: "response", raising=False)
+    screen.action_toggle_search()
+
+    assert bars["request"].display is False, "only one field is open at a time"
+    assert bars["response"].display is True
 
 
 def test_ctrl_f_without_focus_keeps_the_last_target(monkeypatch) -> None:  # noqa: ANN001
-    bar = _Bar()
-    screen = _screen_with_bar(bar, monkeypatch)
+    bars = {"request": _Bar(), "response": _Bar()}
+    screen = _screen_with_bars(bars, monkeypatch)
     screen._search_target = "request"
     monkeypatch.setattr(screen, "_search_target_for_focus", lambda: None, raising=False)
 
     screen.action_toggle_search()
 
-    assert bar.targets == ["request"]
+    assert bars["request"].targets == ["request"]
 
 
 def test_focus_resolves_to_the_editor_or_the_viewer(monkeypatch) -> None:  # noqa: ANN001
@@ -92,8 +119,8 @@ def test_focus_resolves_to_the_editor_or_the_viewer(monkeypatch) -> None:  # noq
 
 
 def test_run_search_starts_at_the_first_match_and_wraps(monkeypatch) -> None:  # noqa: ANN001
-    bar = _Bar()
-    screen = _screen_with_bar(bar, monkeypatch)
+    bars = {"request": _Bar(), "response": _Bar()}
+    screen = _screen_with_bars(bars, monkeypatch)
     jumps: list[int] = []
     monkeypatch.setattr(screen, "_get_active_text", lambda: "abc X abc", raising=False)
     monkeypatch.setattr(screen, "_jump_to_match", lambda _t, off: jumps.append(off), raising=False)
@@ -101,11 +128,11 @@ def test_run_search_starts_at_the_first_match_and_wraps(monkeypatch) -> None:  #
 
     screen._run_search(1)
     assert jumps == [0], "Enter must land on the first match, not the second"
-    assert bar.counts[-1] == (1, 2)
+    assert bars["request"].counts[-1] == (1, 2)
 
     screen._run_search(1)
     assert jumps == [0, 6]
-    assert bar.counts[-1] == (2, 2)
+    assert bars["request"].counts[-1] == (2, 2)
 
     screen._run_search(1)
     assert jumps == [0, 6, 0], "past the last match it wraps"
@@ -116,8 +143,8 @@ def test_run_search_starts_at_the_first_match_and_wraps(monkeypatch) -> None:  #
 
 
 def test_escape_clears_matches(monkeypatch) -> None:  # noqa: ANN001
-    bar = _Bar()
-    screen = _screen_with_bar(bar, monkeypatch)
+    bars = {"request": _Bar(), "response": _Bar()}
+    screen = _screen_with_bars(bars, monkeypatch)
     screen._search_matches = [0, 4]
     screen._search_current = 1
     focused: list[bool] = []

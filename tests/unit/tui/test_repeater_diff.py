@@ -1,32 +1,26 @@
-"""Ctrl+D diff in the Repeater: the response side is compared too.
+"""Ctrl+D diff in the Repeater: request AND response sections.
 
-BUG-34: `DiffPanel.show_diff(last_sent_text, current_text)` only ever compared the
-request; `_TabState.response_text` was never filled, and the panel had no Req/Resp
-switch. Now the previous answer is kept as the baseline and the panel can show
-either side.
+BUG-34: the panel only compared the request. The owner wants both sides visible, so
+`DiffPanel.show_sections` renders a request section and a response section (the answer
+of the previous send vs. the current one) in one panel — no Req/Resp toggle to find.
 """
 
 from __future__ import annotations
 
 from pentool.tui.screens.repeater.screen import RepeaterScreen, _TabState
-from pentool.tui.widgets.diff_panel import DiffPanel
 
 
 class _Panel:
-    def __init__(self, target: str = "request", visible: bool = True) -> None:
-        self.target = target
+    def __init__(self, visible: bool = True) -> None:
         self.classes = "-visible" if visible else ""
-        self.diffs: list[tuple[str, str, str | None]] = []
-        self.notes: list[str] = []
+        self.sections: list[list[tuple[str, str | None, str]]] = []
+        self.cleared = 0
 
-    def show_diff(self, old_text: str, new_text: str, *, target: str | None = None) -> None:
-        self.diffs.append((old_text, new_text, target))
-
-    def show_note(self, note: str) -> None:
-        self.notes.append(note)
+    def show_sections(self, sections) -> None:  # noqa: ANN001
+        self.sections.append(list(sections))
 
     def clear(self) -> None:
-        self.diffs.clear()
+        self.cleared += 1
 
 
 def _screen_with_panel(panel: _Panel, state: _TabState, monkeypatch) -> RepeaterScreen:  # noqa: ANN001
@@ -40,39 +34,47 @@ def _screen_with_panel(panel: _Panel, state: _TabState, monkeypatch) -> Repeater
     return screen
 
 
-def test_request_side_diff_is_unchanged(monkeypatch) -> None:  # noqa: ANN001
+def test_both_sides_are_rendered_at_once(monkeypatch) -> None:  # noqa: ANN001
     state = _TabState("tab-1", "Tab")
     state.last_sent_text = "GET /sent HTTP/1.1"
-    panel = _Panel(target="request")
-    screen = _screen_with_panel(panel, state, monkeypatch)
-
-    screen._refresh_diff_panel_if_visible()
-
-    assert panel.diffs == [("GET /sent HTTP/1.1", "GET /edited HTTP/1.1", "request")]
-
-
-def test_response_side_diff_uses_the_previous_answer(monkeypatch) -> None:  # noqa: ANN001
-    state = _TabState("tab-1", "Tab")
     state.last_response_text = "HTTP/1.1 200 OK"
-    state.response_text = "HTTP/1.1 500 Oops"
-    panel = _Panel(target="response")
+    panel = _Panel()
     screen = _screen_with_panel(panel, state, monkeypatch)
 
     screen._refresh_diff_panel_if_visible()
 
-    assert panel.diffs == [("HTTP/1.1 200 OK", "HTTP/1.1 500 Oops", "response")]
+    assert panel.sections == [
+        [
+            ("request", "GET /sent HTTP/1.1", "GET /edited HTTP/1.1"),
+            ("response", "HTTP/1.1 200 OK", "HTTP/1.1 500 Oops"),
+        ]
+    ]
 
 
-def test_response_side_without_a_baseline_explains_instead_of_an_empty_diff(monkeypatch) -> None:  # noqa: ANN001
+def test_response_without_a_baseline_gets_a_hint_section(monkeypatch) -> None:  # noqa: ANN001
     state = _TabState("tab-1", "Tab")
+    state.last_sent_text = "GET /sent HTTP/1.1"
     state.response_text = "HTTP/1.1 200 OK"
-    panel = _Panel(target="response")
+    panel = _Panel()
     screen = _screen_with_panel(panel, state, monkeypatch)
 
     screen._refresh_diff_panel_if_visible()
 
-    assert panel.diffs == []
-    assert panel.notes and "no previous response" in panel.notes[0].lower()
+    sections = panel.sections[0]
+    assert sections[0] == ("request", "GET /sent HTTP/1.1", "GET /edited HTTP/1.1")
+    assert sections[1][0] == "response"
+    assert sections[1][1] is None, "no previous answer yet — the panel prints a hint, not the body"
+
+
+def test_hidden_panel_is_not_touched(monkeypatch) -> None:  # noqa: ANN001
+    state = _TabState("tab-1", "Tab")
+    state.last_sent_text = "GET /sent HTTP/1.1"
+    panel = _Panel(visible=False)
+    screen = _screen_with_panel(panel, state, monkeypatch)
+
+    screen._refresh_diff_panel_if_visible()
+
+    assert panel.sections == []
 
 
 def test_send_moves_the_old_answer_to_the_baseline() -> None:
@@ -87,20 +89,3 @@ def test_send_moves_the_old_answer_to_the_baseline() -> None:
     RepeaterScreen._record_response_snapshot(state, "HTTP/1.1 403 third")
     assert state.last_response_text == "HTTP/1.1 200 second"
     assert state.response_text == "HTTP/1.1 403 third"
-
-
-def test_diff_panel_switches_between_request_and_response(monkeypatch) -> None:  # noqa: ANN001
-    panel = object.__new__(DiffPanel)
-    panel._target = "request"
-    posted: list[object] = []
-    labels: list[str] = []
-    monkeypatch.setattr(DiffPanel, "post_message", lambda _self, msg: posted.append(msg), raising=False)
-    monkeypatch.setattr(DiffPanel, "_apply_target_label", lambda _self: labels.append(_self._target), raising=False)
-
-    assert panel.toggle_target() == "response"
-    assert panel.target == "response"
-    assert isinstance(posted[-1], DiffPanel.TargetChanged)
-
-    assert panel.toggle_target() == "request"
-    assert panel.target == "request"
-    assert labels == ["response", "request"]

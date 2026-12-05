@@ -12,24 +12,6 @@ DiffPanel.-visible {
 DiffPanel #diff-panel-title {
     /* height/background/padding — из общего .panel-title (F-038). */
     color: $text-muted;
-    width: 1fr;
-}
-DiffPanel #diff-header {
-    height: 1;
-    layout: horizontal;
-}
-DiffPanel #diff-target-toggle {
-    width: auto;
-    height: 1;
-    padding: 0 1;
-    color: $text-muted;
-    text-style: bold;
-}
-DiffPanel #diff-target-toggle.diff-target-req {
-    color: $primary;
-}
-DiffPanel #diff-target-toggle.diff-target-resp {
-    color: $warning;
 }
 DiffPanel #diff-panel-log {
     height: 1fr;

@@ -8,6 +8,10 @@ SettingsScreen {
 SettingsScreen .settings-pane {
     padding: 1 2;
     layout: vertical;
+    /* The panes grew (scan marker + payload prefix): without a scrollable body the
+       last rows sat below the pane and looked absent. */
+    height: 1fr;
+    overflow-y: auto;
 }
 SettingsScreen .section-title {
     height: 1;
@@ -23,6 +27,14 @@ SettingsScreen .row {
 SettingsScreen .row-label {
     width: 22;
     color: $text-muted;
+}
+/* A text field with a paste button is wrapped in a nested container; without a
+   height it defaulted to 1fr and each such row stretched, pushing the rest of the
+   pane (the payload-prefix rows) far below the fold. */
+SettingsScreen .paste-row {
+    height: 1;
+    width: auto;
+    layout: horizontal;
 }
 SettingsScreen Input {
     border: none;

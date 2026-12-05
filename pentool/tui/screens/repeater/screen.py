@@ -170,13 +170,22 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         """The inner `TabbedContent` (hotkeys and tests address it by its old id)."""
         return self._tabs_panel.tabs_content
 
-    @property
-    def _search_bar(self) -> SearchBar:
-        """The active tab's search bar (each tab owns one; see `_build_tab_ui`)."""
+    def _search_bar_for(self, side: str) -> SearchBar:
+        """The bar mounted inside the request or the response panel of the active tab."""
         tab_id = self._active_tab_id
         if tab_id is None:
             raise NoMatches("no active tab")
-        return self.query_one(f"#search-bar-{tab_id}", SearchBar)
+        suffix = "req" if side == "request" else "resp"
+        return self.query_one(f"#search-bar-{tab_id}-{suffix}", SearchBar)
+
+    @property
+    def _search_bar(self) -> SearchBar:
+        """The open search bar, or the one for the last target side."""
+        for side in ("request", "response"):
+            bar = self._search_bar_for(side)
+            if bar.display:
+                return bar
+        return self._search_bar_for(self._search_target)
 
     def _search_target_for_focus(self) -> str | None:
         """``"request"``/``"response"`` for the panel under the cursor, else None.
@@ -552,6 +561,11 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         """
         # The wrappers place the divider between the editors; the per-tab ids stay on the
         # panels (the screen's lookups and the CSS use them).
+        # Each panel carries its own search field (BUG-33): Ctrl+F opens the one inside
+        # the block the cursor is in — docked at the bottom of that panel, not in a
+        # screen-wide row under the Send buttons.
+        req_search = SearchBar(id=f"search-bar-{tab_id}-req", classes="repeater-search")
+        resp_search = SearchBar(id=f"search-bar-{tab_id}-resp", classes="repeater-search")
         row = ResizableRow(
             Vertical(
                 RequestEditor(
@@ -559,11 +573,13 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
                     role="request-editable",
                     id=f"req-editor-{tab_id}",
                 ),
+                req_search,
                 classes="req-panel card",
                 id=f"req-panel-{tab_id}",
             ),
             Vertical(
                 ResponseViewer(id=f"resp-viewer-{tab_id}"),
+                resp_search,
                 classes="resp-panel card",
                 id=f"resp-panel-{tab_id}",
             ),
@@ -573,15 +589,8 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         # No divider between the editors and the log line: the log is one row tall by design,
         # and a resize gesture there only stole the whole height from the editors (the screen
         # "collapsed" on the first drag).
-        # The search field belongs to the tab it searches: it opens right above the
-        # request/response pair and targets the panel the cursor is in (Ctrl+F) —
-        # a screen-wide bar at the bottom was both unreachable and pointed at the
-        # wrong side (BUG-33).
-        search = SearchBar(id=f"search-bar-{tab_id}", classes="repeater-search")
-        search.display = False
         body = Vertical(
             self._build_tab_actions(tab_id),
-            search,
             row,
             Static("", classes="log-area", id=f"log-area-{tab_id}"),
             classes="tab-body",
@@ -856,22 +865,21 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         if state is None:
             panel.clear()
             return
-        if panel.target == "response":
-            # Response side: the answer of the previous send vs. the current one.
-            if not state.last_response_text:
-                panel.show_note("Resp: no previous response yet — send the request twice to compare answers")
-                return
-            panel.show_diff(
-                state.last_response_text,
-                self._current_response_text(tab_id) or state.response_text,
-                target="response",
+        sections: list[tuple[str, str | None, str]] = []
+        if state.last_sent_text is not None:
+            sections.append(("request", state.last_sent_text, self._current_request_text(tab_id)))
+        if state.last_response_text:
+            sections.append(
+                ("response", state.last_response_text, self._current_response_text(tab_id) or state.response_text)
             )
-            return
-        if state.last_sent_text is None:
+        elif state.response_text:
+            # One answer seen, nothing to compare it with yet.
+            sections.append(("response", None, state.response_text))
+        if not sections:
             panel.clear()
             self.notify_user("This tab has not been sent yet — nothing to diff", severity="warning", timeout=3)
             return
-        panel.show_diff(state.last_sent_text, self._current_request_text(tab_id), target="request")
+        panel.show_sections(sections)
 
     def _current_request_text(self, tab_id: str) -> str:
         """Text currently in the tab's request editor (empty when not mounted)."""
@@ -901,24 +909,27 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         if previous and previous != response_text:
             state.last_response_text = previous
 
-    def on_diff_panel_target_changed(self, event: DiffPanel.TargetChanged) -> None:
-        """Req/Resp switch inside the panel — rebuild the diff for that side."""
-        self._refresh_diff_panel_if_visible()
-
     def action_toggle_search(self) -> None:
-        """Ctrl+F — search in the panel the cursor is in."""
+        """Ctrl+F — open the search field inside the block the cursor is in.
+
+        Same block open → closes; cursor moved to the other block → the field moves
+        there (one field at a time).
+        """
+        target = self._search_target_for_focus() or self._search_target
+        self._search_target = target
         try:
-            bar = self._search_bar
+            bar = self._search_bar_for(target)
+            other = self._search_bar_for("response" if target == "request" else "request")
         except NoMatches as exc:
             # No bar for the active tab — the tab body is not built yet; the key
             # looks dead otherwise.
-            logger.debug("repeater: no search bar for the active tab: %s", exc)
+            logger.debug("repeater: no search bar for %s: %s", target, exc)
             return
         if bar.display:
             bar.hide()
             return
-        target = self._search_target_for_focus() or self._search_target
-        self._search_target = target
+        if other.display:
+            other.hide()
         bar.set_target(target)
         bar.show()
 
