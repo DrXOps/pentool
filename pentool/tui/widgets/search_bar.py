@@ -122,13 +122,38 @@ class SearchBar(Widget):
         if event.key == "escape":
             self.hide()
             event.prevent_default()
-        elif event.key == "enter":
-            self._fire_search(1)
+        elif event.key in ("enter", "shift+enter"):
+            # Shift+Enter walks backwards; the plain Enter is usually consumed by
+            # the Input (Input.Submitted), this branch covers the rest.
+            self._fire_search(-1 if event.key == "shift+enter" else 1)
             event.prevent_default()
         elif event.key == "tab":
             self.toggle_target()
             self.post_message(self.TargetToggle())
             event.prevent_default()
+
+    def set_target(self, target: str) -> None:
+        """Point the search at ``request`` or ``response`` (set by the screen).
+
+        The Repeater picks the side from the panel the cursor is in, so the bar has to
+        be told before it opens — the Req/Resp click still toggles it afterwards.
+        """
+        if target not in ("request", "response"):
+            return
+        self._search_target = target
+        self._apply_target_label()
+
+    def _apply_target_label(self) -> None:
+        label = "Req" if self._search_target == "request" else "Resp"
+        try:
+            tgt = self.query_one("#search-target-toggle", Static)
+            tgt.update(label)
+            tgt.remove_class("search-target-req", "search-target-resp")
+            tgt.add_class(f"search-target-{'req' if self._search_target == 'request' else 'resp'}")
+        except NoMatches:
+            # The search-target toggle keeps its previous label while the search
+            # already runs on the other side — the screen lies about what is searched.
+            logger.debug("search bar: toggle target label failed", exc_info=True)
 
     def set_count(self, current: int, total: int) -> None:
         try:
@@ -144,13 +169,4 @@ class SearchBar(Widget):
 
     def toggle_target(self) -> None:
         self._search_target = "response" if self._search_target == "request" else "request"
-        label = "Req" if self._search_target == "request" else "Resp"
-        try:
-            tgt = self.query_one("#search-target-toggle", Static)
-            tgt.update(label)
-            tgt.remove_class("search-target-req", "search-target-resp")
-            tgt.add_class(f"search-target-{'req' if self._search_target == 'request' else 'resp'}")
-        except NoMatches:
-            # The search-target toggle keeps its previous label while the search
-            # already runs on the other side — the screen lies about what is searched.
-            logger.debug("search bar: toggle target label failed", exc_info=True)
+        self._apply_target_label()

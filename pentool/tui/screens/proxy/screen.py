@@ -345,6 +345,30 @@ class ProxyScreen(
     def _after_tab_mounted(self, tab_id: str) -> None:
         """Fill a freshly built sub-tab with data (its widgets just appeared)."""
         self.call_after_refresh(self._refresh_tab_data, tab_id)
+        self.call_after_refresh(self._settle_tab_body, tab_id)
+
+    def _settle_tab_body(self, tab_id: str) -> None:
+        """Re-layout a freshly mounted sub-tab body and repaint every block.
+
+        A body can be mounted while its pane is still being revealed, so Textual
+        laid it out at a zero size and only the part that later invalidates is
+        painted — the first open showed the top of the tab and nothing below it
+        (the same report as in Intruder); switching tabs and back "fixed" it.
+        One layout pass per body mount is cheap and removes that first frame.
+        """
+        try:
+            body = self.query_one(f"#{tab_id}-body")
+        except NoMatches:
+            return
+        try:
+            body.refresh(layout=True)
+            for child in body.query("*"):
+                if hasattr(child, "_require_update_dimensions"):
+                    child._require_update_dimensions = True
+                if hasattr(child, "refresh"):
+                    child.refresh(layout=True)
+        except Exception:
+            logger.debug("proxy: sub-tab body layout settle failed for %s", tab_id, exc_info=True)
 
     def _refresh_tab_data(self, tab_id: str) -> None:
         if tab_id == "tab-http-history":
@@ -377,6 +401,17 @@ class ProxyScreen(
         if not tab_id:
             return
         self.run_worker(self._switch_tab_body(tab_id), group="proxy-tabs", exclusive=True)
+
+    def on_show(self) -> None:
+        """The screen is revealed: re-settle the visible sub-tab's body.
+
+        A body can be mounted while the screen is still hidden (Textual lays such a
+        subtree out at a zero size), and then the first open paints only its top
+        part — the report from Intruder, same mechanism. One layout pass fixes it.
+        """
+        active = self._active_subtab()
+        if active:
+            self.call_after_refresh(self._settle_tab_body, active)
 
     async def _switch_tab_body(self, tab_id: str) -> None:
         """Keep one spare sub-tab mounted (the one just left), unmount the rest."""

@@ -131,7 +131,18 @@ def mark_header_values(lines: list[str]) -> list[str]:
 
 _RESULTS_COL_NAMES = ["#", "Payload(s)", "Status", "Length", "Time(ms)", "Error"]
 
+#: The text a brand-new Intruder tab opens with - scaffolding, not user data.
+_EXAMPLE_REQUEST = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"
+
 _PAYLOAD_LIST_PREVIEW_LIMIT = 500
+
+#: How long result rows are collected before one batched append + save.
+#:
+#: Live attacks deliver 10-20 results/s; appending each row and saving it in its
+#: own worker made the UI repaint the whole results table per result (measured
+#: 24 ms/frame at 17 rows/s, ~1 s of repaint per second during an attack). One
+#: flush per 200 ms paints 4-5 frames/s instead and saves the batch in one worker.
+_RESULT_FLUSH_INTERVAL = 0.2
 _LAZY_SOURCE_TYPES = (
     FilePayloadSource,
     NumericPayloadSource,
@@ -244,6 +255,12 @@ class _IntruderTabState:
     pending_raw: str = ""
     payload_load_in_progress: bool = False
     last_payload_sets: list | None = None
+    #: Rows waiting for the batched paint (one `add_rows` per flush window).
+    pending_rows: list = field(default_factory=list)
+    #: Results waiting for the batched save (one worker per flush window).
+    pending_saves: list = field(default_factory=list)
+    #: Timer handle of the armed flush, if any.
+    flush_timer: object | None = None
     # This tab's attack — isolated and able to run in parallel (IntruderAttack).
     # attack_task — the asyncio.Task from run(); used for careful cancellation.
     attack: "IntruderAttack | None" = None
@@ -319,6 +336,8 @@ class IntruderScreen(
         self._last_click_time: float = 0.0
         # Auto-save state
         self._state_loaded: bool = False
+        #: DB the tabs on screen were restored from (None = never restored here).
+        self._restored_db: str | None = None
         self._running_save_tasks: list[str] = []
         # tab_id -> live attack. Exists solely so on_unmount can shut attacks
         # down: by that point the DOM tree is gone and the tab states cannot be
@@ -510,7 +529,7 @@ class IntruderScreen(
             ContentPanel(
                 title="Request Template",
                 widget_type="textarea",
-                initial_text=state.template_text or "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+                initial_text=state.template_text or _EXAMPLE_REQUEST,
                 role="request-editable-plain",
                 id=self._wid(tab_id, _TabId.TEMPLATE_PANEL),
                 classes="intruder-template-panel",
@@ -733,6 +752,34 @@ class IntruderScreen(
         # so the data always lands in its own widgets. The other tabs are
         # filled on TabActivated, when the user opens them.
         self._load_active_tab_content()
+        # A tab body is mounted while its pane is still being revealed: Textual
+        # laid the subtree out at a zero size, so on the first open only the part
+        # that later invalidates was painted (owner report: just the header, the
+        # tab title and the top of the upper blocks; switching tabs and back
+        # "fixed" it). The module screen gets the same nudge after a hidden
+        # mount (`PentoolApp._settle_layout`), but a tab body mounts after that.
+        self.call_after_refresh(self._settle_tab_body, tab_id)
+
+    def _settle_tab_body(self, tab_id: str) -> None:
+        """Re-layout a freshly mounted tab body and force every block to repaint.
+
+        Cheap (one layout pass, once per body mount) and it is what makes the
+        restored/opened tab appear whole on the first frame instead of after a
+        tab round trip.
+        """
+        try:
+            body = self.query_one(f"#{self._wid(tab_id, _TabId.TAB_BODY)}")
+        except NoMatches:
+            return
+        try:
+            body.refresh(layout=True)
+            for child in body.query("*"):
+                if hasattr(child, "_require_update_dimensions"):
+                    child._require_update_dimensions = True
+                if hasattr(child, "refresh"):
+                    child.refresh(layout=True)
+        except Exception:
+            logger.debug("intruder: tab body layout settle failed for %s", tab_id, exc_info=True)
 
     def _apply_ai_visibility_after_mount(self, tab_id: str) -> None:
         """Re-apply AI visibility once a freshly mounted tab is in the DOM."""
@@ -1069,8 +1116,33 @@ class IntruderScreen(
 
     # ── DB persistence ────────────────────────────────────────────────────────
 
+    def _is_unused_example(self, state: _IntruderTabState) -> bool:
+        """Is this the untouched scaffolding tab?
+
+        `on_mount` opens one example tab so the layout has a body; when saved
+        tabs are restored it is closed again. Saving it first left one more
+        blank "Tab 1" row in `intruder_state` on *every* start (the owner's
+        project already had three of them, all named "Tab 1").
+        """
+        if state.tab_id != getattr(self, "_pristine_tab_id", ""):
+            return False
+        if state.all_results or state.filtered_results:
+            return False
+        template = (state.template_text or "").strip()
+        if template not in ("", _EXAMPLE_REQUEST.strip()):
+            return False
+        for source in state.payload_sources or []:
+            try:
+                if len(source):
+                    return False
+            except TypeError:
+                return False
+        return True
+
     def _auto_save_tab(self, state: _IntruderTabState) -> None:
         """Save tab state to database (fire-and-forget)."""
+        if self._is_unused_example(state):
+            return
         if self._api is None:
             return
         try:
@@ -1089,17 +1161,28 @@ class IntruderScreen(
             # will vanish on restart without saying anything.
             logger.exception("_auto_save_tab failed")
 
-    def _load_tabs_from_db(self) -> None:
-        """Load saved tabs from database and restore them."""
-        if self._api is None:
+    def _load_tabs_from_db(self, pristine_tab_id: str = "") -> None:
+        """Load saved tabs from database and restore them.
+
+        `_get_api()` rather than `self._api`: the API handle is created lazily,
+        and at `on_mount` it is still None — reading the field directly made the
+        restore a silent no-op (the saved tabs, and with them the user's request
+        template, never came back).
+
+        ``pristine_tab_id`` is the empty example tab `on_mount` opened: it is
+        closed once real tabs are restored, so a restart does not add one more
+        blank tab (the reason every saved project showed repeated "Tab 1").
+        """
+        api = self._get_api()
+        if api is None:
             return
         self.run_worker(
-            self._do_load_tabs_from_db(self._api),
+            self._do_load_tabs_from_db(api, pristine_tab_id),
             exclusive=False,
             exit_on_error=False,
         )
 
-    async def _do_load_tabs_from_db(self, api: "IntruderAPI") -> None:
+    async def _do_load_tabs_from_db(self, api: "IntruderAPI", pristine_tab_id: str = "") -> None:
         """Async: load tabs from DB and create TabPane widgets."""
         try:
             tabs_data = await api.get_tabs()
@@ -1109,6 +1192,7 @@ class IntruderScreen(
         if not tabs_data:
             return
 
+        restored: list[str] = []
         for td in tabs_data:
             tab_uid = td.get("tab_uid", "") or td.get("id", "")
             if not tab_uid:
@@ -1142,8 +1226,31 @@ class IntruderScreen(
             if payloads_raw and isinstance(payloads_raw, list):
                 state.payload_sources = deserialize_payloads(payloads_raw)
 
-            # Add tab via TabbedContentPanel
-            self._tc_panel.action_new_tab(state=state)
+            tab_id = self._tc_panel.action_new_tab(state=state)
+            if tab_id:
+                restored.append(tab_id)
+
+        if restored:
+            # The empty example tab is scaffolding: with real tabs restored it
+            # would be one more blank "Tab 1" on every start.
+            if pristine_tab_id:
+                try:
+                    self._tc_panel.close_tab(pristine_tab_id)
+                except Exception:  # noqa: BLE001
+                    logger.warning("intruder: example tab not closed", exc_info=True)
+            # `get_tabs()` is newest-first and every `action_new_tab` activates
+            # its tab, so the newest one must be selected again explicitly.
+            try:
+                self._tc_panel.switch_to(restored[0])
+            except Exception:  # noqa: BLE001
+                logger.warning("intruder: restored tab not activated", exc_info=True)
+            # The table was painted before the switch (for whatever tab was
+            # active then); the restored tab's own rows come from the DB.
+            self._load_results_from_db()
+        # Remember which DB these tabs came from: the project manager replays a
+        # "reload" right after the screen mounts, and that must not close the
+        # tabs we just restored (see `reload_from_project`).
+        self._restored_db = self._get_db_path()
 
     # ── Rename (BaseModuleScreen interface) ───────────────────────────────────
 
@@ -1210,14 +1317,21 @@ class IntruderScreen(
             logger.exception("on_unmount: cancel_node failed")
 
     def on_mount(self) -> None:
-        # Create the first tab via TabbedContentPanel
+        # Create the first tab via TabbedContentPanel. It is scaffolding: when
+        # saved tabs are restored this empty example tab is closed again.
         tc = self._tc_panel
         tc.set_default_state_factory(self._tab_factory)
-        tc.action_new_tab()
+        pristine_tab_id = tc.action_new_tab()
+        self._pristine_tab_id = pristine_tab_id or ""
         # Sync the global toolbar with the first (active) tab
         if self._active_tab is not None:
             self._sync_toolbar_from_tab(self._active_tab)
         self._setup_tooltips()
+        # Restore the saved tabs (template, payloads, attack type). Without this
+        # call every start opened one empty tab and the user's request was
+        # "not saved" while its results were back (they are loaded per tab only
+        # since `_do_load_results` filters by `tab_uid`).
+        self._load_tabs_from_db(pristine_tab_id)
         self._load_state_from_db()
         self._apply_license_limits()
         self._init_ai_sync()
@@ -1225,6 +1339,12 @@ class IntruderScreen(
     def on_show(self) -> None:
         self._rebuild_table_data()
         self._sync_ai_ui()
+        # The screen is revealed only now: a tab body mounted while it was hidden
+        # was laid out at a zero size, and without this nudge the first open
+        # paints only the top of the tab (see `_settle_tab_body`).
+        active = self._active_tab
+        if active is not None:
+            self.call_after_refresh(self._settle_tab_body, active.tab_id)
 
     # ── AI sync ──────────────────────────────────────────────────────────
 
@@ -1361,7 +1481,14 @@ class IntruderScreen(
         await self.reload_from_project(self._get_db_path())
 
     async def reload_from_project(self, db_path: str) -> None:
-        """Point persistent IntruderAPI at a different project DB (project switch)."""
+        """Point persistent IntruderAPI at a different project DB (project switch).
+
+        When the tabs on screen are already the ones this DB holds (they were
+        restored by `_load_tabs_from_db` at mount), closing them and opening a
+        blank tab would throw the user's request template away — the project
+        manager replays a reload right after the screen mounts, which is exactly
+        how the restored tabs used to disappear again.
+        """
         from pentool.api.intruder_api import IntruderAPI
 
         # Cancel any in-flight auto-save workers
@@ -1371,10 +1498,13 @@ class IntruderScreen(
         except Exception:
             logger.error("intruder: in-flight workers not cancelled before project switch", exc_info=True)
 
-        # Close all tabs via TabbedContentPanel
-        tc = self._tc_panel
-        await tc.close_all()
-        tc.action_new_tab()
+        same_db = getattr(self, "_restored_db", None) == db_path and self._tc_panel.tab_count > 0
+        if not same_db:
+            # Close all tabs via TabbedContentPanel
+            tc = self._tc_panel
+            await tc.close_all()
+            tc.action_new_tab()
+            self._restored_db = None
 
         if self._api is None:
             self._api = IntruderAPI(db_path=db_path)
@@ -1406,8 +1536,12 @@ class IntruderScreen(
                         db_field = "response_status" if p.field == "status" else "response_length"
                         sql_predicates.append(FilterPredicate(db_field, p.operator, p.value))
             sql_filter = FilterSpec(predicates=sql_predicates) if sql_predicates else None
+            # Only this tab's results: without the uid every tab of the project
+            # showed the same (mixed) history, which read as "results are shared
+            # between tabs" and hid which attack produced a row.
             results = await api.get_results_from_db(
                 limit=100000,
+                tab_uid=tab.tab_uid,
                 filters=sql_filter,
                 order_by=order_by,
                 desc=(order_dir == "desc"),
@@ -1516,6 +1650,8 @@ class IntruderScreen(
         try:
             tab = tab if tab is not None else self._active_tab
             if tab is None:
+                return
+            if self._is_unused_example(tab):
                 return
             # Read the template from the per-tab editor
             template = ""
@@ -2414,12 +2550,19 @@ class IntruderScreen(
 
         With parallel attacks the tab is captured at start and passed in here; without it
         the result would land in whatever tab is open when the response arrives.
+
+        The row is queued rather than appended: at 10-20 results/s one append per
+        result repaints the whole table far more often than the terminal can show
+        (see `_RESULT_FLUSH_INTERVAL`). Rows for a tab that is not on screen are
+        not queued at all — its table is repainted from `filtered_results` when
+        the tab is activated.
         """
         if tab is None:
             tab = self._active_tab
         if tab is None:
             return
         tab.all_results.append(result)
+        tab.pending_saves.append(result)
         if result_is_visible(
             result,
             filter_spec=tab.filter_spec,
@@ -2427,10 +2570,81 @@ class IntruderScreen(
             grep_patterns=tab.grep_match_patterns,
         ):
             tab.filtered_results.append(result)
-            self._add_result_row(result, tab)
-        self._auto_save_result(result, tab)
+            if tab is self._active_tab:
+                self._queue_result_row(result, tab)
+        self._schedule_result_flush(tab)
+
+    def _queue_result_row(self, result: IntruderResult, tab: _IntruderTabState) -> None:
+        """Build the table row now; it is painted on the next flush."""
+        try:
+            row = row_from_result(result)
+            if tab.grep_extract_patterns:
+                row.append(extract_grep_value(result, tab.grep_extract_patterns))
+            tab.pending_rows.append(tuple(row))
+        except Exception:
+            # One row failed to render: the attack continues, but this result is
+            # invisible to the user, so the traceback is worth keeping.
+            logger.warning("intruder: result row not rendered", exc_info=True)
+
+    def _schedule_result_flush(self, tab: _IntruderTabState) -> None:
+        """Arm one flush per window — a burst of results must not arm N timers."""
+        if tab.flush_timer is not None:
+            return
+        tab.flush_timer = self.set_timer(_RESULT_FLUSH_INTERVAL, lambda: self._flush_results(tab))
+
+    def _cancel_result_flush(self, tab: _IntruderTabState) -> None:
+        """Drop the armed flush and everything it was holding."""
+        timer, tab.flush_timer = tab.flush_timer, None
+        tab.pending_rows = []
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:  # noqa: BLE001  # logging-ok: a timer that already fired is not a failure
+                logger.debug("intruder: result flush timer already gone", exc_info=True)
+
+    def _flush_results(self, tab: _IntruderTabState) -> None:
+        """Paint queued rows in one append and save queued results in one worker."""
+        tab.flush_timer = None
+        rows, tab.pending_rows = tab.pending_rows, []
+        saves, tab.pending_saves = tab.pending_saves, []
+        # The user may have switched tabs since the flush was armed: its rows
+        # belong to *its* table, which is not on screen any more. They are in
+        # `filtered_results` and are painted when the tab is activated.
+        if rows and tab is self._active_tab:
+            table = self._results_table()
+            if table is not None:
+                try:
+                    table.add_rows(rows)
+                except Exception:
+                    logger.error("intruder: result rows not painted", exc_info=True)
+        if saves:
+            try:
+                self._start_save_worker(
+                    self._save_results_batch(saves, tab),
+                    f"intruder-save-results-{time.monotonic_ns()}",
+                )
+            except Exception:
+                logger.error("intruder: results not saved", exc_info=True)
+
+    async def _save_results_batch(self, results: list, tab: _IntruderTabState) -> None:
+        """Save a flush's worth of results sequentially in one worker."""
+        api = self._get_api()
+        if api is None:
+            return
+        project_id = getattr(self.app, "project_id", None)
+        tab_uid = getattr(tab, "tab_uid", "")
+        for result in results:
+            try:
+                await api.save_result(result, project_id=project_id, tab_uid=tab_uid)
+            except Exception:
+                # One result lost, the rest of the batch still goes in.
+                logger.error("intruder: result not saved", exc_info=True)
 
     def _add_result_row(self, result: IntruderResult, tab: _IntruderTabState | None = None) -> None:
+        """Paint one result row immediately (single result / tests).
+
+        The live attack path batches through `_queue_result_row` instead.
+        """
         if tab is None:
             tab = self._active_tab
         if tab is None:
@@ -2459,8 +2673,10 @@ class IntruderScreen(
             table.clear_data()
         except Exception as exc:
             logger.debug("_clear_results: %s", exc)
+        self._cancel_result_flush(tab)
         tab.all_results = []
         tab.filtered_results = []
+        tab.pending_saves = []
         self._clear_limit_note(tab)
         try:
             self.query_one(f"#{self._wid(tab.tab_id, _TabId.PROGRESS_LABEL)}", Static).update("0/0 (0%)")
@@ -2480,10 +2696,15 @@ class IntruderScreen(
             return None
 
     def _rebuild_table_data(self) -> None:
-        """Repaint the table from the tab's current filter result."""
+        """Repaint the table from the tab's current filter result.
+
+        A rebuild already contains every result, so a queued flush would paint
+        its rows twice — it is dropped here.
+        """
         tab = self._active_tab
         if tab is None:
             return
+        self._cancel_result_flush(tab)
         table = self._results_table()
         if table is None:
             return
@@ -2628,7 +2849,13 @@ class IntruderScreen(
         try:
             resp_view = self.query_one(f"#{self._wid(tab.tab_id, _TabId.DETAIL_RESPONSE)}", HttpView)
             if resp_raw:
-                resp_view.load_raw_http(resp_raw)
+                # The payload marker is highlighted and the view jumps to the first
+                # occurrence: finding a reflection in a long body by eye is what
+                # makes Intruder slow to read (BUG-36).
+                prefix = self._payload_prefix()
+                resp_view.load_raw_http(resp_raw, highlight_terms=[prefix] if prefix else None)
+                if prefix:
+                    resp_view.scroll_to_match(prefix)
             else:
                 resp_view.clear()
         except Exception:
@@ -2817,7 +3044,28 @@ class IntruderScreen(
         return ops
 
     def _apply_processing(self, payload: str, ops: list[str]) -> str:
-        return process_payload(payload, ops)
+        """Process the payload and prepend the configured marker (BUG-36).
+
+        The prefix goes to the *processed* value — that is the string actually
+        injected into the changed parameter, so it is the one that can be found in
+        the response.
+        """
+        return self._with_payload_prefix(process_payload(payload, ops))
+
+    @staticmethod
+    def _payload_prefix() -> str:
+        """The configured payload marker (empty when the feature is off)."""
+        try:
+            from pentool.core.config import get_payload_prefix
+
+            return get_payload_prefix()
+        except Exception:  # noqa: BLE001  # logging-ok: the inner getter already logs the cause
+            logger.debug("intruder: payload prefix not read", exc_info=True)
+            return ""
+
+    def _with_payload_prefix(self, value: str) -> str:
+        prefix = self._payload_prefix()
+        return f"{prefix}{value}" if prefix else value
 
     def load_request(self, raw: str) -> None:
         """Put a request from another module into the active tab.

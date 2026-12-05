@@ -91,6 +91,7 @@ class ContentPanel(NotifyMixin, Widget):
             "special": "⏎",
             "wrap": "↔",
             "autoscroll": "⬇",
+            "undo": "↶",
         },
         "ascii": {
             "copy": "[c]",
@@ -100,6 +101,7 @@ class ContentPanel(NotifyMixin, Widget):
             "special": "[sp]",
             "wrap": "[w]",
             "autoscroll": "[end]",
+            "undo": "[u]",
         },
         "emoji": {
             "copy": "📋",
@@ -109,6 +111,7 @@ class ContentPanel(NotifyMixin, Widget):
             "special": "⏎",
             "wrap": "↔",
             "autoscroll": "⬇",
+            "undo": "↩",
         },
     }
 
@@ -120,6 +123,7 @@ class ContentPanel(NotifyMixin, Widget):
         "special": "Insert special characters",
         "wrap": "Toggle line wrap",
         "autoscroll": "Scroll to the end",
+        "undo": "Undo the last edit (Ctrl+Z)",
     }
 
     BUTTON_SCOPE: ClassVar[list[str]] = ["copy"]
@@ -129,9 +133,10 @@ class ContentPanel(NotifyMixin, Widget):
     #: lose `format`. Screens pass `role="..."` instead of listing buttons.
     ROLES: ClassVar[dict[str, tuple[str, ...]]] = {
         # Editable request/response text (Repeater editor, Intercept panel).
-        "request-editable": ("copy", "paste", "clear", "special", "format"),
-        "request-editable-plain": ("copy", "paste", "clear"),
-        "request-with-format": ("copy", "paste", "format", "clear"),
+        # `undo` first: the step-back button sits next to copy/paste (owner request).
+        "request-editable": ("undo", "copy", "paste", "clear", "special", "format"),
+        "request-editable-plain": ("undo", "copy", "paste", "clear"),
+        "request-with-format": ("undo", "copy", "paste", "format", "clear"),
         # Side-by-side comparison inputs (Comparer Left/Right).
         "compare-input": ("copy", "paste"),
         # Read-only text viewer (decoded output, HTTP views, details).
@@ -141,7 +146,7 @@ class ContentPanel(NotifyMixin, Widget):
         # Diff output: read and copy, nothing to clear or format.
         "diff": ("copy",),
         # Free-form editable text with copy/paste only.
-        "text-editable": ("copy", "paste"),
+        "text-editable": ("undo", "copy", "paste"),
     }
 
     @classmethod
@@ -301,6 +306,91 @@ class ContentPanel(NotifyMixin, Widget):
         else:
             w.clear()
 
+    # ── Undo history (the step-back button, owner request 2026-12-04) ─────────
+
+    def scroll_to_match(self, term: str) -> bool:
+        """Select and centre the first occurrence of *term* in the panel text.
+
+        Used right after loading a response with ``highlight_terms`` (Intruder's
+        payload prefix): the cursor lands on the marker instead of line 1, so a
+        reflection is visible without reading the whole body (BUG-36).
+        """
+        if not term:
+            return False
+        try:
+            from textual.widgets.text_area import Selection
+
+            area = self.query_one("#cp-body-widget", TextArea)
+            text = area.text or ""
+            offset = text.find(term)
+            if offset < 0:
+                return False
+            head = text[:offset].split("\n")
+            start = (len(head) - 1, len(head[-1]))
+            tail = text[: offset + len(term)].split("\n")
+            end = (len(tail) - 1, len(tail[-1]))
+            area.move_cursor(start, center=True)
+            area.selection = Selection(start, end)
+            return True
+        except Exception:
+            logger.debug("content_panel: scroll to match failed", exc_info=True)
+            return False
+
+    def undo_steps(self) -> int:
+        """How many steps the editor's own history holds (0 when there is none)."""
+        history = getattr(self.content_widget, "history", None)
+        if history is None:
+            return 0
+        try:
+            return len(history._undo_stack)
+        except Exception:  # noqa: BLE001 — history internals changed/unavailable
+            logger.debug("content_panel: undo stack not readable", exc_info=True)
+            return 0
+
+    def undo(self) -> bool:
+        """Step the text back once; True when something was undone."""
+        if self.undo_steps() <= 0:
+            return False
+        undo = getattr(self.content_widget, "undo", None)
+        if not callable(undo):
+            return False
+        try:
+            undo()
+        except Exception:  # noqa: BLE001 — a broken history must not kill the screen
+            logger.exception("content_panel: undo failed")
+            return False
+        self.update_undo_label()
+        return True
+
+    def reset_history(self) -> None:
+        """Drop the undo history — called after loading a document from outside."""
+        history = getattr(self.content_widget, "history", None)
+        if history is None:
+            return
+        try:
+            history.clear()
+        except Exception:  # noqa: BLE001 — history internals changed/unavailable
+            logger.debug("content_panel: history not cleared", exc_info=True)
+        self.update_undo_label()
+
+    def update_undo_label(self) -> None:
+        """Show the step count on the undo button; disable it when nothing to undo."""
+        if "undo" not in self._buttons:
+            return
+        try:
+            btn = self.query_one("#cp-btn-undo", PanelToolbarButton)
+        except NoMatches as exc:
+            logger.debug("content_panel: undo button not mounted: %s", exc)
+            return
+        steps = self.undo_steps()
+        icon = self.button_label("undo")
+        btn.label = f"{icon}{steps}" if steps else icon
+        btn.tooltip = f"Undo ({steps} step{'s' if steps != 1 else ''}) — Ctrl+Z"
+        try:
+            btn.disabled = steps == 0
+        except Exception:  # noqa: BLE001 — plain stand-in button in tests
+            logger.debug("content_panel: undo button has no disabled state", exc_info=True)
+
     @property
     def display_title(self) -> str:
         """Title as drawn in the header: ``┌─ Request ─`` (cards plan, step 4).
@@ -347,6 +437,8 @@ class ContentPanel(NotifyMixin, Widget):
             self.post_message(self.PasteRequested(self))
         elif btn_id == "cp-btn-clear":
             self.clear_content()
+        elif btn_id == "cp-btn-undo":
+            self.undo()
         elif btn_id == "cp-btn-format":
             self.post_message(self.FormatToggleRequested(self))
         elif btn_id == "cp-btn-wrap":

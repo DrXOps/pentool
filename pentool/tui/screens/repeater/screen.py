@@ -54,12 +54,17 @@ class _TabState:
         self.tab_uid: str = tab_uid or _uuid.uuid4().hex
         self.request_text: str = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"
         self.response_text: str = ""
+        # Response snapshot of the *previous* send: the Ctrl+D diff compares it with
+        # the current answer (the request side has `last_sent_text`).
+        self.last_response_text: str = ""
         self.sending: bool = False
         # Snapshot of request_text at the moment of the last successful
         # Send. None means "never sent yet" — used both for the "*" dirty
         # marker on the tab label and for the Ctrl+D diff panel.
         self.last_sent_text: str | None = None
         self.is_dirty: bool = False
+        #: Last label written to the tab bar — avoids a DOM update per keystroke.
+        self.shown_label: str = ""
         # True only once the tab's editor has been created and filled from
         # `request_text`. Until then the editor is empty for a reason — it does
         # not exist yet — and reading it back would overwrite the default
@@ -113,6 +118,7 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         self._search_matches: list[int] = []
         self._search_current: int = 0
         self._search_query: str = ""
+        self._search_last_query: str = ""
         self._search_regex: bool = False
         self._search_target: str = "request"  # "request" | "response" — syncs with the SearchBar
         self._tab_click_time: float = 0.0
@@ -159,9 +165,62 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         """The inner `TabbedContent` (hotkeys and tests address it by its old id)."""
         return self._tabs_panel.tabs_content
 
+    def _search_bar_for(self, side: str) -> SearchBar:
+        """The bar mounted inside the request or the response panel of the active tab."""
+        tab_id = self._active_tab_id
+        if tab_id is None:
+            raise NoMatches("no active tab")
+        suffix = "req" if side == "request" else "resp"
+        return self.query_one(f"#search-bar-{tab_id}-{suffix}", SearchBar)
+
     @property
     def _search_bar(self) -> SearchBar:
-        return self.query_one("#repeater-search-bar", SearchBar)
+        """The open search bar, or the one for the last target side."""
+        for side in ("request", "response"):
+            bar = self._search_bar_for(side)
+            if bar.display:
+                return bar
+        return self._search_bar_for(self._search_target)
+
+    def _search_target_for_focus(self) -> str | None:
+        """``"request"``/``"response"`` for the panel under the cursor, else None.
+
+        The owner asked for the field to open in the block the cursor is in: the
+        search used to follow a global Req/Resp toggle and often searched the other
+        panel than the one being read.
+        """
+        tab_id = self._active_tab_id
+        if tab_id is None:
+            return None
+        try:
+            node = self.screen.focused
+        except Exception:  # noqa: BLE001 — bare screen in tests
+            node = None
+        if node is None:
+            return None
+        try:
+            panels = {"request": self._editor(tab_id), "response": self._viewer(tab_id)}
+        except Exception:
+            return None
+        while node is not None:
+            for name, panel in panels.items():
+                if node is panel:
+                    return name
+            node = getattr(node, "parent", None)
+        return None
+
+    def _focus_search_panel(self) -> None:
+        """Give the cursor back to the searched panel (after Esc)."""
+        tab_id = self._active_tab_id
+        if tab_id is None:
+            return
+        try:
+            panel = self._viewer(tab_id) if self._search_target == "response" else self._editor(tab_id)
+            content = getattr(panel, "content_widget", None)
+            if content is not None:
+                content.focus()
+        except Exception:
+            logger.debug("repeater: search panel not focused", exc_info=True)
 
     @property
     def _cancel_btn(self) -> ToolbarButton:
@@ -243,8 +302,6 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             with Vertical(id="tabs-area"):
                 yield self._tabs_panel
             yield DiffPanel(id="repeater-diff-panel")
-
-        yield SearchBar(id="repeater-search-bar")
 
     def on_mount(self) -> None:
         # Which tab counts as the untouched example one (see `TabbedContentPanel.claim_tab`).
@@ -499,6 +556,11 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         """
         # The wrappers place the divider between the editors; the per-tab ids stay on the
         # panels (the screen's lookups and the CSS use them).
+        # Each panel carries its own search field (BUG-33): Ctrl+F opens the one inside
+        # the block the cursor is in — docked at the bottom of that panel, not in a
+        # screen-wide row under the Send buttons.
+        req_search = SearchBar(id=f"search-bar-{tab_id}-req", classes="repeater-search")
+        resp_search = SearchBar(id=f"search-bar-{tab_id}-resp", classes="repeater-search")
         row = ResizableRow(
             Vertical(
                 RequestEditor(
@@ -506,11 +568,13 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
                     role="request-editable",
                     id=f"req-editor-{tab_id}",
                 ),
+                req_search,
                 classes="req-panel card",
                 id=f"req-panel-{tab_id}",
             ),
             Vertical(
                 ResponseViewer(id=f"resp-viewer-{tab_id}"),
+                resp_search,
                 classes="resp-panel card",
                 id=f"resp-panel-{tab_id}",
             ),
@@ -703,13 +767,23 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             self._tab_registry.replace_all([])
 
     def _update_tab_label(self, state: _TabState) -> None:
-        """Refresh the Tab widget's label to reflect state.name + dirty marker.
+        """Refresh the Tab widget's label: name plus the ``*`` "changed" marker.
 
-        Called after rename, after a successful Send (clears "*"), and after
-        an edit is detected (adds "*") — see on_text_area_changed.
+        The step count lives on the undo button (``↶N``); the tab keeps the familiar
+        ``*`` — the owner asked for it back after seeing the ``·N`` variant.
         """
-        suffix = "*" if state.is_dirty else ""
-        self._tabs_panel.update_tab_label(state.tab_id, f"{state.name}{suffix}")
+        label = f"{state.name}*" if state.is_dirty else state.name
+        if label == state.shown_label:
+            return
+        state.shown_label = label
+        self._tabs_panel.update_tab_label(state.tab_id, label)
+
+    def _undo_steps(self, tab_id: str) -> int:
+        """Undo depth of the tab's request editor (0 when it is not mounted)."""
+        try:
+            return self._editor(tab_id).undo_steps()
+        except Exception:
+            return 0
 
     def on_text_area_changed(self, event) -> None:
         """Mark the active tab dirty ("*") when its request text changes.
@@ -745,7 +819,13 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             new_dirty = editor.get_text() != state.last_sent_text
         if new_dirty != was_dirty:
             state.is_dirty = new_dirty
-            self._update_tab_label(state)
+        # The label carries the unsent-step count now, not just "*": refresh it on
+        # every change (the DOM write is skipped when the text is the same).
+        self._update_tab_label(state)
+        try:
+            editor.update_undo_label()
+        except Exception:  # noqa: BLE001 — the button is cosmetic
+            logger.debug("repeater: undo button not updated", exc_info=True)
         # If the diff panel is currently open, keep it live-updated as the
         # user types (cheap: compare() runs on small HTTP request texts).
         self._refresh_diff_panel_if_visible()
@@ -778,24 +858,73 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         if state is None:
             panel.clear()
             return
-        if state.last_sent_text is None:
+        sections: list[tuple[str, str | None, str]] = []
+        if state.last_sent_text is not None:
+            sections.append(("request", state.last_sent_text, self._current_request_text(tab_id)))
+        if state.last_response_text:
+            sections.append(
+                ("response", state.last_response_text, self._current_response_text(tab_id) or state.response_text)
+            )
+        elif state.response_text:
+            # One answer seen, nothing to compare it with yet.
+            sections.append(("response", None, state.response_text))
+        if not sections:
             panel.clear()
             self.notify_user("This tab has not been sent yet — nothing to diff", severity="warning", timeout=3)
             return
-        current_text = self._get_active_text()
-        panel.show_diff(state.last_sent_text, current_text)
+        panel.show_sections(sections)
+
+    def _current_request_text(self, tab_id: str) -> str:
+        """Text currently in the tab's request editor (empty when not mounted)."""
+        try:
+            return self._editor(tab_id).get_text()
+        except Exception:
+            logger.debug("repeater: request text not readable for %s", tab_id, exc_info=True)
+            return ""
+
+    def _current_response_text(self, tab_id: str) -> str:
+        """Text currently in the tab's response viewer (empty when not mounted)."""
+        try:
+            return self._viewer(tab_id).get_text()
+        except Exception:
+            logger.debug("repeater: response text not readable for %s", tab_id, exc_info=True)
+            return ""
+
+    @staticmethod
+    def _record_response_snapshot(state: _TabState, response_text: str) -> None:
+        """Keep the previous answer as the diff baseline, store the new one.
+
+        BUG-34: the diff only had the request side. The baseline is what the *next*
+        response is compared to, so it is moved before the new text is stored.
+        """
+        previous = state.response_text
+        state.response_text = response_text
+        if previous and previous != response_text:
+            state.last_response_text = previous
 
     def action_toggle_search(self) -> None:
+        """Ctrl+F — open the search field inside the block the cursor is in.
+
+        Same block open → closes; cursor moved to the other block → the field moves
+        there (one field at a time).
+        """
+        target = self._search_target_for_focus() or self._search_target
+        self._search_target = target
         try:
-            bar = self._search_bar
-            if bar.display:
-                bar.hide()
-            else:
-                bar.show()
+            bar = self._search_bar_for(target)
+            other = self._search_bar_for("response" if target == "request" else "request")
         except NoMatches as exc:
-            # Ctrl+F did not show the search bar — the key looks dead; the bar is
-            # not in the tree, i.e. the screen is not composed yet.
-            logger.debug("repeater: search bar not toggled: %s", exc)
+            # No bar for the active tab — the tab body is not built yet; the key
+            # looks dead otherwise.
+            logger.debug("repeater: no search bar for %s: %s", target, exc)
+            return
+        if bar.display:
+            bar.hide()
+            return
+        if other.display:
+            other.hide()
+        bar.set_target(target)
+        bar.show()
 
     def on_search_bar_search(self, event: SearchBar.Search) -> None:
         """User submitted a search query via SearchBar."""
@@ -817,6 +946,8 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
     def on_search_bar_closed(self, event: SearchBar.Closed) -> None:
         self._search_matches = []
         self._search_current = 0
+        # Esc closes the field — the cursor goes back to the text it was searching.
+        self.call_after_refresh(self._focus_search_panel)
 
     def _run_search(self, direction: int = 1) -> None:
         """Find matches in the active TextArea and jump to the next one."""
@@ -844,6 +975,11 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             matches = []
 
         self._search_matches = matches
+        if self._search_query != self._search_last_query:
+            # A new query starts from the first match, not from "one past" the
+            # previous position — Enter looked like it skipped the first hit.
+            self._search_last_query = self._search_query
+            self._search_current = -1
         if not matches:
             try:
                 self._search_bar.set_count(0, 0)
@@ -1043,18 +1179,32 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             self._sending = False
             return
 
+        # The configured payload marker is what makes a reflection visible: the
+        # response is loaded with the marker highlighted and the view jumps to it
+        # (BUG-36).
+        prefix = ""
+        try:
+            from pentool.core.config import get_payload_prefix
+
+            prefix = get_payload_prefix()
+        except Exception:
+            logger.debug("repeater: payload prefix not read", exc_info=True)
+
         try:
             viewer = self._viewer(tab_id)
-            viewer.load_response(resp)
+            viewer.load_response(resp, highlight_terms=[prefix] if prefix else None)
+            if prefix:
+                viewer.scroll_to_match(prefix)
         except Exception as exc:
             # The request went out and a response came back, but the panel did not show
             # it — from outside that is "Send is broken" while the status bar says HTTP 200.
             logger.debug("repeater: response not shown for tab %s: %s", tab_id, exc)
 
-        # Successful send — snapshot the sent text and clear the "*" marker.
+        # Successful send — snapshot the sent text and reset the step counter.
         if state is not None:
             state.last_sent_text = raw
             state.is_dirty = False
+            self._record_response_snapshot(state, self._current_response_text(tab_id))
             self._update_tab_label(state)
 
         self._set_status(f"[green]HTTP {resp.status}[/green] — {len(resp.body)} bytes — {elapsed_ms}ms")

@@ -130,7 +130,15 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     yield from render_rows(NETWORK.fields[:5], settings_cfg)
                     yield from render_rows(NETWORK.fields[5:6], settings_cfg)
                     yield Static("─" * 40, classes="license-sep")
-                    yield from render_rows(NETWORK.fields[6:], settings_cfg)
+                    yield from render_rows(NETWORK.fields[6:9], settings_cfg)
+                    yield Static("─" * 40, classes="license-sep")
+                    yield Static("Intruder payload prefix", classes="section-title")
+                    yield from render_rows(NETWORK.fields[9:], settings_cfg)
+                    yield Static(
+                        "When enabled, the prefix is prepended to the processed payload value\n"
+                        "and highlighted in the response, with the view jumping to it.",
+                        classes="settings-hint",
+                    )
                     yield ToolbarButton("Save", "settings-save-network")
 
             with TabPane("Privacy", id="tab-privacy"):

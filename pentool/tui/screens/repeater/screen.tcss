@@ -36,6 +36,9 @@ RepeaterScreen .req-resp-row {
     height: 1fr;
     min-height: 5;
 }
+/* Per-panel search (Ctrl+F): each panel owns a bar docked at its bottom edge, so the
+   field appears INSIDE the block the cursor is in. Height comes from search_bar.tcss
+   (border + one row) — overriding it here clipped the input again. */
 RepeaterScreen .log-area {
     height: 1;
     background: transparent;

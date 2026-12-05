@@ -24,7 +24,7 @@ def _screen():
     logged: list[str] = []
     screen._recon_log = lambda msg, color="dim": logged.append(msg)  # type: ignore[method-assign]
     for name in ("_show_subdomains", "_show_endpoints", "_show_real_ips", "_show_fuzz"):
-        setattr(screen, name, lambda report: None)
+        setattr(screen, name, lambda report, **_kw: None)
     screen._update_dns_bypass_indicator = lambda: None  # type: ignore[method-assign]
     return screen, logged
 
@@ -78,7 +78,7 @@ def test_partial_results_are_painted_after_a_cancel() -> None:
     partial = _NS(errors=[], subdomains=[object()], endpoints=[], param_fuzz=[], real_ips=[])
     screen._runner = _NS(last_report=partial)
     painted: list = []
-    screen._display_results = lambda report: painted.append(report)  # type: ignore[method-assign]
+    screen._display_results = lambda report, **_kw: painted.append(report)  # type: ignore[method-assign]
 
     screen._show_partial_results()
 
@@ -92,7 +92,7 @@ def test_no_partial_paint_when_nothing_was_found() -> None:
     screen, _logged = _screen()
     screen._runner = _NS(last_report=_NS(errors=[], subdomains=[], endpoints=[], param_fuzz=[], real_ips=[]))
     painted: list = []
-    screen._display_results = lambda report: painted.append(report)  # type: ignore[method-assign]
+    screen._display_results = lambda report, **_kw: painted.append(report)  # type: ignore[method-assign]
 
     screen._show_partial_results()
 

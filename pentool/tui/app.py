@@ -161,6 +161,18 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
 
     CSS = (Path(__file__).parent / "app.tcss").read_text(encoding="utf-8")
 
+    #: Textual 8 defaults `Widget.ALLOW_SELECT` to True, so *any* mouse drag —
+    #: starting on a button, a table row, a card or a tab — starts a screen-level
+    #: text selection that keeps extending while the pointer moves. In an
+    #: app-like TUI that reads as "text got selected although I never clicked
+    #: into a text field" (owner report 2026-12-04), and a lost `MouseUp`
+    #: leaves the highlight following the bare pointer.
+    #:
+    #: Selection inside `TextArea` is its own widget-internal mechanism and is
+    #: not affected: Ctrl+A / Shift+arrows / dragging in an editor still select,
+    #: and every panel has an explicit Copy button for log text.
+    ALLOW_SELECT = False
+
     BINDINGS = []
 
     def __init__(self, *, now: Callable[[], datetime] | None = None) -> None:
@@ -194,6 +206,12 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         self._proxy_thread: threading.Thread | None = None
         self._proxy_loop: asyncio.AbstractEventLoop | None = None
         self._active_module = "dashboard"
+        #: User-dragged split sizes, so they survive a lazy tab body remount:
+        #: `{"ScreenClass:handle-id": (left_fr, right_fr)}` (see ResizeHandle).
+        self._split_weights: dict[str, tuple[int, int]] = {}
+        #: Recon findings buffered for the Dashboard feed (see `_flush_recon_feed`).
+        self._recon_feed_pending: list[str] = []
+        self._recon_feed_timer: object | None = None
         # Hints row state: which scope is shown and which module's keys they are.
         # One row with a switch instead of two fixed rows (see `_render_hints`).
         self._hints_scope: str = SCOPE_MODULE
@@ -2643,6 +2661,34 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def action_toggle_theme(self) -> None:
         self.run_worker(self.run_action("toggle_dark"), exclusive=False)
 
+    #: Global hotkeys whose implementation lives on the *active module screen*.
+    #: The entries are declared once in `hotkeys/defaults.py` and shown in the
+    #: footer everywhere, but the binding owner is the App — without a forwarder
+    #: the key did nothing at all (BUG-33: Ctrl+F "search does not work").
+    def action_toggle_search(self) -> None:
+        """Ctrl+F: open the active screen's search (Repeater: focused panel)."""
+        self._forward_to_screen("toggle_search")
+
+    def action_toggle_diff(self) -> None:
+        """Ctrl+D: open the active screen's diff (Repeater: request/response)."""
+        self._forward_to_screen("toggle_diff")
+
+    def _forward_to_screen(self, action: str) -> None:
+        """Run *action* on the nearest widget in the focus chain that implements it.
+
+        The module screens are widgets inside the app's single Textual screen, so
+        `self.screen` is not the Repeater/Proxy screen; the focus chain (focused
+        TextArea → panel → tab body → module screen) is what actually knows it.
+        """
+        node = self.focused
+        while node is not None:
+            handler = getattr(node, f"action_{action}", None)
+            if callable(handler):
+                handler()
+                return
+            node = getattr(node, "parent", None)
+        logger.debug("app: action %s is not implemented by the focused widget", action)
+
     def action_new_project(self) -> None:
         self._pm.new_project()
 
@@ -2668,25 +2714,48 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     # All handlers are called from the main event loop (via emit or
     # emit_threadsafe → call_soon_threadsafe), so query_one is safe.
 
+    #: How often recon findings are batched into the Dashboard feed.
+    _RECON_FEED_INTERVAL = 0.5
+
     def _on_bus_recon_discovered(self, event: ReconDiscovered) -> None:
         """A recon-discovered endpoint → Target shows it, Dashboard reports it.
 
         The site map row is already written by the publisher (the PRO runner), so this
         handler is UI only: it marks the Target tree stale — the node may arrive while
         the screen is unmounted, and it must be there when the user opens it — and puts
-        one line in the Dashboard feed.
+        a line in the Dashboard feed.
+
+        A run can discover hundreds of endpoints in a few seconds; writing one feed
+        line per endpoint re-rendered the Dashboard's RichLog per endpoint and made
+        the whole TUI stutter while Recon was working. Lines are buffered and
+        flushed at most twice per second.
         """
         try:
             self.mark_screen_stale("target")
         except Exception as exc:
             logger.debug("bus: recon find did not mark Target stale: %s", exc)
+        self._recon_feed_pending.append(f"🧭 Recon found {event.method} {event.host}{event.path}")
+        if self._recon_feed_timer is None:
+            self._recon_feed_timer = self.set_timer(self._RECON_FEED_INTERVAL, self._flush_recon_feed)
+
+    def _flush_recon_feed(self) -> None:
+        """Write the buffered recon findings to the Dashboard feed, bounded."""
+        self._recon_feed_timer = None
+        lines, self._recon_feed_pending = self._recon_feed_pending, []
+        if not lines:
+            return
         try:
             dashboard = self.require_module_screen("dashboard")
-            dashboard.log_activity(f"🧭 Recon found {event.method} {event.host}{event.path}", level="info")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # logging-ok: UI courtesy, the tree is the data
             # The feed line is a courtesy: the tree is the data, and it is already
             # updated. Losing the line is worth a debug entry, not a warning.
-            logger.debug("bus: recon find not shown on Dashboard: %s", exc)
+            logger.debug("bus: recon findings not shown on Dashboard: %s", exc)
+            return
+        visible = lines[:20]
+        for line in visible:
+            dashboard.log_activity(line, level="info")
+        if len(lines) > len(visible):
+            dashboard.log_activity(f"🧭 …and {len(lines) - len(visible)} more recon findings", level="info")
 
     def _on_bus_finding_discovered(self, event: FindingDiscovered) -> None:
         """Finding from active or passive scanner → Dashboard."""

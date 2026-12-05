@@ -10,6 +10,10 @@ from typing import Any, Callable
 
 import yaml
 
+from pentool.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "pentool"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.yaml"
 LOGS_DIR = DEFAULT_CONFIG_DIR / "logs"
@@ -56,6 +60,12 @@ class Config:
     scan_marker_enabled: bool = False
     scan_marker_name: str = "X-Scanner"
     scan_marker_value: str = "pentool/1.0"
+    # ── Intruder payload prefix ─────────────────────────────────────────────────
+    #: Marker prepended to the payload value before it is injected into the request
+    #: (BUG-36). The same marker is highlighted in the response, so a reflected
+    #: payload is visible at a glance instead of reading the whole body.
+    payload_prefix: str = ""
+    payload_prefix_enabled: bool = False
     # ── Crash Reporting / Update Checker ────────────────────────────────────────
     send_crash_reports: bool = True  # send anonymous crash reports
     check_updates: bool = True  # check for updates on startup
@@ -240,6 +250,23 @@ def get_config() -> Config:
 def set_config(config: Config) -> None:
     global _config
     _config = config
+
+
+def get_payload_prefix() -> str:
+    """The effective Intruder payload marker, ``""`` when the feature is off.
+
+    One place decides whether the prefix applies (enabled **and** non-empty), so the
+    request builder (Intruder) and the response highlight (Intruder/Repeater) can
+    never disagree about it (BUG-36).
+    """
+    try:
+        cfg = get_config()
+        prefix = (getattr(cfg, "payload_prefix", "") or "").strip()
+        if getattr(cfg, "payload_prefix_enabled", False) and prefix:
+            return prefix
+    except Exception:  # noqa: BLE001  # logging-ok: an unreadable config means "no prefix", the caller decides
+        logger.debug("config: payload prefix not read", exc_info=True)
+    return ""
 
 
 @contextmanager
