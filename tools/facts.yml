@@ -151,17 +151,17 @@ facts:
     since: "2026-12-01"
 
   - id: repo.branches
-    claim: "origin/develop и origin/main совпадают"
+    claim: "В origin одна ветка — main (origin/main и локальный main совпадают)"
     kind: code
     check: repo_branches
     since: "2026-11-25"
 
   - id: ci.green
-    claim: "CI на develop зелёный: Tests, CI, Dev Build (test-windows — advisory)"
+    claim: "CI на main зелёный: Tests, CI, Dev Build (test-windows — advisory)"
     kind: external
     check: ci_green
     since: "2026-11-25"
-    last_verified: "2026-11-25"
+    last_verified: "2026-12-05"
     max_age_days: 14
 
   - id: license.core

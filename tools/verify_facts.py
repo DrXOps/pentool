@@ -358,14 +358,25 @@ def intruder_results_view() -> tuple[bool, str]:
 
 
 def repo_branches() -> tuple[bool, str]:
-    def sha(ref: str) -> str:
-        result = subprocess.run(
-            ["git", "rev-parse", "--short", ref], cwd=ROOT, capture_output=True, text=True, check=False
-        )
-        return result.stdout.strip()
+    """The repository has exactly one branch: ``main``.
 
-    left, right = sha("origin/develop"), sha("origin/main")
-    return bool(left) and left == right, f"origin/develop={left or '?'} origin/main={right or '?'}"
+    The project moved to a single-branch workflow; a leftover ``develop`` (or a
+    temporary fix branch) on origin is a regression, not a detail — it makes CI run
+    twice and lets the two branches drift apart.
+    """
+    result = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    heads = sorted(
+        name.removeprefix("origin/")
+        for name in result.stdout.split()
+        if name.startswith("origin/") and not name.endswith("/HEAD")
+    )
+    return heads == ["main"], f"origin heads={heads or '?'}"
 
 
 def license_core() -> tuple[bool, str]:

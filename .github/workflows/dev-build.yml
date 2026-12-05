@@ -1,7 +1,7 @@
 name: Dev Build (TestPyPI)
 
-# Runs on every push to `develop` (the active-development branch — see
-# memory/git_workflow.md). Produces a dist/ build tagged with a unique
+# Runs on every push to `main` (the only long-lived branch since v0.6.1).
+# Produces a dist/ build tagged with a unique
 # .devN version suffix (N = this run's number), smoke-tests it in a clean
 # venv, uploads it as a downloadable Actions artifact, and — only if the
 # smoke test passes — publishes it to TestPyPI so it can be installed with:
@@ -15,7 +15,7 @@ name: Dev Build (TestPyPI)
 # only, so it doesn't collide with the manual release-version-bump process.
 on:
   push:
-    branches: [ develop ]
+    branches: [ main ]
 
 jobs:
   build-and-test:
