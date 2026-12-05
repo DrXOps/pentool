@@ -98,18 +98,6 @@ pentool --version
 
 ---
 
-## 📸 截图
-
-| 仪表板 | 代理 |
-|:---------:|:---------:|
-| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
-
-| Recon (PRO) | Repeater · diff |
-|:---------:|:---------:|
-| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
-
----
-
 ## 📚 文档
 
 - [🚀 首次运行：证书与首次拦截](FIRST_RUN.md) — 从这里开始

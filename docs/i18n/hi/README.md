@@ -98,18 +98,6 @@ pentool --version
 
 ---
 
-## 📸 स्क्रीनशॉट
-
-| Dashboard | Proxy |
-|:---------:|:---------:|
-| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
-
-| Recon (PRO) | Repeater · diff |
-|:---------:|:---------:|
-| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
-
----
-
 ## 📚 दस्तावेज़ीकरण
 
 - [🚀 पहला रन: सर्टिफिकेट और पहला इंटरसेप्ट](FIRST_RUN.md) — यहाँ से शुरू करें

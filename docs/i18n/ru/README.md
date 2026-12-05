@@ -104,18 +104,6 @@ pentool --version
 
 ---
 
-## 📸 Скриншоты
-
-| Дашборд | Прокси |
-|:---------:|:---------:|
-| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
-
-| Recon (PRO) | Repeater · diff |
-|:---------:|:---------:|
-| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
-
----
-
 ## 📚 Документация
 
 - [🚀 Первый запуск: сертификат и первый перехват](FIRST_RUN.md) — начните отсюда
