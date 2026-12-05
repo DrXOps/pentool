@@ -86,31 +86,27 @@ pentool license trial
 # 启动 TUI
 pentool
 
-# 在自定义端口启动代理
-pentool proxy start --port 8080
+# 启动 TUI 并指定目标：代理自动启动，流量进入 HTTP History 和 Target
+pentool --url https://example.com
 
-# 主动扫描
-pentool scan active --url https://example.com
+# 用于 CI/CD 的无界面扫描
+pentool --url https://example.com --headless --output result.json
 
-# 检查更新
-pentool update --check
+# 检查版本
+pentool --version
 ```
 
 ---
 
 ## 📸 截图
 
-| 仪表板 | 扫描器 |
-|:---------:|:-------:|
-| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Scanner](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/scaner.png) |
+| 仪表板 | 代理 |
+|:---------:|:---------:|
+| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
 
-| 代理 | Repeater |
-|:-----:|:--------:|
-| ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) | ![Repeater](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
-
-| Intruder | 设置 |
-|:--------:|:--------:|
-| ![Intruder](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/intruder.png) | ![Settings](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/settings.png) |
+| Recon (PRO) | Repeater · diff |
+|:---------:|:---------:|
+| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
 
 ---
 

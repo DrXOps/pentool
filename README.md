@@ -119,6 +119,18 @@ Fonts, UTF-8 locale and the WSL clipboard are covered in
 
 ---
 
+## 📸 Screenshots
+
+| Dashboard | Proxy |
+|:---------:|:---------:|
+| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
+
+| Recon (PRO) | Repeater · diff |
+|:---------:|:---------:|
+| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
+
+---
+
 ## Quick start
 
 ```bash

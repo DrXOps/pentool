@@ -86,31 +86,27 @@ pentool license trial
 # TUI लॉन्च करें
 pentool
 
-# कस्टम पोर्ट पर प्रॉक्सी शुरू करें
-pentool proxy start --port 8080
+# TUI को लक्ष्य के साथ लॉन्च करें: प्रॉक्सी शुरू होता है, ट्रैफ़िक HTTP History और Target में जाता है
+pentool --url https://example.com
 
-# एक्टिव स्कैन
-pentool scan active --url https://example.com
+# CI/CD के लिए हेडलेस स्कैन
+pentool --url https://example.com --headless --output result.json
 
-# अपडेट चेक करें
-pentool update --check
+# संस्करण जाँचें
+pentool --version
 ```
 
 ---
 
 ## 📸 स्क्रीनशॉट
 
-| Dashboard | Scanner |
-|:---------:|:-------:|
-| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Scanner](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/scaner.png) |
+| Dashboard | Proxy |
+|:---------:|:---------:|
+| ![Dashboard](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/dashboard.png) | ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) |
 
-| Proxy | Repeater |
-|:-----:|:--------:|
-| ![Proxy](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/proxy.png) | ![Repeater](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
-
-| Intruder | Settings |
-|:--------:|:--------:|
-| ![Intruder](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/intruder.png) | ![Settings](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/settings.png) |
+| Recon (PRO) | Repeater · diff |
+|:---------:|:---------:|
+| ![Recon (PRO)](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/recon.png) | ![Repeater · diff](https://raw.githubusercontent.com/DrXOps/pentool/main/screens/repeater.png) |
 
 ---
 
