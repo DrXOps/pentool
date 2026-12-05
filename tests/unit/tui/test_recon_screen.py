@@ -14,10 +14,20 @@ fake tables, the same way `test_intruder_result_batching.py` does.
 from __future__ import annotations
 
 import types
+from pathlib import Path
 
 import pyarrow as pa
 import pytest
-from pentool.tui.screens.recon.screen import _RECON_SNAPSHOTS, ReconScreen
+
+PRO_SCREEN = Path(__file__).resolve().parents[3] / "pro" / "pentool" / "tui" / "screens" / "recon" / "screen.py"
+
+# The screen lives in the private PRO submodule: the public CI clones this repo
+# without it, so the module import and every test in this file must be guarded —
+# the same pattern as `test_recon_stage_errors.py`.
+pytestmark = pytest.mark.skipif(not PRO_SCREEN.is_file(), reason="PRO tree not checked out")
+
+if PRO_SCREEN.is_file():
+    from pentool.tui.screens.recon.screen import _RECON_SNAPSHOTS, ReconScreen
 
 
 class _Table:
