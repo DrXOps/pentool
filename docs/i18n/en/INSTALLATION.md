@@ -228,12 +228,9 @@ repaint_delay 5
 Start it with `kitty pentool`, or from Windows:
 `wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
 
-> **Windows Terminal and classic Linux terminals (GNOME Terminal, xterm, konsole) are not
-> recommended.** They are older-generation terminals: box drawing, wide glyphs, true colour
-> and mouse input can render incorrectly, and they usually need manual tuning. The TUI is
-> tested and tuned on Kitty; other modern terminals (WezTerm, Alacritty, Ghostty, iTerm2)
-> are acceptable but secondary. On Windows the terminal emulator must still be Kitty — run
-> it inside WSL2, not through Windows Terminal.
+> **Kitty is the reference terminal; Windows Terminal and classic Linux terminals are not
+> recommended.** Full rationale, the terminal matrix and troubleshooting:
+> [Terminal support](TERMINALS.md).
 
 If some panel icons are missing in your font, switch the icon set in
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).

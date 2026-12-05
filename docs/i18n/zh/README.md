@@ -23,7 +23,7 @@ CA 证书到无头浏览器、发送首个请求并填充项目，即可立即�
 **CI/CD（无 TUI）：** `pentool --url https://example.com --headless --output result.json` —
 可嵌入任何流水线。参见 [CI/CD 指南](../en/CI_CD.md)。
 
-> ⚠️ **终端要求：推荐使用 Kitty（包括在 Windows 的 WSL 中运行）。** Windows Terminal 和旧版 Linux 终端（GNOME Terminal、xterm、konsole）不推荐：它们属于上一代终端，TUI 可能显示异常，且通常需要手动调优。其他现代终端（WezTerm、Alacritty、Ghostty、iTerm2）可作为次要选择。详见 [Terminal requirements](../../../README.md#terminal-requirements)。
+> ⚠️ **终端：Kitty。** Windows Terminal 和旧版 Linux 终端不推荐。详见 [Terminal support](../en/TERMINALS.md)。
 
 ---
 

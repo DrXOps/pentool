@@ -226,13 +226,9 @@ repaint_delay 5
 Запуск: `kitty pentool`, либо из Windows:
 `wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
 
-> **Windows Terminal и классические Linux-терминалы (GNOME Terminal, xterm, konsole)
-> не рекомендуются.** Это терминалы предыдущего поколения: рамки, широкие глифы,
-> true color и мышь в них могут отображаться неправильно, и обычно требуют ручной
-> настройки. TUI тестируется и настраивается на Kitty; другие современные терминалы
-> (WezTerm, Alacritty, Ghostty, iTerm2) допустимы, но второстепенны. На Windows
-> эмулятор терминала всё равно должен быть Kitty — запускайте его внутри WSL2, а не
-> через Windows Terminal.
+> **Kitty — основной терминал; Windows Terminal и классические Linux-терминалы не
+> рекомендуются.** Полное обоснование, таблица терминалов и траблшутинг:
+> [Поддержка терминалов](TERMINALS.md).
 
 Если часть иконок панелей не рисуется — переключите набор в
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).

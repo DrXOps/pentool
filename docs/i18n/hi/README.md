@@ -23,7 +23,7 @@
 
 **CI/CD (बिना TUI):** `pentool --url https://example.com --headless --output result.json` —
 किसी भी पाइपलाइन में एम्बेड करने लायक। देखें [CI/CD गाइड](../en/CI_CD.md)।
-> ⚠️ **टर्मिनल: Kitty अनुशंसित है — Windows पर WSL के अंदर भी।** Windows Terminal और पुराने Linux टर्मिनल (GNOME Terminal, xterm, konsole) अनुशंसित नहीं हैं: ये पिछली पीढ़ी के टर्मिनल हैं, TUI गलत दिख सकता है और अक्सर मैन्युअल ट्यूनिंग चाहिए। अन्य आधुनिक टर्मिनल (WezTerm, Alacritty, Ghostty, iTerm2) द्वितीयक विकल्प हैं। विवरण: [Terminal requirements](../../../README.md#terminal-requirements)।
+> ⚠️ **टर्मिनल: Kitty।** Windows Terminal और पुराने Linux टर्मिनल अनुशंसित नहीं हैं। विवरण: [Terminal support](../en/TERMINALS.md)।
 
 ---
 

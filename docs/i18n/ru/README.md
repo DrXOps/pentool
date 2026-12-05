@@ -29,7 +29,7 @@
 headless-браузере **через прокси**, чтобы настоящий
 перехваченный трафик попал в HTTP History и Target.
 
-> ⚠️ **Терминал: основным считается Kitty — в том числе на Windows через WSL.** Pentool — TUI на [Textual](https://github.com/Textualize/textual): нужны true color, мышь, широкие глифы и быстрая перерисовка. **Windows Terminal** и классические Linux-терминалы (GNOME Terminal, xterm, konsole) **не рекомендуются**: это терминалы предыдущего поколения — TUI может отображаться неправильно или требовать тонкой ручной настройки. Другие современные терминалы (WezTerm, Alacritty, Ghostty, iTerm2) допустимы, но второстепенны. Подробнее: [Terminal requirements](../../../README.md#terminal-requirements).
+> ⚠️ **Терминал: Kitty.** Основной терминал — Kitty (включая WSL); Windows Terminal и классические Linux-терминалы не рекомендуются. Подробности: [Поддержка терминалов](TERMINALS.md).
 
 ---
 
