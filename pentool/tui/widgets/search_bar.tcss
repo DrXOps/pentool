@@ -1,9 +1,13 @@
 SearchBar {
+    /* A find bar inside a panel: the top line separates it from the text, and the
+       row below holds the field. `height: 1` left no content at all — the border
+       took the only row, so only a line was visible (owner report). */
     display: none;
     dock: bottom;
-    height: 1;
+    height: 2;
     border-top: solid $primary;
     layout: horizontal;
+    align: left middle;
     padding: 0 1;
 }
 SearchBar Label {
@@ -13,7 +17,15 @@ SearchBar Label {
     padding: 0 1;
 }
 SearchBar Input {
-    width: 20;
+    /* Textual's Input defaults to 3 rows with a border: inside a one-row bar the
+       text was clipped. Compact it so the field is visible and flexes. */
+    width: 1fr;
+    min-width: 10;
+    height: 1;
+    min-height: 1;
+    border: none;
+    padding: 0 1;
+    background: $boost;
 }
 SearchBar Button {
     width: 3;

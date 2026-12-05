@@ -63,11 +63,6 @@ class _TabState:
         # marker on the tab label and for the Ctrl+D diff panel.
         self.last_sent_text: str | None = None
         self.is_dirty: bool = False
-        # Undo bookkeeping (BUG-35): the tab label shows how many edits are not
-        # yet sent ("Tab ·3") instead of a bare "*". `steps_at_send` is the history
-        # depth at the last successful Send, so the counter resets on send without
-        # touching Textual's own history.
-        self.steps_at_send: int = 0
         #: Last label written to the tab bar — avoids a DOM update per keystroke.
         self.shown_label: str = ""
         # True only once the tab's editor has been created and filled from
@@ -772,14 +767,12 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
             self._tab_registry.replace_all([])
 
     def _update_tab_label(self, state: _TabState) -> None:
-        """Refresh the Tab widget's label: ``name ·N`` where N is the unsent steps.
+        """Refresh the Tab widget's label: name plus the ``*`` "changed" marker.
 
-        ``·N`` replaced the ``*`` marker (owner request): the number of edits the
-        editor can still step back tells more than "changed". Zero steps — a plain
-        name; the counter resets on a successful Send (`steps_at_send`).
+        The step count lives on the undo button (``↶N``); the tab keeps the familiar
+        ``*`` — the owner asked for it back after seeing the ``·N`` variant.
         """
-        steps = max(0, self._undo_steps(state.tab_id) - state.steps_at_send)
-        label = f"{state.name} ·{steps}" if steps else state.name
+        label = f"{state.name}*" if state.is_dirty else state.name
         if label == state.shown_label:
             return
         state.shown_label = label
@@ -1211,7 +1204,6 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         if state is not None:
             state.last_sent_text = raw
             state.is_dirty = False
-            state.steps_at_send = self._undo_steps(tab_id)
             self._record_response_snapshot(state, self._current_response_text(tab_id))
             self._update_tab_label(state)
 

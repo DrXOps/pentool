@@ -97,23 +97,21 @@ def test_undo_button_shows_the_step_count(monkeypatch) -> None:  # noqa: ANN001
     assert button.disabled is True
 
 
-def test_tab_label_shows_unsent_steps_and_resets_on_send(monkeypatch) -> None:  # noqa: ANN001
+def test_tab_label_keeps_the_dirty_star(monkeypatch) -> None:  # noqa: ANN001
+    """The step count lives on the undo button; the tab keeps the familiar ``*``."""
     screen = object.__new__(RepeaterScreen)
     state = _TabState("tab-1", "Tab")
     labels: list[str] = []
-    panel = types.SimpleNamespace(update_tab_label=lambda _tab_id, label: labels.append(label))
-    screen._tabs_panel = panel  # instance attribute, set in __init__
-    monkeypatch.setattr(RepeaterScreen, "_undo_steps", lambda _self, _tab_id: 2)
+    screen._tabs_panel = types.SimpleNamespace(update_tab_label=lambda _tab_id, label: labels.append(label))
 
     screen._update_tab_label(state)
-    assert labels == ["Tab ·2"]
+    assert labels == ["Tab"]
 
-    # Same count again — no DOM write (a keystroke repaint per character was the
+    state.is_dirty = True
+    screen._update_tab_label(state)
+    assert labels == ["Tab", "Tab*"]
+
+    # Same label again — no DOM write (a keystroke repaint per character was the
     # reason the label is compared first).
     screen._update_tab_label(state)
-    assert labels == ["Tab ·2"]
-
-    # After a successful Send the counter is relative to the sent state.
-    state.steps_at_send = 2
-    screen._update_tab_label(state)
-    assert labels == ["Tab ·2", "Tab"]
+    assert labels == ["Tab", "Tab*"]
