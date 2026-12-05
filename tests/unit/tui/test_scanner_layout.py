@@ -1,9 +1,8 @@
-"""Scanner layout (BUG-37): findings on top of the log, details stacked on the right.
+"""Scanner layout (BUG-37): findings left, log right, details hidden until chosen.
 
-Owner request: drop the horizontal resize under the settings row, give the findings
-table the whole left column (like Target's site tree), so the left column has two
-blocks (table + log) and the right column three (request, proof, response) — with
-up/down dividers inside the columns and one divider between them.
+The owner's correction after the first attempt: the settings row is fixed on top (no
+resize line under it), the scan log sits to the RIGHT of the findings table, and the
+request/proof/response row takes no space until a finding is selected.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ pytestmark = pytest.mark.skipif(not PRO_SCREEN.is_file(), reason="PRO tree not c
 if PRO_SCREEN.is_file():
     from pentool.tui.screens.scanner.screen import ScannerScreen
 
-    from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
+    from pentool.tui.widgets.resizable import ResizableRow
     from pentool.tui.widgets.resize_handle import ResizeHandle
 
 
@@ -41,52 +40,46 @@ async def test_settings_row_has_no_divider_under_it() -> None:
         screen = await _mounted(pilot)
         tab_id = screen._active_tab_id
         body = screen.query_one(f"#scan-body-{tab_id}")
-        assert [type(child).__name__ for child in body.children] == ["Horizontal", "ResizableRow"], (
-            "settings row on top, then the results split — no resize line between them"
+        assert [type(child).__name__ for child in body.children] == ["Horizontal", "Vertical"], (
+            "settings row on top, then the results — no resize line between them"
         )
         assert [child for child in body.children if isinstance(child, ResizeHandle)] == []
 
 
-async def test_left_column_holds_the_table_and_the_log() -> None:
+async def test_findings_table_and_log_share_the_row() -> None:
     app = _App()
     async with app.run_test(size=(140, 45)) as pilot:
         screen = await _mounted(pilot)
         tab_id = screen._active_tab_id
-        left = screen.query_one(f"#scan-left-{tab_id}")
+        upper = screen.query_one(f"#upper-row-{tab_id}")
 
-        assert isinstance(left, ResizableColumn)
-        assert [panel.id for panel in left.panels] == [f"findings-panel-{tab_id}", f"log-panel-{tab_id}"]
-        assert len(left.handles) == 1, "table ↔ log is the only divider in the left column"
+        assert isinstance(upper, ResizableRow)
+        assert [panel.id for panel in upper.panels] == [f"findings-panel-{tab_id}", f"log-panel-{tab_id}"], (
+            "the log is to the RIGHT of the table, not below it"
+        )
+        assert len(upper.handles) == 1
 
         table = screen.query_one(f"#findings-table-{tab_id}")
-        log = screen.query_one(f"#log-panel-{tab_id}")
-        assert table.size.height > log.size.height, "the table takes the larger share (ratio 2:1)"
+        findings = screen.query_one(f"#findings-panel-{tab_id}")
+        log_panel = screen.query_one(f"#log-panel-{tab_id}")
+        assert findings.size.width > log_panel.size.width, "the table is the wide side (ratio 2:1)"
+        assert findings.region.y == log_panel.region.y, "same row: the log is to the RIGHT, not below"
+        assert table.size.height > 0
 
 
-async def test_right_column_stacks_request_proof_response() -> None:
+async def test_detail_row_is_hidden_until_a_finding_is_selected() -> None:
     app = _App()
     async with app.run_test(size=(140, 45)) as pilot:
         screen = await _mounted(pilot)
         tab_id = screen._active_tab_id
-        right = screen.query_one(f"#detail-panel-{tab_id}")
+        detail = screen.query_one(f"#detail-panel-{tab_id}")
 
-        assert isinstance(right, ResizableColumn)
-        assert [panel.id for panel in right.panels] == [
+        assert isinstance(detail, ResizableRow)
+        assert [panel.id for panel in detail.panels] == [
             f"detail-request-col-{tab_id}",
             f"detail-proof-col-{tab_id}",
             f"detail-response-col-{tab_id}",
         ]
-        assert len(right.handles) == 2, "three stacked panes need two dividers"
-
-
-async def test_the_two_columns_are_one_resizable_row() -> None:
-    app = _App()
-    async with app.run_test(size=(140, 45)) as pilot:
-        screen = await _mounted(pilot)
-        tab_id = screen._active_tab_id
-        main = screen.query_one(f"#scan-main-{tab_id}")
-
-        assert isinstance(main, ResizableRow)
-        columns = [child for child in main.panels if isinstance(child, ResizableColumn)]
-        assert len(columns) == 2
-        assert len(main.handles) == 1, "left ↔ right is the single vertical divider"
+        assert len(detail.handles) == 2
+        assert detail.display is False, "request/proof/response stay hidden until a finding is chosen"
+        assert detail.styles.height.value == 0
