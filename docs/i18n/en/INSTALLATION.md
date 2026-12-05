@@ -192,11 +192,7 @@ frames and for mojibake in Cyrillic.
 
 ### 3. A font that actually has the glyphs
 
-**Windows side** (for Windows Terminal): install **JetBrains Mono Nerd Font** or
-**Cascadia Code NF**, then select it in the terminal profile. Emoji glyphs
-(`▶ ✖ 💥 🧭`) are taken from **Segoe UI Emoji** as a fallback.
-
-**WSL side** (for Kitty):
+**WSL side (Kitty — the terminal we recommend):**
 
 ```bash
 sudo apt install -y unzip curl fonts-noto-color-emoji
@@ -205,7 +201,11 @@ curl -LO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBra
 unzip -o JetBrainsMono.zip && fc-cache -fv
 ```
 
-### 4. Kitty (optional — Windows Terminal also works)
+If you run a Windows terminal emulator (we do not recommend it — see step 4), install
+**JetBrains Mono Nerd Font** or **Cascadia Code NF** on the Windows side and select it in
+that terminal's profile. Emoji glyphs (`▶ ✖ 💥 🧭`) fall back to **Segoe UI Emoji**.
+
+### 4. Kitty — the reference terminal (recommended on every platform, including WSL)
 
 ```bash
 sudo apt install -y kitty
@@ -220,12 +220,20 @@ font_size 12.0
 symbol_map U+2500-U+257F JetBrainsMono Nerd Font
 # emoji
 symbol_map U+1F300-U+1FAFF Noto Color Emoji
-# WSLg smoother defaults
-sync_to_monitor no
-repaint_delay 8
+# latency: measured 15 ms -> 6.7 ms per 120x40 frame on WSLg
+input_delay 0.01
+repaint_delay 5
 ```
 
-Start it with `kitty pentool`, or from Windows: `wsl.exe -e kitty pentool`.
+Start it with `kitty pentool`, or from Windows:
+`wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
+
+> **Windows Terminal and classic Linux terminals (GNOME Terminal, xterm, konsole) are not
+> recommended.** They are older-generation terminals: box drawing, wide glyphs, true colour
+> and mouse input can render incorrectly, and they usually need manual tuning. The TUI is
+> tested and tuned on Kitty; other modern terminals (WezTerm, Alacritty, Ghostty, iTerm2)
+> are acceptable but secondary. On Windows the terminal emulator must still be Kitty — run
+> it inside WSL2, not through Windows Terminal.
 
 If some panel icons are missing in your font, switch the icon set in
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).
@@ -247,7 +255,7 @@ infocmp -1 | head -3    # TERM must be *-256color, not dumb
 | Wide frames, layout drifts | font lacks box-drawing glyphs | step 3 |
 | Icons as squares | no emoji / Nerd font | step 3, or `ascii` icon set |
 | TUI refuses to start | `TERM=dumb` | `export TERM=xterm-256color` |
-| No colours | 8-colour terminal | Windows Terminal or Kitty |
+| No colours | 8-colour terminal | use Kitty (true colour) |
 
 ## Development Installation
 

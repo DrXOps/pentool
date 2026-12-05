@@ -23,7 +23,7 @@
 
 **CI/CD (बिना TUI):** `pentool --url https://example.com --headless --output result.json` —
 किसी भी पाइपलाइन में एम्बेड करने लायक। देखें [CI/CD गाइड](../en/CI_CD.md)।
-> ⚠️ **एक आधुनिक टर्मिनल एमुलेटर का उपयोग करें।** Pentool का TUI [Textual](https://github.com/Textualize/textual) फ्रेमवर्क पर बना है और माउस सपोर्ट, ट्रू कलर और आधुनिक रेंडरिंग पर निर्भर करता है। लीगेसी टर्मिनल (जैसे Windows का `cmd.exe`) गलत दिखेंगे। सुझाव: **Windows Terminal**, **iTerm2** (macOS), **GNOME Terminal / Kitty / Alacritty / WezTerm** (Linux)। Windows पर, **WSL** के अंदर चलाने पर सबसे अच्छा अनुभव मिलता है।
+> ⚠️ **टर्मिनल: Kitty अनुशंसित है — Windows पर WSL के अंदर भी।** Windows Terminal और पुराने Linux टर्मिनल (GNOME Terminal, xterm, konsole) अनुशंसित नहीं हैं: ये पिछली पीढ़ी के टर्मिनल हैं, TUI गलत दिख सकता है और अक्सर मैन्युअल ट्यूनिंग चाहिए। अन्य आधुनिक टर्मिनल (WezTerm, Alacritty, Ghostty, iTerm2) द्वितीयक विकल्प हैं। विवरण: [Terminal requirements](../../../README.md#terminal-requirements)।
 
 ---
 

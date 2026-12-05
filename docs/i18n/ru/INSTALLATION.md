@@ -194,11 +194,7 @@ echo $LANG    # должно быть en_US.UTF-8, а не C и не POSIX
 
 ### 3. Шрифт, в котором есть нужные глифы
 
-**Сторона Windows** (для Windows Terminal): установите **JetBrains Mono Nerd
-Font** или **Cascadia Code NF** и выберите его в профиле терминала. Эмодзи
-(`▶ ✖ 💥 🧭`) берутся из **Segoe UI Emoji** как fallback.
-
-**Сторона WSL** (для Kitty):
+**Сторона WSL (Kitty — терминал, который мы рекомендуем):**
 
 ```bash
 sudo apt install -y unzip curl fonts-noto-color-emoji
@@ -207,7 +203,7 @@ curl -LO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBra
 unzip -o JetBrainsMono.zip && fc-cache -fv
 ```
 
-### 4. Kitty (необязательно — Windows Terminal тоже подходит)
+### 4. Kitty — основной терминал (рекомендуется на всех платформах, включая WSL)
 
 ```bash
 sudo apt install -y kitty
@@ -222,12 +218,21 @@ font_size 12.0
 symbol_map U+2500-U+257F JetBrainsMono Nerd Font
 # эмодзи
 symbol_map U+1F300-U+1FAFF Noto Color Emoji
-# более плавная отрисовка через WSLg
-sync_to_monitor no
-repaint_delay 8
+# задержки: замерено 15 мс -> 6.7 мс на кадр 120x40 в WSLg
+input_delay 0.01
+repaint_delay 5
 ```
 
-Запуск: `kitty pentool`, либо из Windows: `wsl.exe -e kitty pentool`.
+Запуск: `kitty pentool`, либо из Windows:
+`wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
+
+> **Windows Terminal и классические Linux-терминалы (GNOME Terminal, xterm, konsole)
+> не рекомендуются.** Это терминалы предыдущего поколения: рамки, широкие глифы,
+> true color и мышь в них могут отображаться неправильно, и обычно требуют ручной
+> настройки. TUI тестируется и настраивается на Kitty; другие современные терминалы
+> (WezTerm, Alacritty, Ghostty, iTerm2) допустимы, но второстепенны. На Windows
+> эмулятор терминала всё равно должен быть Kitty — запускайте его внутри WSL2, а не
+> через Windows Terminal.
 
 Если часть иконок панелей не рисуется — переключите набор в
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).
@@ -249,7 +254,7 @@ infocmp -1 | head -3    # TERM должен быть *-256color, не dumb
 | Рамки двойной ширины, вёрстка едет | в шрифте нет глифов рамок | шаг 3 |
 | Иконки квадратами | нет emoji/Nerd шрифта | шаг 3 или набор `ascii` |
 | TUI не стартует | `TERM=dumb` | `export TERM=xterm-256color` |
-| Нет цветов | 8-цветный терминал | Windows Terminal или Kitty |
+| Нет цветов | 8-цветный терминал | используйте Kitty (true color) |
 
 ## Установка для разработки
 
