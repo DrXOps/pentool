@@ -34,6 +34,8 @@ import sys
 import tempfile
 import threading
 
+from pentool.utils.custom_headers import get_headers
+
 logger = logging.getLogger(__name__)
 
 
@@ -69,6 +71,10 @@ class ProxyClient:
         self.intercept_enabled: bool = False
         self.scope: list[str] = []
         self.enforce_scope: bool = False
+        #: Custom request header of the active project; cached here because the
+        #: project may be switched while the daemon is not running. start()
+        #: pushes the cached (or then-current) value into the daemon.
+        self._custom_headers: dict[str, str] = {}
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -146,6 +152,14 @@ class ProxyClient:
                     self.set_scope(list(self._scope))
                 except Exception as _e:  # noqa: BLE001
                     logger.debug("client: could not push scope pref: %s", _e)
+            # The custom header must reach the daemon before start() returns:
+            # a --url seed starts sending immediately after this call.
+            try:
+                headers = self._custom_headers or get_headers()
+                self._custom_headers = dict(headers)
+                self._command({"cmd": "set_custom_headers", "headers": dict(headers)})
+            except Exception as _e:  # noqa: BLE001
+                logger.debug("client: could not push custom headers: %s", _e)
         except Exception:
             self.cleanup()
             raise
@@ -419,6 +433,19 @@ class ProxyClient:
     @scope.setter
     def scope(self, hosts: list[str]) -> None:
         self._scope = list(hosts)
+
+    def set_custom_headers(self, headers: dict[str, str] | None) -> None:
+        """Set the project's custom request header inside the daemon process.
+
+        Tolerates pre-start calls (no socket yet): the value is cached and
+        pushed again by start(), mirroring set_intercept().
+        """
+        self._custom_headers = dict(headers or {})
+        if self._cmd_sock is not None:
+            try:
+                self._command({"cmd": "set_custom_headers", "headers": dict(self._custom_headers)})
+            except Exception:  # noqa: BLE001
+                logger.debug("client: set_custom_headers command failed", exc_info=True)
 
     def set_enforce_scope(self, enabled: bool) -> None:
         # Update the local mirror immediately (TUI re-reads it to sync the

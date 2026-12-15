@@ -1,6 +1,6 @@
 """ModuleScreen — the base every module screen shares.
 
-Why: the audit (docs/audit/2026-11-21-tui-report.md, E2/D10) found eight screens inheriting
+Why: the audit (history: develop/DONE.md) found eight screens inheriting
 different mixin sets, so each cross-cutting duty was re-implemented on the spot — six
 copies of the header refresh, six `if/elif` chains for header actions, two incompatible
 `reload_from_project` implementations, eleven screens reaching into `App`'s private
@@ -73,6 +73,16 @@ class ModuleScreen(AppMixin, NotifyMixin, Widget):
 
     #: Redraw the header after a mapped action ran.
     refresh_after_action: bool = True
+
+    async def wait_until_ready(self) -> None:
+        """Called after mount, **before the screen is shown** (hidden mount).
+
+        Screens that assemble their first visible content over deferred frames
+        override this to await that work, so the user never sees a half-built
+        first frame. The default is a no-op: most screens compose everything
+        statically.
+        """
+        return None
 
     @on(ContentPanel.FormatToggleRequested)
     def on_panel_format_requested(self, event: ContentPanel.FormatToggleRequested) -> None:

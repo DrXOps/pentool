@@ -48,6 +48,7 @@ async def test_the_button_fills_the_input_it_names(clipboard) -> None:
         assert button.id == "paste-target-input"
 
         await pilot.click(button)
+        await app.workers.wait_for_complete()
         await pilot.pause()
 
         assert app.query_one("#target-input", Input).value == "PASTED-KEY"
@@ -62,6 +63,7 @@ async def test_pasting_appends_to_what_is_already_typed(clipboard) -> None:
         field.value = "X-"
 
         await pilot.click(app.query_one(PasteButton))
+        await app.workers.wait_for_complete()
         await pilot.pause()
 
         assert field.value == "X-PASTED-KEY"
@@ -76,6 +78,7 @@ async def test_an_empty_clipboard_warns_and_leaves_the_field(clipboard) -> None:
         field = app.query_one("#target-input", Input)
 
         await pilot.click(app.query_one(PasteButton))
+        await app.workers.wait_for_complete()
         await pilot.pause()
 
         assert field.value == "", "пустой буфер не должен менять поле"

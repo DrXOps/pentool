@@ -213,6 +213,9 @@ async def _tech_detect_and_cache(host: str, app) -> None:
 
     url = f"https://{host}/" if "://" not in host else host
 
+    from pentool.utils.rate_limit import wait_for_slot
+
+    await wait_for_slot(url)
     profile = await run_fingerprint(url, get_shared_http_client(follow_redirects=True))
 
     # 3. Fallback: fetch the page with Lightpanda and run the local heuristics.

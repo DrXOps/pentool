@@ -65,6 +65,16 @@ class ProxyDaemon:
         from pentool.modules.proxy import ProxyServer
 
         self._loop = asyncio.get_running_loop()
+        # The daemon sends target requests itself (forwarding), so it needs the
+        # active project's custom header too. ProxyClient also pushes it over
+        # the command socket; loading it here covers a daemon started without
+        # that push and keeps the header correct right after a project switch.
+        try:
+            from pentool.services.custom_header import load_and_apply
+
+            await load_and_apply(self._db_path)
+        except Exception:
+            logger.warning("proxy-daemon: custom header not loaded", exc_info=True)
         self._proxy = ProxyServer(
             host=self._host,
             port=self._port,
@@ -290,6 +300,14 @@ class ProxyDaemon:
             return {"ok": True}
         if name == "set_scope":
             self._proxy.set_scope(cmd.get("hosts") or [])
+            return {"ok": True}
+        if name == "set_custom_headers":
+            headers = cmd.get("headers") or {}
+            if not isinstance(headers, dict):
+                return {"ok": False, "error": "headers must be an object"}
+            from pentool.utils.custom_headers import set_headers
+
+            set_headers(headers)
             return {"ok": True}
         if name == "is_in_scope":
             host = cmd.get("host", "")

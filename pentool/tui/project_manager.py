@@ -487,6 +487,12 @@ class ProjectManager:
             logger.info("switch: storage switched")
             logger.info("_do_switch: storage switched to %s", path)
 
+        # 2b. The custom request header is project-scoped: replace the active one
+        # before any screen or the proxy can send a request to the new project.
+        await self._app.load_custom_header()
+        # Same for the per-host request limit (Scanner/Intruder/Recon/Spider).
+        await self._app.load_host_limit()
+
         # 3. Clear in-memory proxy requests for a new project
         if is_new:
             screen = self._app.module_screen("proxy")

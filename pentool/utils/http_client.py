@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 import aiohttp
 
+from pentool.utils.custom_headers import get_headers as _get_custom_headers
 from pentool.utils.parser import ParsedRequest, ParsedResponse
 
 logger = logging.getLogger(__name__)
@@ -106,26 +107,41 @@ class HTTPClient:
         verify_ssl: bool = False,
         on_request_sent: RequestCallback | None = None,
         extra_headers: dict | None = None,
-        scan_marker_name: str | None = None,
-        scan_marker_value: str | None = None,
-        scan_marker_enabled: bool = False,
     ) -> None:
         self._proxy_url = proxy_url
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._follow_redirects = follow_redirects
         self._verify_ssl = verify_ssl
         self._on_request_sent = on_request_sent
-        # scan_marker injected from outside (Config layer) — no direct import of core.config
-        if extra_headers is None and scan_marker_enabled and scan_marker_name and scan_marker_value:
-            extra_headers = {scan_marker_name: scan_marker_value}
-            logger.debug("HTTPClient: scan_marker injected: %s: %s", scan_marker_name, scan_marker_value)
+        # Caller-supplied headers (auth/session and similar). The active project's
+        # custom request header is not stored here: it is merged in send(), so a
+        # client created before the project switch (or before Save) still sends
+        # the current header without being rebuilt.
         self._extra_headers = extra_headers or {}
         self._session: aiohttp.ClientSession | None = None
         self._dns_override_enabled: bool = False  # set True to use _OverrideResolver
+        #: Whether the current session was built with `_OverrideResolver`.
+        self._session_uses_override: bool = False
+
+    def _wants_dns_override(self) -> bool:
+        """True when this client should resolve through the override table.
+
+        The override table itself is the switch: Recon registers real IPs with
+        `set_dns_override()` and its "DNS bypass" button clears them, so a
+        client created before the registration (or still open from an earlier
+        request) must pick the resolver up. `enable_dns_override()` stays for
+        callers that want the behaviour without any entry registered.
+        """
+        return bool(self._dns_override_enabled or get_dns_overrides())
 
     async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            if self._dns_override_enabled:
+        want_override = self._wants_dns_override()
+        if self._session is not None and (self._session.closed or self._session_uses_override != want_override):
+            if not self._session.closed:
+                await self._session.close()
+            self._session = None
+        if self._session is None:
+            if want_override:
                 resolver = _OverrideResolver()
                 connector = aiohttp.TCPConnector(ssl=self._verify_ssl, resolver=resolver)
             else:
@@ -134,6 +150,7 @@ class HTTPClient:
                 connector=connector,
                 timeout=self._timeout,
             )
+            self._session_uses_override = want_override
         return self._session
 
     async def send(self, request: ParsedRequest) -> ParsedResponse:
@@ -160,6 +177,14 @@ class HTTPClient:
         # Inject extra headers (e.g., scan markers passed from scanner layer)
         if self._extra_headers:
             send_headers.update(self._extra_headers)
+        # The open project's custom header goes on every request, overriding a
+        # same-named header from the request or from extra_headers. An explicit
+        # extra_headers dict used to suppress it in the constructor; the merge
+        # now happens at send time so auth headers and the custom header cannot
+        # exclude each other.
+        custom_headers = _get_custom_headers()
+        if custom_headers:
+            send_headers.update(custom_headers)
 
         body_data = request.body.encode("utf-8") if request.body else None
         kwargs: dict = {
@@ -209,10 +234,8 @@ class HTTPClient:
         """
         if enabled != self._dns_override_enabled:
             self._dns_override_enabled = enabled
-            # Force session recreation
-            if self._session and not self._session.closed:
-                self._session._connector._resolver = None  # type: ignore[attr-defined]
-            self._session = None
+            # The next request rebuilds the session: `_get_session` compares the
+            # session's resolver mode with `_wants_dns_override()` and replaces it.
             logger.debug("HTTPClient: DNS override %s", "enabled" if enabled else "disabled")
 
     async def close(self) -> None:
@@ -266,7 +289,4 @@ def get_shared_http_client(
         timeout=cfg.request_timeout,
         follow_redirects=follow_redirects,
         extra_headers=extra_headers,
-        scan_marker_name=getattr(cfg, "scan_marker_name", None),
-        scan_marker_value=getattr(cfg, "scan_marker_value", None),
-        scan_marker_enabled=getattr(cfg, "scan_marker_enabled", False),
     )

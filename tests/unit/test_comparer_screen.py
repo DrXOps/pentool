@@ -198,6 +198,7 @@ class TestComparerCopyPaste:
         async with app.run_test() as pilot:
             await pilot.pause()
             await pilot.click("#cmp-left-panel #cp-btn-paste")
+            await app.workers.wait_for_complete()
             await pilot.pause()
             area = _left_panel(app).content_widget
             assert isinstance(area, TextArea)
@@ -210,6 +211,7 @@ class TestComparerCopyPaste:
         async with app.run_test() as pilot:
             await pilot.pause()
             await pilot.click("#cmp-right-panel #cp-btn-paste")
+            await app.workers.wait_for_complete()
             await pilot.pause()
             area = _right_panel(app).content_widget
             assert isinstance(area, TextArea)

@@ -241,18 +241,22 @@ class LazyScreenManager:
                 keep_alive=self._keep_alive | frozenset(self._recent[: self._keep_recent]) | busy,
             )
             if plan.to_mount:
-                # Stop the outgoing screen *now*, not when it is unmounted a second later:
-                # its live widgets (the Dashboard's chart timers, the Proxy table) keep
-                # painting over the incoming screen while the mount runs, which is the
-                # "part of the dashboard hangs over Proxy for a few seconds" report.
-                # Hiding keeps the last painted frame on screen, so there is no blank flash.
-                for other in self._host.mounted_modules():
-                    if other != module_id:
-                        self._host.hide_module(other)
+                # Keep the outgoing screen on screen while the incoming one is
+                # being assembled (hidden). It used to be hidden BEFORE the
+                # mount: any frame-deferred work in the new screen (Intruder's
+                # tab body, a restored tab) then happened while nothing was
+                # visible, so the user saw a blank content area for several
+                # frames. The old screen's live widgets cannot paint over the
+                # incoming one because the new screen is still hidden; it is
+                # hidden right before `show_module` — in the same tick, so the
+                # compositor never paints the gap.
                 screen = await self._host.mount_module(module_id, self._registry(module_id))  # type: ignore[arg-type]
                 self._mounted.add(module_id)
                 logger.debug("screens: mounted %s", module_id)
                 await self._replay_reload(module_id, screen)
+                for other in self._host.mounted_modules():
+                    if other != module_id:
+                        self._host.hide_module(other)
             self._host.show_module(module_id)
             # Unmount *after* the new screen is visible: taking the current screen
             # away first would leave the switcher pointing at a child that no

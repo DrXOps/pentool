@@ -25,12 +25,21 @@ def scan() -> None:
 @click.option("--output", "output", default=None, help="Save findings to file (json/csv/html).")
 @click.option("--concurrency", default=5, show_default=True, help="Number of parallel threads.")
 @click.option("--delay", default=0.0, show_default=True, help="Delay between requests (seconds).")
+@click.option(
+    "--max-rps",
+    "max_rps",
+    default=0.0,
+    type=float,
+    show_default=True,
+    help="Maximum requests per second for the whole scan (0 = unlimited).",
+)
 def scan_active(
     urls: tuple[str, ...],
     check_names: str | None,
     output: str | None,
     concurrency: int,
     delay: float,
+    max_rps: float,
 ) -> None:
     """Run an active scan on one or more target URLs."""
     names = [c.strip() for c in check_names.split(",")] if check_names else None
@@ -41,6 +50,7 @@ def scan_active(
         output=output,
         concurrency=concurrency,
         delay=delay,
+        max_rps=max_rps,
     )
     sys_exit = runner.run()
     raise SystemExit(sys_exit)

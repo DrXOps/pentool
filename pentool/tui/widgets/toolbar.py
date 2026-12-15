@@ -28,11 +28,12 @@ from pathlib import Path
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal
-from textual.widgets import Label, ProgressBar, Static
+from textual.widgets import Label, Static
 
 # Re-exported on purpose: `from pentool.tui.widgets.toolbar import Toolbar, ToolbarButton`
 # is the established import in tests and a few widgets, so dropping it here would break
 # callers that never cared which module owns the class.
+from pentool.tui.widgets.gauge import GaugeBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton  # noqa: F401
 
 _CSS = (Path(__file__).parent / "toolbar.tcss").read_text(encoding="utf-8")
@@ -107,9 +108,9 @@ class Toolbar(Horizontal):
         return items
 
     @staticmethod
-    def progress(id: str = "progress", total: int = 100, **kw) -> ProgressBar:
-        """Progress bar with presets."""
-        return ProgressBar(total=total, show_percentage=False, id=id, **kw)
+    def progress(id: str = "progress", total: int = 100, **kw) -> GaugeBar:
+        """Progress gauge with the shared look (the dashboard CPU scale)."""
+        return GaugeBar(total=total, id=id, **kw)
 
     @staticmethod
     def counter(id: str = "counter", initial: str = "0 req") -> Label:

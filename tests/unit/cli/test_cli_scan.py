@@ -90,3 +90,38 @@ def test_scan_report_with_findings(tmp_path):
         r = CliRunner().invoke(scan, ["report", "--output", str(out), "--format", "json"])
     assert r.exit_code == 0
     assert "Report saved" in r.output
+
+
+# ── active: request rate cap ─────────────────────────────────────────────────
+
+
+def test_scan_active_offers_max_rps_option():
+    r = CliRunner().invoke(scan, ["active", "--help"])
+    assert r.exit_code == 0
+    assert "--max-rps" in r.output
+
+
+def test_scan_active_passes_max_rps_to_the_runner():
+    """--max-rps must reach ScanRunner, otherwise the CLI flag is cosmetic."""
+    captured: dict = {}
+
+    class FakeRunner:
+        def __init__(self, urls, **kwargs):
+            captured["urls"] = urls
+            captured.update(kwargs)
+
+        def run(self):
+            return 0
+
+    with patch("pentool.cli.scan.ScanRunner", FakeRunner):
+        r = CliRunner().invoke(scan, ["active", "--url", "https://example.com", "--max-rps", "4.5"])
+    assert r.exit_code == 0, r.output
+    assert captured.get("max_rps") == 4.5
+
+
+def test_headless_entry_point_has_max_rps_flag():
+    from pentool.cli.main import cli
+
+    r = CliRunner().invoke(cli, ["--help"])
+    assert r.exit_code == 0
+    assert "--max-rps" in r.output

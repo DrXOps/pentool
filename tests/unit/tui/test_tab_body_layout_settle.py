@@ -79,3 +79,89 @@ def test_missing_body_is_not_an_error() -> None:
 
     screen.query_one = _raise  # type: ignore[method-assign]
     screen._settle_tab_body("gone")  # must not raise
+
+
+class _Size:
+    def __init__(self, width: int, height: int) -> None:
+        self.width = width
+        self.height = height
+
+
+class _GeometryBody(_Body):
+    """A body that reports the Textual region (0×0 while its pane is hidden)."""
+
+    def __init__(self, region: _Size) -> None:
+        super().__init__([])
+        self.region = region
+
+
+def test_zero_sized_body_is_deferred_until_layout_gives_it_a_size() -> None:
+    """Refreshing at 0×0 is a no-op; the settle must wait for a real region."""
+    body = _GeometryBody(_Size(0, 0))
+    screen = _fake_screen(IntruderScreen, body)
+    scheduled: list[tuple] = []
+    screen.call_after_refresh = lambda *a, **k: scheduled.append(a)  # type: ignore[attr-defined]
+
+    screen._settle_tab_body("intruder-tab-1")
+
+    assert body.refreshed is None, "a 0×0 body must not be 'settled' into the void"
+    assert scheduled and scheduled[0][0] == screen._settle_tab_body
+    assert scheduled[0][2] == 3, "the retry must reduce the attempt budget"
+
+    # The next frame gives the body a size: now the pass actually runs.
+    body.region = _Size(80, 20)
+    screen._settle_tab_body("intruder-tab-1", scheduled[0][2])
+    assert body.refreshed is True
+
+
+def test_proxy_zero_sized_body_is_deferred_too() -> None:
+    body = _GeometryBody(_Size(0, 0))
+    screen = _fake_screen(ProxyScreen, body)
+    scheduled: list[tuple] = []
+    screen.call_after_refresh = lambda *a, **k: scheduled.append(a)  # type: ignore[attr-defined]
+
+    screen._settle_tab_body("tab-http-history")
+
+    assert body.refreshed is None
+    assert scheduled and scheduled[0][2] == 3
+
+
+def test_layout_settle_marks_a_zero_sized_screen_without_arming_table_dimensions() -> None:
+    """At 0×0 the pass marks the tree but must not arm a table flag that is
+    consumed by a layout that cannot paint anything yet."""
+    from pentool.tui.app import PentoolApp
+
+    app = object.__new__(PentoolApp)
+
+    class _Table:
+        def __init__(self) -> None:
+            self._require_update_dimensions = False
+            self.refreshed = False
+
+        def refresh(self, layout: bool = False) -> None:
+            self.refreshed = True
+
+    table = _Table()
+
+    class _Screen:
+        region = _Size(0, 0)
+
+        def __init__(self) -> None:
+            self.refreshed = False
+            self.children = []
+            self.widgets = [table]
+
+        def refresh(self, layout: bool = False) -> None:
+            self.refreshed = True
+
+        def query(self, _selector: str):
+            return self.widgets
+
+    screen = _Screen()
+    PentoolApp._settle_layout(app, screen)
+    assert screen.refreshed is True, "the screen itself is marked for layout"
+    assert table._require_update_dimensions is False, "not armed at 0×0"
+
+    screen.region = _Size(156, 35)
+    PentoolApp._settle_layout(app, screen)
+    assert table._require_update_dimensions is True, "armed once the screen has a size"

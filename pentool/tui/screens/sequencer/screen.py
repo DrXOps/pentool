@@ -20,6 +20,7 @@ from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.action_row import action_buttons, action_of
 from pentool.tui.widgets.content_panel import ContentPanel
+from pentool.tui.widgets.gauge import hbar
 from pentool.tui.widgets.resizable import ResizableColumn, ResizableRow
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
@@ -472,8 +473,6 @@ class SequencerScreen(ContentClipboardMixin, ModuleScreen):
             bits = report.effective_bits
             max_bits = 256.0
             width = 48
-            filled = int((bits / max_bits) * width)
-            filled = max(0, min(width, filled))
 
             if bits < 32:
                 color = "bold red"
@@ -484,7 +483,7 @@ class SequencerScreen(ContentClipboardMixin, ModuleScreen):
             else:
                 color = "bold green"
 
-            bar = "█" * filled + "░" * (width - filled)
+            bar = hbar(bits, max_bits, width)
             self.query_one("#seq-gauge", Static).update(f"[{color}]{bar}[/{color}] [{color}]{bits:.0f} bits[/{color}]")
             assessment = report.assessment
             a_color = (

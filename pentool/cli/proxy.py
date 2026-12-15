@@ -71,6 +71,15 @@ def proxy_start(
     except Exception as exc:
         click.echo(f"Warning: could not init database: {exc}", err=True)
 
+    # Forwarded traffic is sent by this process too: pick up the project's
+    # custom request header before the server starts accepting connections.
+    try:
+        from pentool.services.custom_header import load_and_apply
+
+        asyncio.run(load_and_apply(_db_path, config=cfg))
+    except Exception:
+        logger.warning("proxy: custom header not loaded", exc_info=True)
+
     try:
         asyncio.run(server.serve_forever())
     except KeyboardInterrupt:

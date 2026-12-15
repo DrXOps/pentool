@@ -285,6 +285,7 @@ def test_recon_findings_are_batched_for_the_dashboard_feed() -> None:
 
     app.mark_screen_stale = lambda _module: None  # type: ignore[method-assign]
     app.require_module_screen = lambda _module: _Dashboard()  # type: ignore[method-assign]
+    app._target_refresh_timer = None
     app.set_timer = lambda delay, callback: (  # type: ignore[method-assign]
         timers.append((delay, callback)),
         object(),
@@ -296,7 +297,9 @@ def test_recon_findings_are_batched_for_the_dashboard_feed() -> None:
         app._on_bus_recon_discovered(event)
 
     assert lines == [], "the feed must not be written per endpoint"
-    assert len(timers) == 1, "one flush per window"
+    feed_timers = [entry for entry in timers if entry[1] == app._flush_recon_feed]
+    assert len(feed_timers) == 1, "one feed flush per window"
+    assert len(timers) == 2, "feed flush + one Target tree repaint for the whole burst"
 
     app._flush_recon_feed()
 

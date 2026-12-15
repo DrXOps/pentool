@@ -146,7 +146,7 @@ class DnsResolver:
         result = await self._resolve_aiodns(host)
         if result is not None:
             return result
-        return self._resolve_stdlib(host)
+        return await self._resolve_stdlib(host)
 
     async def _resolve_aiodns(self, host: str) -> DnsResult | None:
         """Resolve via aiodns (PRO). Returns None if aiodns unavailable."""
@@ -210,24 +210,43 @@ class DnsResolver:
         # aiodns returned nothing — try stdlib
         return None
 
-    def _resolve_stdlib(self, host: str) -> DnsResult:
-        """Fallback via stdlib socket.getaddrinfo — A/AAAA only, no CNAME/MX."""
+    async def _resolve_stdlib(self, host: str) -> DnsResult:
+        """Fallback via stdlib socket.getaddrinfo — A/AAAA only, no CNAME/MX.
+
+        ``getaddrinfo`` is blocking: on a slow or unreachable resolver one
+        lookup takes seconds (measured ~2.3 s per NXDOMAIN in the wild). It
+        used to run straight on the event loop, so the Recon DNS brute-force
+        froze the whole TUI for minutes — every mouse click and key press
+        queued behind it. It runs in a worker thread now, bounded by
+        ``self.timeout``; the event loop keeps painting and reacts to Stop.
+        """
         result = DnsResult(host=host)
         try:
-            raw = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-            seen: set[str] = set()
-            for family, _, _, _, sockaddr in raw:
-                ip = sockaddr[0]
-                if ip in seen:
-                    continue
-                seen.add(ip)
-                type_ = "A" if family == socket.AF_INET else "AAAA"
-                result.a_records.append(
-                    DnsRecord(host=host, type_=type_, value=ip)
-                ) if type_ == "A" else result.aaaa_records.append(DnsRecord(host=host, type_=type_, value=ip))
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(socket.getaddrinfo, host, None, socket.AF_UNSPEC, socket.SOCK_STREAM),
+                timeout=self.timeout,
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            result.error = f"timeout after {self.timeout:g}s"
+            logger.debug("stdlib resolve for %s: %s", host, result.error)
+            return result
         except socket.gaierror as exc:
             result.error = str(exc)
             logger.debug("stdlib resolve for %s: %s", host, exc)
+            return result
+
+        seen: set[str] = set()
+        for family, _, _, _, sockaddr in raw:
+            ip = sockaddr[0]
+            if ip in seen:
+                continue
+            seen.add(ip)
+            type_ = "A" if family == socket.AF_INET else "AAAA"
+            record = DnsRecord(host=host, type_=type_, value=ip)
+            if type_ == "A":
+                result.a_records.append(record)
+            else:
+                result.aaaa_records.append(record)
         return result
 
 

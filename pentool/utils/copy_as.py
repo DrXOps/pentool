@@ -420,27 +420,52 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
+def _paste_via_tkinter() -> str | None:
+    """Read the clipboard through Tk, without spawning a process.
+
+    Tk is the fastest reader in this project's environments (60-150 ms measured
+    on WSLg, where the X11 clipboard *is* the Windows clipboard), while a
+    PowerShell start costs ~4 s there (measured 2026-12-15). Returns None when
+    Tk is missing, there is no display, or the clipboard holds no text — the
+    caller then tries the next backend.
+    """
+    root = None
+    try:
+        import tkinter as _tk
+
+        root = _tk.Tk()
+        root.withdraw()
+        text = root.clipboard_get()
+        if text and text.strip():
+            logger.debug("paste_from_clipboard: tkinter OK")
+            return text
+        logger.debug("paste_from_clipboard: tkinter returned empty")
+    except Exception as exc:  # noqa: BLE001 - no Tk, no display, empty clipboard
+        logger.debug("paste_from_clipboard: tkinter error: %s", exc)
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception as exc:  # noqa: BLE001 - teardown must not mask the result
+                logger.debug("paste_from_clipboard: tkinter destroy error: %s", exc)
+    return None
+
+
 def paste_from_clipboard() -> str | None:
-    """Read from clipboard via (WSL PowerShell → tkinter → xclip/xsel → GTK → wl-paste → pyperclip)."""
+    """Read the clipboard: Tk → WSL PowerShell → xclip/xsel/GTK → wl-paste → pyperclip.
+
+    Blocking: a backend may spawn a process and the Windows PowerShell in WSL
+    takes seconds to start, so UI code calls this off the event loop
+    (``asyncio.to_thread``) — see ``pentool/tui/mixins/clipboard_paste.py``.
+    """
+    text_from_tk = _paste_via_tkinter()
+    if text_from_tk:
+        return text_from_tk
 
     if _is_wsl():
         text_from_windows = _paste_via_wsl()
         if text_from_windows:
             return text_from_windows
-
-    # tkinter — works without external binaries
-    try:
-        import tkinter as _tk
-
-        r = _tk.Tk()
-        r.withdraw()
-        text = r.clipboard_get()
-        r.destroy()
-        if text and text.strip():
-            logger.debug("paste_from_clipboard: tkinter OK")
-            return text
-    except Exception as exc:
-        logger.debug("paste_from_clipboard: tkinter error: %s", exc)
 
     have_display = _x11_display_ok()
     logger.debug("paste_from_clipboard: DISPLAY=%s", have_display)

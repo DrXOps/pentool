@@ -1,8 +1,9 @@
 """Live dashboard widgets.
 
 Currently a single live widget on the Dashboard: ``ResourceMonitor`` (CPU/RAM
-thermometers). Renderable helpers ``_hbar`` / ``_color_by_percent`` are shared
-with it.
+thermometers). The scale is drawn by the shared gauge module
+(``pentool.tui.widgets.gauge``) — the same one the module progress bars use;
+``_hbar`` / ``_color_by_percent`` remain as names for this module's tests.
 
 Note: the original module also defined an unwired ``LiveDashboardTab`` container
 plus TrafficSparkline / BubbleChart / ScanSpeedometer / HeatmapWidget / EventFeed
@@ -21,26 +22,15 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from pentool.core.logging import get_logger
+from pentool.tui.widgets.gauge import color_by_percent as _color_by_percent  # noqa: F401 - re-export for tests
+from pentool.tui.widgets.gauge import gauge_markup
+from pentool.tui.widgets.gauge import hbar as _hbar  # noqa: F401 - re-export for tests
 
 logger = get_logger(__name__)
 
 # ── Helper functions ───────────────────────────────────────────────────────
-
-
-def _hbar(value: float, max_val: float = 100.0, width: int = 20) -> str:
-    """Horizontal progress bar."""
-    ratio = min(1.0, max(0.0, value / (max_val or 1.0)))
-    filled = int(ratio * width)
-    return "█" * filled + "░" * (width - filled)
-
-
-def _color_by_percent(pct: float) -> str:
-    """Color by percentage: green → yellow → red."""
-    if pct < 50:
-        return "green"
-    elif pct < 80:
-        return "yellow"
-    return "red"
+# `_hbar` / `_color_by_percent` are the shared gauge implementation imported
+# above; the names stay so existing imports keep working.
 
 
 # ── Resource Monitor ───────────────────────────────────────────────────────
@@ -94,14 +84,11 @@ class ResourceMonitor(Widget):
             mem = psutil.virtual_memory()
             ram = mem.percent
 
-            cpu_color = _color_by_percent(cpu)
-            ram_color = _color_by_percent(ram)
-            cpu_bar = _hbar(cpu, 100, 18)
-            ram_bar = _hbar(ram, 100, 18)
-
             blink = "" if cpu < 90 else " [bold red]![/bold red]"
-            cpu_line = f"CPU [{cpu_color}]{cpu_bar}[/{cpu_color}] [bold]{cpu:.0f}%[/bold]{blink}"
-            ram_line = f"RAM [{ram_color}]{ram_bar}[/{ram_color}] [bold]{ram:.0f}%[/bold]"
+            # Same renderer as the module progress gauges: one row here, the
+            # dashboard reference the taller module gauges are measured against.
+            cpu_line = gauge_markup(cpu, 100, 18, label="CPU") + blink
+            ram_line = gauge_markup(ram, 100, 18, label="RAM")
 
             self.query_one("#res-cpu", Static).update(cpu_line)
             self.query_one("#res-ram", Static).update(ram_line)

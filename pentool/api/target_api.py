@@ -23,6 +23,15 @@ class TargetAPI(ExportableAPI):
     def __init__(self, db_path: str = "") -> None:
         self._db_path = db_path
         self._sitemap = SiteMap(db_path=db_path)
+        #: True once `load()` has read this project's map. The shared instance
+        #: is the live map: reloading from the DB would drop nodes added since
+        #: the last flush (Recon/proxy write straight into memory).
+        self._loaded_from_db = False
+
+    @property
+    def is_loaded(self) -> bool:
+        """The site map of this project has been read (or started empty)."""
+        return self._loaded_from_db
 
     @property
     def sitemap(self) -> SiteMap:
@@ -31,6 +40,7 @@ class TargetAPI(ExportableAPI):
 
     async def load(self) -> None:
         await self._sitemap.load()
+        self._loaded_from_db = True
 
     async def save(self) -> None:
         await self._sitemap.save()

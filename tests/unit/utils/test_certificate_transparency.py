@@ -16,6 +16,11 @@ import pytest
 from pentool.utils import certificate_transparency as ct
 
 
+async def _no_throttle() -> None:
+    """The throttle now awaits `asyncio.sleep`; tests do not wait."""
+    return None
+
+
 @pytest.fixture(autouse=True)
 def _stub_fallback(monkeypatch):
     """Every test stubs the fallback source: unit tests must not touch the network."""
@@ -48,7 +53,7 @@ async def test_timeout_is_retried_and_the_lookup_succeeds(monkeypatch) -> None:
 
     monkeypatch.setattr(client, "_fetch", fake_fetch)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -66,7 +71,7 @@ async def test_every_timeout_ends_with_a_named_error(monkeypatch) -> None:
 
     monkeypatch.setattr(client, "_fetch", always_timeout)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -85,7 +90,7 @@ async def test_client_error_with_empty_message_still_names_its_type(monkeypatch)
 
     monkeypatch.setattr(client, "_fetch", bare_client_error)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -129,7 +134,7 @@ async def test_a_busy_crt_sh_is_retried_and_the_lookup_succeeds(monkeypatch, sta
 
     monkeypatch.setattr(client, "_fetch", fetch)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -147,7 +152,7 @@ async def test_a_busy_crt_sh_reports_the_status_after_the_last_attempt(monkeypat
 
     monkeypatch.setattr(client, "_fetch", always_busy)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -167,7 +172,7 @@ async def test_a_hard_status_is_not_retried(monkeypatch) -> None:
 
     monkeypatch.setattr(client, "_fetch", forbidden)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -192,7 +197,7 @@ async def test_a_busy_crt_sh_falls_back_to_certspotter(monkeypatch) -> None:
     monkeypatch.setattr(client, "_fetch", always_busy)
     monkeypatch.setattr(client, "_fetch_certspotter", fallback)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -213,7 +218,7 @@ async def test_the_fallback_is_used_when_crt_sh_answers_empty(monkeypatch) -> No
     monkeypatch.setattr(client, "_fetch", empty_rows)
     monkeypatch.setattr(client, "_fetch_certspotter", fallback)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 
@@ -233,7 +238,7 @@ async def test_both_sources_empty_says_so(monkeypatch) -> None:
     monkeypatch.setattr(client, "_fetch", empty_rows)
     monkeypatch.setattr(client, "_fetch_certspotter", empty)
     monkeypatch.setattr(ct.asyncio, "sleep", _no_sleep)
-    monkeypatch.setattr(client, "_throttle", lambda: None)
+    monkeypatch.setattr(client, "_throttle", _no_throttle)
 
     result = await client.get_subdomains_detailed("example.com")
 

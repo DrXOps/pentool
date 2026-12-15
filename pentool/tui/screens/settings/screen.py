@@ -14,6 +14,10 @@ from textual.widgets import Button, Input, Static, Switch, TabbedContent, TabPan
 
 from pentool.core.error_guard import err
 from pentool.core.logging import get_logger
+from pentool.services.custom_header import CustomHeader
+from pentool.services.custom_header import read as read_custom_header
+from pentool.services.custom_header import save as save_custom_header
+from pentool.services.custom_header import validate as validate_custom_header
 from pentool.tui.markup import esc
 from pentool.tui.mixins.clipboard_paste import ClipboardPasteMixin
 from pentool.tui.screens.module_screen import ModuleScreen
@@ -133,10 +137,32 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     yield from render_rows(NETWORK.fields[6:9], settings_cfg)
                     yield Static("─" * 40, classes="license-sep")
                     yield Static("Intruder payload prefix", classes="section-title")
-                    yield from render_rows(NETWORK.fields[9:], settings_cfg)
+                    yield from render_rows(NETWORK.fields[9:11], settings_cfg)
                     yield Static(
                         "When enabled, the prefix is prepended to the processed payload value\n"
                         "and highlighted in the response, with the view jumping to it.",
+                        classes="settings-hint",
+                    )
+                    yield Static("─" * 40, classes="license-sep")
+                    yield Static("Per-host request limit", classes="section-title")
+                    # Project-scoped (project_settings), not a config.yaml key: the
+                    # widgets are composed here and saved by `_save_host_limit_from_fields`.
+                    with Horizontal(classes="row"):
+                        yield Static("Limit requests:", classes="row-label")
+                        yield Checkbox(
+                            "Limit requests per second to each host (project-wide)",
+                            value=False,
+                            id="set-host-rps-enabled",
+                        )
+                    with Horizontal(classes="row"):
+                        yield Static("Max req/s per host:", classes="row-label")
+                        yield Input(placeholder="e.g. 5 or 0.5", id="set-host-rps", compact=True)
+                    yield Static(
+                        "Caps requests per second to each host for this project across\n"
+                        "Scanner, Intruder, Recon and Spider. Manual Repeater sends and\n"
+                        "proxied traffic are not limited. Leave the rate empty or the\n"
+                        "limit off for unlimited scanning. The Scanner tab's own Max req/s\n"
+                        "caps a single run on top of this and cannot raise it.",
                         classes="settings-hint",
                     )
                     yield ToolbarButton("Save", "settings-save-network")
@@ -251,6 +277,157 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     def on_mount(self) -> None:
         self._load_current_config()
         self._refresh_license_ui()
+        # The custom request header and the per-host request limit are
+        # project-scoped (not global config keys): the config prefill above only
+        # knows the legacy global marker value, so the project's own stored values
+        # are applied right after it.
+        self.run_worker(
+            self._load_project_scoped_settings(),
+            exclusive=False,
+            thread=False,
+            group="settings-custom-header",
+        )
+
+    async def _load_project_scoped_settings(self, db_path: str | None = None) -> None:
+        """Fill the project-scoped fields (custom header + per-host limit)."""
+        await self._load_custom_header_fields(db_path)
+        await self._load_host_limit_fields(db_path)
+
+    async def _load_host_limit_fields(self, db_path: str | None = None) -> None:
+        """Mirror the project's per-host request limit into its two widgets."""
+        try:
+            from pentool.services.host_limit import read as read_host_limit
+
+            limit = await read_host_limit(db_path or self._get_db_path())
+        except Exception:
+            logger.warning("settings: host request limit not read", exc_info=True)
+            return
+        try:
+            self.query_one("#set-host-rps-enabled", Checkbox).value = limit.enabled
+            rate = f"{limit.requests_per_second:g}" if limit.requests_per_second > 0 else ""
+            self.query_one("#set-host-rps", Input).value = rate
+        except NoMatches as exc:
+            logger.debug("settings: host request limit widgets not mounted: %s", exc)
+
+    async def _save_host_limit_async(self, db_path: str, limit) -> None:
+        from pentool.services.host_limit import save as save_host_limit
+
+        try:
+            await save_host_limit(db_path, limit)
+            self.notify_user("Per-host request limit saved for this project", timeout=2)
+        except Exception as exc:
+            logger.warning("settings: host request limit not saved", exc_info=True)
+            self.notify_user(f"Per-host limit save failed: {exc}", severity="error", timeout=4)
+
+    def _save_host_limit_from_fields(self) -> None:
+        """Persist the per-host request limit widgets to the open project's DB."""
+        try:
+            enabled = bool(self.query_one("#set-host-rps-enabled", Checkbox).value)
+            raw = self.query_one("#set-host-rps", Input).value.strip()
+        except NoMatches as exc:
+            logger.debug("settings: host request limit widgets not mounted: %s", exc)
+            return
+        db_path = self._get_db_path()
+        if not db_path:
+            self.notify_user(
+                "Open or create a project first: the request limit is stored per project",
+                severity="warning",
+                timeout=4,
+            )
+            return
+        from pentool.services.host_limit import HostRateLimit
+        from pentool.services.host_limit import validate as validate_host_limit
+
+        rate = 0.0
+        if raw:
+            try:
+                rate = float(raw.replace(",", "."))
+            except ValueError:
+                self.notify_user(f"Per-host limit: {raw!r} is not a number", severity="warning", timeout=4)
+                return
+        if enabled:
+            problem = validate_host_limit(rate)
+            if problem:
+                self.notify_user(f"Per-host limit: {problem}", severity="warning", timeout=4)
+                return
+        limit = HostRateLimit(enabled=enabled, requests_per_second=rate)
+        self.run_worker(
+            self._save_host_limit_async(db_path, limit),
+            exclusive=False,
+            thread=False,
+            group="settings-custom-header",
+        )
+
+    async def _load_custom_header_fields(self, db_path: str | None = None) -> None:
+        """Mirror the project's custom header into its three Settings widgets."""
+        try:
+            from pentool.core.config import get_config
+
+            header = await read_custom_header(db_path or self._get_db_path(), config=get_config())
+        except Exception:
+            logger.warning("settings: custom header not read", exc_info=True)
+            return
+        try:
+            self.query_one("#set-scan-marker-enabled", Checkbox).value = header.enabled
+            self.query_one("#set-scan-marker-name", Input).value = header.name
+            self.query_one("#set-scan-marker-value", Input).value = header.value
+        except NoMatches as exc:
+            logger.debug("settings: custom header widgets not mounted: %s", exc)
+
+    async def _save_custom_header_async(self, db_path: str, header: CustomHeader) -> None:
+        try:
+            await save_custom_header(db_path, header)
+            sync = getattr(self.app, "sync_custom_headers", None)
+            if callable(sync):
+                sync()
+            self.notify_user("Custom header saved for this project", timeout=2)
+        except Exception as exc:
+            # The header is still not persisted for this project: the user must
+            # see it and the traceback must be in the log.
+            logger.warning("settings: custom header not saved", exc_info=True)
+            self.notify_user(f"Custom header save failed: {exc}", severity="error", timeout=4)
+
+    def _save_custom_header_from_fields(self) -> None:
+        """Persist the three custom-header widgets to the open project's DB."""
+        try:
+            enabled = bool(self.query_one("#set-scan-marker-enabled", Checkbox).value)
+            name = self.query_one("#set-scan-marker-name", Input).value.strip()
+            value = self.query_one("#set-scan-marker-value", Input).value
+        except NoMatches as exc:
+            logger.debug("settings: custom header widgets not mounted: %s", exc)
+            return
+        if enabled:
+            problem = validate_custom_header(name, value)
+            if problem:
+                self.notify_user(f"Custom header: {problem}", severity="warning", timeout=4)
+                return
+        db_path = self._get_db_path()
+        if not db_path:
+            self.notify_user(
+                "Open or create a project first: the custom header is stored per project",
+                severity="warning",
+                timeout=4,
+            )
+            return
+        header = CustomHeader(enabled=enabled, name=name, value=value)
+        self.run_worker(
+            self._save_custom_header_async(db_path, header),
+            exclusive=False,
+            thread=False,
+            group="settings-custom-header",
+        )
+
+    async def reload_from_project(self, db_path: str) -> None:
+        """New project opened: show its own header and limit, not the previous ones."""
+        await self._load_project_scoped_settings(db_path)
+
+    async def reset_for_new_project(self) -> None:
+        """A brand-new project starts with its own (default) project-scoped settings."""
+        await self._load_project_scoped_settings(self._get_db_path())
+
+    async def close_storage(self) -> None:
+        """Settings owns no persistent DB handle — nothing to close."""
+        return None
 
     def _load_current_config(self) -> None:
         """Prefill every pane from the config, through the section specs.
@@ -607,9 +784,23 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
         try:
             from pentool.tui.screens.settings.fields import NETWORK, collect_changes
 
-            self._save_settings(collect_changes(self, NETWORK), "Network settings saved")
+            changes = collect_changes(self, NETWORK)
+            # The scan-marker keys are legacy global config defaults. Runtime
+            # behavior is per project now; their widgets are saved separately
+            # into project_settings and must not be written back to config.yaml.
+            for key in (
+                "scan_marker_enabled",
+                "scan_marker_name",
+                "scan_marker_value",
+                "host_rate_limit_enabled",
+                "host_rate_limit_rps",
+            ):
+                changes.pop(key, None)
+            self._save_settings(changes, "Network settings saved")
         except Exception as e:
             err(e, "Save failed", self)
+        self._save_custom_header_from_fields()
+        self._save_host_limit_from_fields()
 
     def _save_privacy_settings(self) -> None:
         try:

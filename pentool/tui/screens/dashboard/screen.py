@@ -21,6 +21,7 @@ from pentool.tui.markup import esc
 from pentool.tui.mixins.ai_sync import AiModeSyncMixin
 from pentool.tui.screens.dashboard.live_dashboard import ResourceMonitor
 from pentool.tui.screens.module_screen import ModuleScreen
+from pentool.tui.widgets.gauge import hbar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
 logger = get_logger(__name__)
@@ -128,23 +129,11 @@ def _sparkline(values: list[int], width: int = 30, max_val: int | None = None) -
     return result
 
 
-def _bar(value: int, max_val: int, width: int = 20, color: str = "green") -> str:
-    """Horizontal bar with color."""
-    if max_val == 0:
-        filled = 0
-    else:
-        filled = int((value / max_val) * width)
-    filled = max(0, min(width, filled))
-    bar = "█" * filled + "░" * (width - filled)
-    return f"[{color}]{bar}[/{color}]"
-
-
 def _threat_gauge(level: int, width: int = 40) -> str:
-    """Threat level gauge (0–100)."""
+    """Threat level gauge (0–100): shared blocks, threat palette and words."""
     level = max(0, min(100, level))
-    filled = int((level / 100) * width)
     color = _THREAT_COLORS[min(9, level // 10)]
-    bar = "█" * filled + "░" * (width - filled)
+    bar = hbar(level, 100, width)
     label = f" {level:3d}%"
     if level == 0:
         label_color = "dim"

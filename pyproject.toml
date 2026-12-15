@@ -7,7 +7,7 @@ name = "pentool"
 version = "0.6.1"
 description = "Modern Web Pentesting TUI - Professional security testing tool"
 authors = [
-    {name = "Pentool Team", email = "dev@pentool.pro"}
+    {name = "Pentool Team", email = "support@pentool.pro"}
 ]
 readme = "README.md"
 license = {text = "AGPL-3.0"}

@@ -105,8 +105,15 @@ CATALOG: tuple[Module, ...] = (
     # Decoder / Comparer / Sequencer are sub-tabs of Utils; see UTILS_TABS.
     Module(id="utils", label="Utils", short="Utils", hotkey="U"),
     Module(id="extensions", label="Extensions", short="Ext", hotkey="E"),
-    Module(id="recon", label="Recon", short="Recon", hotkey="N", license_feature="ai_discovery"),
-    Module(id="settings", label="Settings", short="Settings", basic=True, free=True),
+    Module(
+        id="recon",
+        label="Recon",
+        short="Recon",
+        hotkey="N",
+        license_feature="ai_discovery",
+        reloadable=True,
+    ),
+    Module(id="settings", label="Settings", short="Settings", basic=True, free=True, reloadable=True),
 )
 
 #: Hotkeys that jump straight into a Utils sub-tab: (tab id, hint label, letter).

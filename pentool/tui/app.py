@@ -69,6 +69,7 @@ from pentool.tui.widgets.keyhintbar import SCOPE_GLOBAL, SCOPE_MODULE, module_la
 from pentool.tui.widgets.module_tabs import ModuleTabs
 from pentool.tui.widgets.statusbar import StatusBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
+from pentool.utils.custom_headers import get_headers, lightpanda_args
 
 if TYPE_CHECKING:
     # Annotation-only: the in-process proxy is imported on demand (see
@@ -212,6 +213,8 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         #: Recon findings buffered for the Dashboard feed (see `_flush_recon_feed`).
         self._recon_feed_pending: list[str] = []
         self._recon_feed_timer: object | None = None
+        #: Debounce for repainting a mounted Target tree after a Recon find.
+        self._target_refresh_timer: object | None = None
         # Hints row state: which scope is shown and which module's keys they are.
         # One row with a switch instead of two fixed rows (see `_render_hints`).
         self._hints_scope: str = SCOPE_MODULE
@@ -617,6 +620,13 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # the Proxy screen shows emptiness while traffic is live.
             logger.exception("ProxyService.init_storage failed")
 
+        # The current project's custom request header is read from its DB and
+        # pushed to the proxy process before the user can start sending anything.
+        await self.load_custom_header()
+        # Same for the project's per-host request limit: Scanner/Intruder/Recon
+        # read it from the process-wide limiter before each target request.
+        await self.load_host_limit()
+
         # Initialize global Event Bus and subscribe app-level handlers
         bus = get_event_bus()
         bus.subscribe(FindingDiscovered, self._on_bus_finding_discovered)
@@ -996,6 +1006,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # the process start; the page is usable much earlier.
             "--wait-ms",
             "800",
+            *lightpanda_args(),
         ]
         if os.path.isfile(ca_path):
             cmd += ["--ca-cert", ca_path]
@@ -1046,7 +1057,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}),
             urllib.request.HTTPSHandler(context=context),
         )
-        opener.addheaders = [("User-Agent", f"pentool/{__version__} (real-fetch fallback)")]
+        opener.addheaders = [
+            ("User-Agent", f"pentool/{__version__} (real-fetch fallback)"),
+            *get_headers().items(),
+        ]
 
         from pentool.utils.urls import normalize_url
 
@@ -1452,24 +1466,27 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         )
 
     def _settle_layout(self, screen: Any) -> None:
-        """Re-layout a screen that was mounted hidden, and nudge its tables.
+        """Mark a screen mounted hidden for a fresh layout pass, and nudge its tables.
 
         A screen is mounted with `display = False` on purpose (a visible mount paints
         over the current screen for a frame), and Textual lays such a subtree out with
         zero sizes. When the switcher reveals it, not every child re-runs its layout:
-        the fast data table keeps its stale dimensions and paints only part of itself —
+        the fast data table keeps its stale dimensions and paints only part of it —
         "the first visit to Proxy history leaves half the screen, switching away and back
         fixes it". The Intruder body mounts its panes a few frames later, which is the
         same symptom with a bigger area.
 
-        The nudge is cheap: two layout passes (now and next frame) plus the dimension
-        flag the tables ask for. It runs on *first* mount only — coming back to a screen
-        that is already in the DOM stays a single visibility change.
+        This method only *marks* the subtree for re-layout: it must run in the same
+        tick the screen is shown, because the compositor refresh that follows performs
+        the layout before painting — that is what makes the first visible frame whole.
+        The fast data table's dimension flag is set only when the widget already has a
+        real size; at 0×0 it would be consumed by a layout that cannot paint anything.
         """
         try:
             screen.refresh(layout=True)
+            with_size = self._layout_settled(screen)
             for child in screen.query("*"):
-                if hasattr(child, "_require_update_dimensions"):
+                if with_size and hasattr(child, "_require_update_dimensions"):
                     child._require_update_dimensions = True
                 if hasattr(child, "refresh"):
                     child.refresh(layout=True)
@@ -1478,21 +1495,102 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             # stay in the log so the next "half a screen" report is diagnosable.
             logger.debug("screens: layout settle failed for %s", module_id_hint(screen), exc_info=True)
 
+    @staticmethod
+    def _layout_settled(screen: Any) -> bool:
+        """True once the screen and every displayed direct child have a real size."""
+        region = getattr(screen, "region", None)
+        if region is None:
+            return True  # fake screens in unit tests have no Textual geometry
+        if region.width <= 0 or region.height <= 0:
+            return False
+        children = getattr(screen, "children", ())
+        for child in children:
+            if not getattr(child, "display", True):
+                continue
+            child_region = getattr(child, "region", None)
+            if child_region is None:
+                continue
+            if child_region.width <= 0 or child_region.height <= 0:
+                return False
+        return True
+
     async def _activate_module(self, module_id: str) -> None:
-        """Mount-and-show the module screen, then repeat the switch bookkeeping.
+        """Mount, show and lay out a module screen as **one** visible frame.
+
+        A screen is mounted hidden and revealed by the switcher; its subtree has
+        zero-size geometry until Textual runs several layout passes (screen →
+        container → pane → body). Those passes are asynchronous (Resize/Layout
+        messages, then the screen update timer), so without help the first
+        painted frame is half-built — and because Textual paints by diff, the
+        terminal keeps the previous screen's cells in the part that was not
+        painted yet ("a piece of the Dashboard stays under Proxy").
+
+        A batch holds the terminal paint back while the passes are driven
+        explicitly: the first frame the user sees is the settled screen, with a
+        single full repaint that also clears the old screen's cells.
 
         `_after_module_switch` already ran when the switch started, but the screen
         did not exist yet then — anything it does *to the screen* (Proxy's labels,
         for instance) was skipped. Repeat it once the widget is there.
         """
-        screen = await self._screens.activate(module_id)
-        if screen is None:
-            return
-        self._settle_layout(screen)
-        # The Intruder body assembles its panes over the next frames; a second pass after
-        # the frame is what makes its first view complete.
-        self.call_after_refresh(self._settle_layout, screen)
+        with self.batch_update():
+            screen = await self._screens.activate(module_id)
+            if screen is None:
+                return
+            # Mark the subtree for layout, let Textual cascade the new sizes (the
+            # fast tables also get their dimension flag once they have a real
+            # size), then settle once more and release the paint.
+            self._settle_layout(screen)
+            await self._settle_before_paint(screen)
+            self._settle_layout(screen)
+            await self._settle_before_paint(screen)
+            screen.refresh()
         self.call_after_refresh(self._after_module_switch, module_id)
+
+    @staticmethod
+    def _geometry_snapshot(screen: Any) -> tuple:
+        """Every displayed widget's region — compared between layout passes."""
+        region = getattr(screen, "region", None)
+        head = (region.x, region.y, region.width, region.height) if region is not None else None
+        parts: list[tuple] = []
+        for widget in screen.query("*"):
+            if not getattr(widget, "display", True):
+                continue
+            widget_region = getattr(widget, "region", None)
+            if widget_region is None:
+                continue
+            parts.append((id(widget), widget_region.x, widget_region.y, widget_region.width, widget_region.height))
+        return head, tuple(parts)
+
+    async def _settle_before_paint(self, screen: Any, *, max_passes: int = 15, min_passes: int = 3) -> None:
+        """Run Textual's layout passes until the geometry stops changing.
+
+        Must be called inside `batch_update`: the screen update timer is disabled
+        while batching, so `_refresh_layout` is driven explicitly and the
+        between-pass awaits let posted Resize/Layout messages be processed. The
+        loop is bounded, so a screen that keeps changing can never block a module
+        switch for long — it is simply painted at whatever state it reached.
+        """
+        previous: tuple | None = None
+        stable = 0
+        for index in range(max_passes):
+            await asyncio.sleep(0.005)
+            refresh_layout = getattr(self.screen, "_refresh_layout", None)
+            if not callable(refresh_layout):
+                return
+            try:
+                refresh_layout()
+            except Exception:
+                logger.debug("screens: layout pass failed for %s", module_id_hint(screen), exc_info=True)
+                return
+            snapshot = self._geometry_snapshot(screen)
+            if snapshot == previous:
+                stable += 1
+                if stable >= 2 and index + 1 >= min_passes:
+                    return
+            else:
+                stable = 0
+                previous = snapshot
 
     # ── Bottom hints row: one line, Global/Module switch ──────────────────
     @on(ToolbarButton.Pressed, "#hints-global")
@@ -1773,6 +1871,17 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         # reveals the screen when `show_module` makes it current.
         screen.display = False
         await switcher.mount(screen)
+        # A screen whose first content is assembled over a few message frames
+        # (Intruder's tab body, a restored tab) declares `wait_until_ready()`:
+        # awaiting it while the screen is STILL hidden means it is revealed
+        # complete instead of painting its chrome for a few frames and the body
+        # later — the "Intruder opens half-loaded" report.
+        wait_ready = getattr(screen, "wait_until_ready", None)
+        if callable(wait_ready):
+            try:
+                await wait_ready()
+            except Exception:
+                logger.warning("screens: %s not ready before show", module_id, exc_info=True)
         if switcher.current == screen.id:
             screen.display = True
         logger.info("screens: mounted %s", module_id)
@@ -1982,6 +2091,50 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     def db_path(self) -> str:
         """Path to the SQLite database (public access for screens)."""
         return self._cfg.db_path
+
+    async def load_custom_header(self) -> None:
+        """Load the open project's custom request header and push it to the proxy.
+
+        The header lives in the project database, so this runs on startup and on
+        every project switch. The daemon proxy has its own process: the active
+        header is pushed over the command socket (see ``sync_custom_headers``).
+        """
+        try:
+            from pentool.services.custom_header import load_and_apply
+
+            await load_and_apply(self.db_path, config=self._cfg)
+        except Exception:
+            # A broken header setting must not prevent the project from opening;
+            # keep the previous active value, but leave the reason in the log.
+            logger.warning("custom header not loaded for %s", self.db_path, exc_info=True)
+        self.sync_custom_headers()
+
+    def sync_custom_headers(self) -> None:
+        """Push the active custom header into the proxy process (if it supports it)."""
+        proxy = self._proxy
+        setter = getattr(proxy, "set_custom_headers", None)
+        if not callable(setter):
+            return
+        try:
+            setter(get_headers())
+        except Exception:
+            logger.debug("custom header not pushed to proxy", exc_info=True)
+
+    async def load_host_limit(self) -> None:
+        """Load the open project's per-host request limit into the process limiter.
+
+        The limit lives in the project database, so it is read on startup and on
+        every project switch. The scanning modules (Scanner, Intruder, Recon,
+        Spider) read the process-wide limiter before each target request.
+        """
+        try:
+            from pentool.services.host_limit import load_and_apply
+
+            await load_and_apply(self.db_path)
+        except Exception:
+            # A broken limit setting must not prevent the project from opening;
+            # keep the previous limit active and leave the reason in the log.
+            logger.warning("host request limit not loaded for %s", self.db_path, exc_info=True)
 
     def action_toggle_intercept(self) -> None:
         if self._proxy is None:
@@ -2734,9 +2887,43 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             self.mark_screen_stale("target")
         except Exception as exc:
             logger.debug("bus: recon find did not mark Target stale: %s", exc)
+        # Target may be open right now: the row is already in the shared SiteMap,
+        # so the tree only needs a repaint (debounced — a run finds hundreds of
+        # endpoints per minute, and rebuilding the tree per endpoint stuttered).
+        self._schedule_target_refresh()
         self._recon_feed_pending.append(f"🧭 Recon found {event.method} {event.host}{event.path}")
         if self._recon_feed_timer is None:
             self._recon_feed_timer = self.set_timer(self._RECON_FEED_INTERVAL, self._flush_recon_feed)
+
+    #: How often a mounted Target tree may be rebuilt while Recon is working.
+    _TARGET_REFRESH_INTERVAL = 0.4
+
+    def _schedule_target_refresh(self) -> None:
+        """Repaint the Target tree for a recon find, at most once per interval."""
+        if getattr(self, "_target_refresh_timer", None) is not None:
+            return
+        try:
+            self._target_refresh_timer = self.set_timer(self._TARGET_REFRESH_INTERVAL, self._refresh_target_tree)
+        except Exception:
+            logger.debug("bus: Target refresh timer not scheduled", exc_info=True)
+
+    def _refresh_target_tree(self) -> None:
+        """Rebuild the mounted Target tree from the shared, live SiteMap."""
+        self._target_refresh_timer = None
+        try:
+            target = self.module_screen("target")
+        except Exception:
+            target = None
+        if target is None:
+            return
+        ready = getattr(target, "_sitemap_ready", None)
+        if ready is not None and not getattr(ready, "is_set", lambda: True)():
+            # The first read is still running; it builds the tree itself.
+            return
+        try:
+            target.call_after_refresh(target._refresh_tree)
+        except Exception:
+            logger.debug("bus: Target tree not repainted", exc_info=True)
 
     def _flush_recon_feed(self) -> None:
         """Write the buffered recon findings to the Dashboard feed, bounded."""

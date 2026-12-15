@@ -132,12 +132,14 @@ async def test_activate_mounts_then_shows_and_drops_the_previous_screen() -> Non
 
     screen = await manager.activate("proxy")
 
-    # Order matters twice: the outgoing screen stops painting *before* the mount (its live
-    # widgets otherwise draw over the incoming one), and the new screen becomes visible
-    # before the old one is dropped (a removed child would blank the switcher for a frame).
+    # Order matters: the incoming screen is mounted while the outgoing one is still
+    # visible (so a screen that assembles its content over deferred frames never leaves
+    # a blank content area), then the old screen is hidden in the same tick the new one
+    # is shown, and only then is the old one dropped (removing the current child first
+    # would blank the switcher for a frame).
     assert host.calls == [
-        ("hide", "dashboard"),
         ("mount", "proxy"),
+        ("hide", "dashboard"),
         ("show", "proxy"),
         ("unmount", "dashboard"),
     ]

@@ -15,7 +15,9 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 import aiohttp
 
 from pentool.core.logging import get_logger
+from pentool.utils.custom_headers import merge_headers
 from pentool.utils.lightpanda import is_lightpanda_available, lightpanda_fetch_html
+from pentool.utils.rate_limit import wait_for_slot
 from pentool.utils.scope import domain_in_scope
 
 # ── Retry settings for page fetching ──────────────────────────────────────────
@@ -417,12 +419,14 @@ class AsyncSpider:
             queue = [(start_url, 0)]
 
             timeout = aiohttp.ClientTimeout(total=self.timeout)
-            headers = {
-                "User-Agent": self.user_agent,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.5",
-                **self.extra_headers,
-            }
+            headers = merge_headers(
+                {
+                    "User-Agent": self.user_agent,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.5",
+                    **self.extra_headers,
+                }
+            )
 
             async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
                 # First parse robots.txt and sitemap.xml
@@ -485,7 +489,8 @@ class AsyncSpider:
 
         try:
             probe_timeout = aiohttp.ClientTimeout(total=min(self.timeout, 5.0))
-            async with aiohttp.ClientSession(timeout=probe_timeout) as session:
+            async with aiohttp.ClientSession(timeout=probe_timeout, headers=merge_headers()) as session:
+                await wait_for_slot(start_url)
                 async with session.get(start_url, ssl=False, allow_redirects=False):
                     pass
             return scheme, start_url
@@ -522,6 +527,7 @@ class AsyncSpider:
         # robots.txt
         try:
             robots_url = f"{base}/robots.txt"
+            await wait_for_slot(robots_url)
             async with session.get(robots_url, ssl=False, allow_redirects=True) as resp:
                 if resp.status == 200:
                     text = await resp.text(errors="replace")
@@ -567,6 +573,7 @@ class AsyncSpider:
     ) -> None:
         """Parse sitemap.xml and add URLs to the queue."""
         try:
+            await wait_for_slot(sitemap_url)
             async with session.get(sitemap_url, ssl=False, allow_redirects=True) as resp:
                 if resp.status != 200:
                     return
@@ -622,6 +629,7 @@ class AsyncSpider:
             last_error: Exception | None = None
             for attempt in range(1, _RETRY_MAX_ATTEMPTS + 1):
                 try:
+                    await wait_for_slot(url)
                     async with session.get(url, allow_redirects=True, ssl=False) as resp:
                         result.total_requests += 1
                         content_type = resp.headers.get("Content-Type", "")

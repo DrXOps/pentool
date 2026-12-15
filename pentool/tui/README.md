@@ -1,14 +1,14 @@
 # pentool/tui — устройство слоя
 
-TUI-слой: 21 430 строк Python в 95 файлах и 2 670 строк `.tcss` в 44
+TUI-слой: 28 946 строк Python в 117 файлах и 2 906 строк `.tcss` в 50
 файлах. Каталог собирает всё, что нужно знать до первой правки: где точка
 сборки, как ходят сообщения, как не сделать хендлер, который никогда не
 вызовется.
 
-Живые документы: [`DECISIONS.md`](../../docs/tui-audit/DECISIONS.md) (ADR — почему
-сделано именно так) и [`CONVENTIONS.md`](../../docs/tui-audit/CONVENTIONS.md) (правила
-написания TUI). Исторические REPORT/SUMMARY/COMPONENTS удалены 2026-11-23: их находки
-закрыты редизайном, актуальный аудит — [`docs/audit/2026-11-21-tui-audit.md`](../../docs/audit/2026-11-21-tui-audit.md).
+Живые документы: [`ADR`](../../develop/decisions/ADR.md) (почему сделано именно так),
+[`conventions.md`](../../develop/conventions.md) (правила написания TUI) и актуальный
+аудит [`2026-12-15-tui-lifecycle-audit.md`](../../develop/audits/2026-12-15-tui-lifecycle-audit.md)
+(карта проблем, контракт хуков, карта анимаций).
 
 ---
 
@@ -32,16 +32,19 @@ pentool/tui/
 
 ## 2. Как экран попадает на экран
 
-Экраны — это `Widget`, а не `Screen`. `PentoolApp.compose()` монтирует все
-доступные экраны один раз в `ContentSwitcher`; переключение — через
-`ContentSwitcher.current`. Следствия:
+Экраны — это `Widget`, а не `Screen`. `PentoolApp.compose()` монтирует только
+Dashboard; остальные модули `LazyScreenManager` создаёт при первом входе и снимает
+при уходе (один недавний экран остаётся смонтированным для быстрого возврата,
+`keep_recent=1`). Переключение — через `ContentSwitcher.current`. Следствия:
 
 - `on_show` / `on_hide` доходят до экранов (проверено `run_test()`);
-- все экраны существуют одновременно → **общие `id` недопустимы**:
+- одновременно смонтированы текущий экран, недавний и те, что держит
+  `keeps_running()`, поэтому **общие `id` недопустимы**:
   `query_one("#toolbar")` вернёт первый по порядку обхода, а не тот, что
   на экране. Поэтому `Toolbar` не задаёт `id` по умолчанию;
-- экран не должен рассчитывать на `on_mount` при каждом показе — он
-  вызывается один раз.
+- `on_mount` вызывается один раз за жизнь экрана, `on_show` — при каждом показе;
+- экран, который монтируется фоново, сначала получает `display=False` и нулевую
+  геометрию; размеры появляются только после показа (см. отчёт аудита 2026-12-15, A3).
 
 ## 3. Сообщения
 
@@ -119,10 +122,10 @@ CSS — в `.tcss` рядом с виджетом, подключается че
 ## 8. Тесты
 
 ```bash
-scripts/run-tests.sh                    # гейт: tests/unit, ставит .claude/state/tests-passed
-uv run pytest tests/unit/tui -q         # только TUI
-uv run python tools/check_layers.py
-uv run ruff check --select F pentool/tui
+~/.venvs/pentool/bin/python -m pytest tests/unit -q      # гейт: весь tests/unit
+~/.venvs/pentool/bin/python -m pytest tests/unit/tui -q  # только TUI
+~/.venvs/pentool/bin/python tools/check_layers.py
+~/.venvs/pentool/bin/python tools/check_tui_css.py
 ```
 
 Правило: тест проверяет **эффект** (что оказалось в буфере, что в
@@ -131,10 +134,10 @@ uv run ruff check --select F pentool/tui
 
 ## 9. Что делать перед первой правкой
 
-1. Прочитать [`CONVENTIONS.md`](../../docs/tui-audit/CONVENTIONS.md) §1 — про
+1. Прочитать [`conventions.md`](../../develop/conventions.md) §1 — про
    хендлеры. Это самая частая ошибка в этом слое.
-2. Найти существующий компонент в
-   [`CONVENTIONS.md`](../../docs/tui-audit/CONVENTIONS.md) §7 — «задача →
-   компонент».
-3. Проверить `MYPLANS/tech_debt.md`: часть пунктов из SUMMARY §5 уже
-   расписана там.
+2. Найти существующий компонент по каталогу ADR-5 в
+   [`ADR.md`](../../develop/decisions/ADR.md).
+3. Прочитать раздел C актуального аудита
+   ([`2026-12-15-tui-lifecycle-audit.md`](../../develop/audits/2026-12-15-tui-lifecycle-audit.md)) —
+   контракт хуков жизненного цикла.

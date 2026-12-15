@@ -148,10 +148,10 @@ class TestDispatchTableHasWidgets:
                     break
                 await pilot.pause()
             assert len(handles) == 3, (
-                f"expected Positions|Payloads, top|results and request|response handles, got {len(handles)}"
+                f"expected the Positions|Results, left|right and request|response handles, got {len(handles)}"
             )
-            # The horizontal one is the Positions|Payloads split.
-            assert any(not h.has_class("-vertical") for h in handles), "the Positions|Payloads handle is gone"
+            # The horizontal one is the Positions|Results split inside the left column.
+            assert any(not h.has_class("-vertical") for h in handles), "the Positions|Results handle is gone"
 
     async def test_payload_counter_sits_above_the_list(self) -> None:
         """Pre-multitab order; below the list it scrolls out of sight mid-load."""

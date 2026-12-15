@@ -96,7 +96,7 @@ class CertTransparencyClient:
         result = CertResult(domain=domain)
 
         for attempt in range(1, self._retries + 1):
-            self._throttle()
+            await self._throttle()
             try:
                 data = await self._fetch(domain)
                 if data is None:
@@ -158,7 +158,7 @@ class CertTransparencyClient:
         # crt.sh failed (busy, slow, empty): ask the second source before giving up, so a
         # Recon stage does not end with "crt.sh error" while another CT log has the data.
         try:
-            self._throttle()
+            await self._throttle()
             fallback = await self._fetch_certspotter(domain)
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             logger.warning("certspotter also failed for %s: %s", domain, _describe(exc))
@@ -190,15 +190,21 @@ class CertTransparencyClient:
 
     # ── internal ─────────────────────────────────────────────────────
 
-    def _throttle(self) -> None:
-        """Rate-limit: wait if we're hitting too fast."""
+    async def _throttle(self) -> None:
+        """Rate-limit: wait if we're hitting too fast.
+
+        Awaits ``asyncio.sleep``: with the default limit (10/min) the gap is
+        up to 6 seconds, and a blocking ``time.sleep`` here froze the TUI for
+        that long on the second crt.sh request of a Recon run.
+        """
         if self._min_interval <= 0:
             return
         now = time.monotonic()
         elapsed = now - self._last_request_time
         if elapsed < self._min_interval:
             wait = self._min_interval - elapsed
-            time.sleep(wait)
+            logger.debug("crt.sh throttle: waiting %.1fs", wait)
+            await asyncio.sleep(wait)
         self._last_request_time = time.monotonic()
 
     async def _ensure_session(self) -> aiohttp.ClientSession:

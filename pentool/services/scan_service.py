@@ -36,6 +36,8 @@ class ScanConfig:
     check_names: list[str] | None = None
     threads: int = 10
     delay_sec: float = 0.0
+    # Hard cap on requests per second for the whole run; 0 = unlimited.
+    max_rps: float = 0.0
     max_depth: int = DEFAULT_MAX_DEPTH
     max_pages: int = DEFAULT_MAX_PAGES
     db_path: str = ""
@@ -113,6 +115,17 @@ class ScanService(BaseService):
 
     async def run(self, config: ScanConfig) -> list[Finding]:
         self._stop_requested = False
+        # The scanner may be started from CLI/headless without the TUI having
+        # opened the project: load this project's custom header before any
+        # crawl or active-scan request is created.
+        from pentool.services.custom_header import load_and_apply
+
+        await load_and_apply(config.db_path)
+        # Same for the per-host request limit: a CLI/headless run must honour
+        # the project setting even though the TUI has not loaded it.
+        from pentool.services.host_limit import load_and_apply as load_host_limit
+
+        await load_host_limit(config.db_path)
         self._emit(
             ScanStarted(
                 targets=config.targets,
@@ -331,6 +344,7 @@ class ScanService(BaseService):
             http_client=http_client,
             concurrency=config.threads,
             request_delay=config.delay_sec,
+            max_rps=config.max_rps,
         )
 
         try:
@@ -388,12 +402,13 @@ class ScanService(BaseService):
                 _tech_ready.set()  # signal to AIWorker
 
             logger.info(
-                "ACTIVE_SCAN: targets=%d reqs=%d checks=%s threads=%d delay=%.2fs use_ai=%s resume=%s",
+                "ACTIVE_SCAN: targets=%d reqs=%d checks=%s threads=%d delay=%.2fs max_rps=%.1f use_ai=%s resume=%s",
                 len(all_scan_targets),
                 len(all_reqs),
                 config.check_names or "all",
                 config.threads,
                 config.delay_sec,
+                config.max_rps,
                 getattr(config, "use_ai", False),
                 config.resume,
             )

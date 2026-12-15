@@ -38,6 +38,12 @@ platform, including Windows through WSL.
 
 → [Terminal support: why Kitty, the recommended config and the WSL launch command](docs/i18n/en/TERMINALS.md)
 
+> **Icons show up as squares or blanks?** The terminal font has no emoji coverage.
+> On Debian/Ubuntu/WSL one command fixes it: `sudo apt install -y fonts-noto-color-emoji`
+> (then restart the terminal, and `fc-cache -fv` if it still looks wrong). Without a
+> suitable font you can switch **Settings → Interface → Panel icons** to `ascii` —
+> the interface stays fully readable.
+
 ---
 
 ## Overview
@@ -137,6 +143,7 @@ pentool --url https://example.com --headless \
 | `--check NAMES` | all | Comma-separated checks |
 | `--threads N` | 10 | Parallel threads |
 | `--delay SEC` | 0.0 | Delay between requests |
+| `--max-rps N` | 0 (unlimited) | Hard cap on requests per second for the whole scan |
 | `--ai` | — | AI-assisted scanning (endpoint discovery, WAF bypass, payload generation) |
 | `--crawl` | — | Crawl the target before scanning |
 | `--depth N` | 3 | Crawl depth |

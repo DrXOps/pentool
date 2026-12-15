@@ -347,7 +347,7 @@ class ProxyScreen(
         self.call_after_refresh(self._refresh_tab_data, tab_id)
         self.call_after_refresh(self._settle_tab_body, tab_id)
 
-    def _settle_tab_body(self, tab_id: str) -> None:
+    def _settle_tab_body(self, tab_id: str, attempts: int = 4) -> None:
         """Re-layout a freshly mounted sub-tab body and repaint every block.
 
         A body can be mounted while its pane is still being revealed, so Textual
@@ -355,10 +355,17 @@ class ProxyScreen(
         painted — the first open showed the top of the tab and nothing below it
         (the same report as in Intruder); switching tabs and back "fixed" it.
         One layout pass per body mount is cheap and removes that first frame.
+
+        Refreshing a body whose region is still 0×0 is a no-op, so the pass is
+        deferred to the layout frame that gives it a size (bounded by `attempts`).
         """
         try:
             body = self.query_one(f"#{tab_id}-body")
         except NoMatches:
+            return
+        region = getattr(body, "region", None)
+        if attempts > 0 and region is not None and (region.width <= 0 or region.height <= 0):
+            self.call_after_refresh(self._settle_tab_body, tab_id, attempts - 1)
             return
         try:
             body.refresh(layout=True)

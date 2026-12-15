@@ -28,6 +28,8 @@ PACKAGE_ROOT = Path(__file__).parent.parent / "pentool"
 #: list is edited deliberately (the guard fails on any other `pentool.services.*` import).
 TUI_ALLOWED_SERVICES: tuple[str, ...] = (
     "pentool.services.ai",  # the AI façade (settings, factory, provider selection)
+    "pentool.services.custom_header",  # project-scoped custom request header (TUI settings)
+    "pentool.services.host_limit",  # project-scoped per-host request limit (TUI settings)
     "pentool.services.tech_detector",
     "pentool.services.proxy_service",
     "pentool.services.repeater_service",

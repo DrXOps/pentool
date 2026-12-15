@@ -23,6 +23,7 @@ from pentool.tui.mixins.safe_query import safe_query_one
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.resizable import ResizableRow
+from pentool.utils.custom_headers import merge_headers
 
 _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 
@@ -143,6 +144,9 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._target_api = None
+        #: True while `_target_api` is the app's project-wide instance (shared
+        #: with Proxy captures and Recon, so the tree sees their findings live).
+        self._api_shared: bool = False
         self._selected_host: str | None = None
         self._selected_node_data = None
         self._scope_config = None  # ScopeConfig for regex include/exclude rules
@@ -222,8 +226,15 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         self._init_ai_sync()
 
     def on_show(self) -> None:
-        """Sync the AI UI whenever the screen is shown."""
+        """Sync the AI UI and repaint the tree from the live (shared) SiteMap."""
         self._sync_ai_ui()
+        try:
+            if self._sitemap_ready.is_set():
+                # Recon and Proxy write into the shared map while this screen is
+                # hidden; the tree must not show the snapshot from before that.
+                self.call_after_refresh(self._refresh_tree)
+        except Exception:
+            logger.debug("target: tree not refreshed on show", exc_info=True)
 
     def on_unmount(self) -> None:
         """Cancel the crawl and flush whatever the site map still owes the DB.
@@ -326,7 +337,12 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         self._load_sitemap()
 
     async def _close_target_api(self) -> None:
-        """Save, then close: SiteMap holds one persistent SQLite connection."""
+        """Save, then close: SiteMap holds one persistent SQLite connection.
+
+        When the API is the app's shared project instance the screen only
+        flushes it: the app owns that connection and closes it on a project
+        switch (closing it here would leave the shared map's DB handle dead).
+        """
         if self._target_api is None:
             return
         try:
@@ -334,6 +350,10 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         except Exception:
             # Unsaved changes of the previous project are lost on a switch.
             logger.warning("target: old site map not saved before switch", exc_info=True)
+        if getattr(self, "_api_shared", False):
+            self._target_api = None
+            self._api_shared = False
+            return
         try:
             await self._target_api.close()
         except Exception:
@@ -342,11 +362,30 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         self._target_api = None
 
     def _get_api(self):
-        if self._target_api is None:
-            from pentool.api.target_api import TargetAPI
+        """The open project's TargetAPI.
 
-            db_path = str(getattr(self.app, "db_path", "") or "")
-            self._target_api = TargetAPI(db_path=db_path)
+        Prefers the app's project-wide instance: Proxy captures, Recon findings
+        and the Target tree must be ONE SiteMap. A private instance (the old
+        behaviour) meant Recon wrote into the app's copy while the tree read its
+        own, so nothing appeared until a remount reloaded the database.
+        """
+        if self._target_api is None:
+            shared = None
+            try:
+                get_shared = getattr(self.app, "_sitemap_api_for_project", None)
+                if callable(get_shared):
+                    shared = get_shared()
+            except Exception:
+                logger.debug("target: shared site map not available", exc_info=True)
+            if shared is not None:
+                self._target_api = shared
+                self._api_shared = True
+            else:
+                from pentool.api.target_api import TargetAPI
+
+                db_path = str(getattr(self.app, "db_path", "") or "")
+                self._target_api = TargetAPI(db_path=db_path)
+                self._api_shared = False
         return self._target_api
 
     async def wait_sitemap_ready(self, timeout: float = 5.0) -> bool:
@@ -404,7 +443,23 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
     async def _load_worker(self, scope_hosts: set[str] | None = None) -> None:
         try:
             api = self._get_api()
-            await api.load()
+            shared = bool(getattr(self, "_api_shared", False))
+            already_loaded = bool(getattr(api, "is_loaded", False)) if shared else False
+            if already_loaded:
+                # The shared map is live: Recon/Proxy write into it in memory.
+                # Re-reading the DB here would drop everything added since the
+                # last flush, and the tree is rebuilt from memory below anyway.
+                pending = list(api.get_hosts())
+                logger.debug("target: keeping the live site map (%d host(s))", len(pending))
+            elif shared and getattr(api, "get_hosts", None) is not None and api.get_hosts():
+                # The shared instance collected hosts *before* Target was ever
+                # mounted (a Recon run or captures while it was lazy). Flush
+                # them, then read the whole project so historical nodes appear
+                # alongside the fresh ones.
+                await api.save()
+                await api.load()
+            else:
+                await api.load()
             # Restore scope for hosts that were marked before reload
             if scope_hosts:
                 for host in scope_hosts:
@@ -1078,7 +1133,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             import aiohttp as _aiohttp
 
             _timeout = _aiohttp.ClientTimeout(total=5)
-            async with _aiohttp.ClientSession(timeout=_timeout) as session:
+            async with _aiohttp.ClientSession(timeout=_timeout, headers=merge_headers()) as session:
                 for item in items:
                     method = str(item.get("method", "GET")).upper()
                     path = str(item.get("path", "")).strip()

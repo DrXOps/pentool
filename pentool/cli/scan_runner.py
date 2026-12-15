@@ -56,6 +56,7 @@ class ScanRunner:
         report_format: str = "auto",
         concurrency: int = 5,
         delay: float = 0.0,
+        max_rps: float = 0.0,
         use_ai: bool = False,
         crawl: bool = False,
         crawl_depth: int = 3,
@@ -68,6 +69,7 @@ class ScanRunner:
         self.report_format = report_format
         self.concurrency = concurrency
         self.delay = delay
+        self.max_rps = max_rps
         self.use_ai = use_ai
         self.crawl = crawl
         self.crawl_depth = crawl_depth
@@ -162,6 +164,7 @@ class ScanRunner:
                 check_names=self.check_names,
                 threads=self.concurrency,
                 delay_sec=self.delay,
+                max_rps=self.max_rps,
                 max_depth=self.crawl_depth,
                 max_pages=self.max_pages,
                 db_path=cfg.db_path,
@@ -173,6 +176,7 @@ class ScanRunner:
                 f"[scan] Active scan on {len(self.urls)} target(s) "
                 f"checks={self.check_names or 'all'} "
                 f"threads={self.concurrency} delay={self.delay}s "
+                f"max_rps={self.max_rps or 'unlimited'} "
                 f"use_ai={self.use_ai}..."
             )
 

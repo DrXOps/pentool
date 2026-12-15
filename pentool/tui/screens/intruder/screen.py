@@ -7,6 +7,7 @@ global.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.widgets import Input, Label, ListItem, ListView, ProgressBar, Static, TabPane, TextArea
+from textual.widgets import Input, Label, ListItem, ListView, Static, TabPane, TextArea
 
 from pentool.api.intruder_api import (
     AttackType,
@@ -58,6 +59,7 @@ from pentool.tui.screens.intruder.tab_fields import _ActiveTabField
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.data_table_mixins import SortableTableMixin
+from pentool.tui.widgets.gauge import MODULE_GAUGE_HEIGHT, MODULE_GAUGE_SLIM, GaugeBar
 from pentool.tui.widgets.intruder_filter_bar import IntruderFilterBar as _IntruderFilterBar
 from pentool.tui.widgets.intruder_results_table import IntruderResultsTable
 from pentool.tui.widgets.nice_checkbox import NiceCheckbox as Checkbox
@@ -220,6 +222,7 @@ class _TabId:
     # LAYOUT
     TOP_AREA = "top-area"
     BODY_RIGHT = "body-right"
+    LEFT_COL = "left-col"
     TAB_BODY = "tab-body"
 
 
@@ -338,6 +341,11 @@ class IntruderScreen(
         self._state_loaded: bool = False
         #: DB the tabs on screen were restored from (None = never restored here).
         self._restored_db: str | None = None
+        #: True once the saved-tab restore worker (or its "no API/no rows" path)
+        #: finished. `wait_until_ready()` waits for it before the screen is shown.
+        self._restore_done: bool = False
+        #: Tabs whose full body (template, payloads, progress, results) is mounted.
+        self._ready_bodies: set[str] = set()
         self._running_save_tasks: list[str] = []
         # tab_id -> live attack. Exists solely so on_unmount can shut attacks
         # down: by that point the DOM tree is gone and the tab states cannot be
@@ -550,6 +558,9 @@ class IntruderScreen(
         # No dividers: one flat row of payload actions, same look as the module
         # header and the Repeater toolbar. Short labels keep the row inside the
         # panel width.
+        # The brain icon is the same one the dialog title and the result toast use
+        # ("🧠 Smart Payload Generator"); the bare "Smart" label read like a plain
+        # generator next to "Generate" (owner report, bugs-tui BUG-42).
         payloads_toolbar = Toolbar(
             Label("Payload set:"),
             ToolbarButton("Set 1 ▼", self._wid(tab_id, _TabId.BTN_PAYLOAD_SET)),
@@ -558,7 +569,12 @@ class IntruderScreen(
             ToolbarButton("Clear", self._wid(tab_id, _TabId.BTN_PAYLOAD_CLEAR)),
             ToolbarButton("Load", self._wid(tab_id, _TabId.BTN_PAYLOAD_LOAD)),
             ToolbarButton("Generate", self._wid(tab_id, _TabId.BTN_PAYLOAD_GENERATE)),
-            ToolbarButton("Smart", self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART), classes="pro-locked"),
+            ToolbarButton(
+                "🧠 Smart",
+                self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART),
+                classes="pro-locked",
+                tooltip="Generate payloads with AI",
+            ),
             id=self._wid(tab_id, _TabId.PAYLOAD_BUTTONS_TOOLBAR),
         )
 
@@ -582,6 +598,7 @@ class IntruderScreen(
         paused = bool(tab and tab.paused)
         done = tab.result_count if tab else 0
         actions_box = Vertical(
+            Static("Settings / Actions", classes="section-title panel-title"),
             Horizontal(
                 self._tab_button(
                     "start",
@@ -638,9 +655,13 @@ class IntruderScreen(
             Static("Progress", classes="section-title panel-title"),
             proc,
             Horizontal(
-                ProgressBar(total=100, id=self._wid(tab_id, _TabId.ATTACK_PROGRESS), show_eta=False),
+                GaugeBar(
+                    id=self._wid(tab_id, _TabId.ATTACK_PROGRESS),
+                    height=MODULE_GAUGE_HEIGHT,
+                    slim=MODULE_GAUGE_SLIM,
+                ),
                 Static(
-                    "0/0 (0%)",
+                    "0/0",
                     id=self._wid(tab_id, _TabId.PROGRESS_LABEL),
                     classes="progress-label",
                 ),
@@ -656,12 +677,42 @@ class IntruderScreen(
             classes="card intruder-progress-box",
         )
 
-        # ── Top area (template | payloads + progress) ──────────────────
-        # The wrapper places the divider itself; the panels stay direct children, which
-        # matters: the handle writes width into them, while `payloads-panel` is nested
-        # inside `body-right` and resizing it would change nothing.
-        top_area = ResizableRow(
+        # ── Results block (left column, under Positions) ────────────────
+        # The filter is ON TOP, above the table (as in the original layout a315ada:
+        # filter bar → progress → results-table → detail). The column is half the
+        # body now, so the table gets its own narrower column set.
+        filter_bar = _IntruderFilterBar(id=self._wid(tab_id, _TabId.INTRUDER_FILTER_BAR))
+        results_col = Vertical(
+            filter_bar,
+            make_table(
+                _RESULTS_COL_NAMES,
+                table_id=self._wid(tab_id, _TabId.RESULTS_TABLE),
+                widths=[4, 28, 7, 9, 9, 14],
+                # The screen's table subclass adds the "extract column" action and
+                # posts the messages the screen listens to.
+                table_class=DataTable,
+            ),
+            id=self._wid(tab_id, _TabId.RESULTS_AREA),
+            classes="intruder-results-area",
+        )
+
+        # ── Top split: left column (Positions over Results) | right column ──
+        # The wrapper places the divider itself; the two columns stay direct
+        # children, which matters: the handle writes width into them. Results
+        # moved under Positions into the left half (they used to span the whole
+        # width below both columns), so the right column keeps its full height
+        # and Payloads takes the free space. The left column is itself resizable
+        # (Positions over Results), so the Results block can be dragged both
+        # wider (column divider) and taller (column-internal divider).
+        left_col = ResizableColumn(
             template,
+            results_col,
+            min_child=5,
+            id=self._wid(tab_id, _TabId.LEFT_COL),
+            classes="intruder-left-col",
+        )
+        top_area = ResizableRow(
+            left_col,
             Vertical(
                 actions_box,
                 pldiv,
@@ -671,24 +722,6 @@ class IntruderScreen(
             ),
             id=self._wid(tab_id, _TabId.TOP_AREA),
             classes="intruder-top-area",
-        )
-
-        # ── Results + progress ──────────────────────────────────────────
-        # The filter is ON TOP, above the table (as in the original layout a315ada:
-        # filter bar → progress → results-table → detail).
-        filter_bar = _IntruderFilterBar(id=self._wid(tab_id, _TabId.INTRUDER_FILTER_BAR))
-        results_col = Vertical(
-            filter_bar,
-            make_table(
-                _RESULTS_COL_NAMES,
-                table_id=self._wid(tab_id, _TabId.RESULTS_TABLE),
-                widths=[5, 45, 8, 10, 10, 30],
-                # The screen's table subclass adds the "extract column" action and
-                # posts the messages the screen listens to.
-                table_class=DataTable,
-            ),
-            id=self._wid(tab_id, _TabId.RESULTS_AREA),
-            classes="intruder-results-area",
         )
 
         # ── Detail panel (per-tab) ─────────────────────────────────────
@@ -707,11 +740,11 @@ class IntruderScreen(
             classes="intruder-detail-panel",
         )
 
-        # The tab body splits the top area from the results; the detail panel stays a
-        # fixed-height block below both, without a divider of its own (it had none before,
-        # and a drag there only stole height from the editors).
+        # The tab body splits the columns from the detail panel; the detail panel
+        # stays a fixed-height block below, without a divider of its own (it had none
+        # before, and a drag there only stole height from the editors).
         inner = Vertical(
-            ResizableColumn(top_area, results_col),
+            top_area,
             detail_panel,
             id=self._wid(tab_id, _TabId.TAB_BODY),
             classes="intruder-tab-body",
@@ -758,18 +791,29 @@ class IntruderScreen(
         # tab title and the top of the upper blocks; switching tabs and back
         # "fixed" it). The module screen gets the same nudge after a hidden
         # mount (`PentoolApp._settle_layout`), but a tab body mounts after that.
+        self._ready_bodies.add(tab_id)
         self.call_after_refresh(self._settle_tab_body, tab_id)
 
-    def _settle_tab_body(self, tab_id: str) -> None:
+    def _settle_tab_body(self, tab_id: str, attempts: int = 4) -> None:
         """Re-layout a freshly mounted tab body and force every block to repaint.
 
         Cheap (one layout pass, once per body mount) and it is what makes the
         restored/opened tab appear whole on the first frame instead of after a
         tab round trip.
+
+        The body can be mounted while the screen/pane is still hidden: its
+        region is 0×0 then, and refreshing it changes nothing. Wait for the
+        layout frame that gives it a size (bounded by `attempts`) — this is what
+        the first entry into Intruder needed: the panel and the tab strip were
+        visible while the body below them stayed zero-sized until a tab switch.
         """
         try:
             body = self.query_one(f"#{self._wid(tab_id, _TabId.TAB_BODY)}")
         except NoMatches:
+            return
+        region = getattr(body, "region", None)
+        if attempts > 0 and region is not None and (region.width <= 0 or region.height <= 0):
+            self.call_after_refresh(self._settle_tab_body, tab_id, attempts - 1)
             return
         try:
             body.refresh(layout=True)
@@ -857,6 +901,9 @@ class IntruderScreen(
         tab = self._active_tab
         if tab is not None:
             self._sync_toolbar_from_tab(tab)
+            # A restored tab's body was mounted while the tab was still hidden at
+            # 0×0; settle it now that the pane is actually on screen.
+            self.call_after_refresh(self._settle_tab_body, tab.tab_id)
 
     def _sync_toolbar_from_tab(self, tab: _IntruderTabState) -> None:
         """Move the active tab's status/parameters into the global toolbar.
@@ -914,25 +961,20 @@ class IntruderScreen(
             self._sync_limit_indicator(tab)
 
     @on(TabbedContentPanel.TabCreated, "#intruder-tabs")
-    def _on_tab_created(self, event: TabbedContentPanel.TabCreated) -> None:
+    async def _on_tab_created(self, event: TabbedContentPanel.TabCreated) -> None:
         """A new tab was created — mount the full attack content into the pane.
 
         add_pane has already added the placeholder and header, and the tab is
-        active. Now the heavy content (toolbar/results/detail) is loaded in
-        stages, so the layout can arrange the empty tab and does not lose the
-        headers.
+        active. The body is mounted in this same message pass (awaited) rather
+        than on the next refresh: deferring it left the tab strip on screen for
+        one or more frames with an empty pane — the "Intruder opens half-loaded"
+        report. `_mount_tab_body` awaits pane.mount(), so the data loads below
+        it already see the ListView in the DOM.
         """
         state = event.tab_state
         if not isinstance(state, _IntruderTabState):
             return
-        # _load_active_tab_content is NOT queued here next to _mount_tab_body:
-        # both functions would go into one batch of refresh callbacks, and then
-        # _refresh_payload_list looks for the ListView before mount() has
-        # actually added the tab content to the DOM. NoMatches is swallowed by
-        # try/except, so a tab restored from the DB stayed with an empty payload
-        # list until the first manual action. The data load is scheduled by
-        # _mount_tab_body itself — already after pane.mount(inner).
-        self.call_after_refresh(self._mount_tab_body, state.tab_id, state)
+        await self._mount_tab_body(state.tab_id, state)
 
     @on(TabbedContentPanel.TabClosed, "#intruder-tabs")
     def _on_tab_closed(self, event: TabbedContentPanel.TabClosed) -> None:
@@ -1175,12 +1217,22 @@ class IntruderScreen(
         """
         api = self._get_api()
         if api is None:
+            # No project/DB: there is nothing to restore, and the first tab is
+            # already created by on_mount — the screen may be shown right away.
+            self._restore_done = True
             return
         self.run_worker(
-            self._do_load_tabs_from_db(api, pristine_tab_id),
+            self._load_tabs_worker(api, pristine_tab_id),
             exclusive=False,
             exit_on_error=False,
         )
+
+    async def _load_tabs_worker(self, api: "IntruderAPI", pristine_tab_id: str) -> None:
+        """Run the restore and always mark it done, so the reveal wait cannot hang."""
+        try:
+            await self._do_load_tabs_from_db(api, pristine_tab_id)
+        finally:
+            self._restore_done = True
 
     async def _do_load_tabs_from_db(self, api: "IntruderAPI", pristine_tab_id: str = "") -> None:
         """Async: load tabs from DB and create TabPane widgets."""
@@ -1188,10 +1240,11 @@ class IntruderScreen(
             tabs_data = await api.get_tabs()
         except Exception:
             logger.error("intruder: tabs not restored from DB", exc_info=True)
+            self._restore_done = True
             return
         if not tabs_data:
+            self._restore_done = True
             return
-
         restored: list[str] = []
         for td in tabs_data:
             tab_uid = td.get("tab_uid", "") or td.get("id", "")
@@ -1251,6 +1304,7 @@ class IntruderScreen(
         # "reload" right after the screen mounts, and that must not close the
         # tabs we just restored (see `reload_from_project`).
         self._restored_db = self._get_db_path()
+        self._restore_done = True
 
     # ── Rename (BaseModuleScreen interface) ───────────────────────────────────
 
@@ -1283,6 +1337,43 @@ class IntruderScreen(
         """A running attack must keep the screen mounted (lazy screens unmount on switch)."""
         tab = self._active_tab
         return bool(tab and tab.running)
+
+    async def wait_until_ready(self) -> None:
+        """Let the tab strip, its body and restored tabs land **before** the screen is shown.
+
+        The first tab pane is added by a frame-deferred `add_pane` retry, its
+        body by `TabCreated`, and restored tabs by a worker. Showing the screen
+        as soon as `compose()` returned painted the chrome (tabs, header) and an
+        empty pane for a few frames, then everything appeared — the owner's
+        "Intruder opens half-loaded". `PentoolApp.mount_module` awaits this
+        while the screen is still hidden, so its first visible frame is complete.
+        The wait is frame-based and bounded, so a stuck restore can never block
+        the module switch forever.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 3.0
+        while True:
+            if self._restore_done:
+                tab = self._active_tab
+                if tab is not None and tab.tab_id in self._ready_bodies:
+                    return
+            if loop.time() >= deadline:
+                logger.warning(
+                    "intruder: not ready before show (restore_done=%s, bodies=%s)",
+                    self._restore_done,
+                    sorted(self._ready_bodies),
+                )
+                return
+            await self._wait_for_refresh()
+
+    async def _wait_for_refresh(self) -> None:
+        """Yield until the next compositor refresh tick (bounded)."""
+        event = asyncio.Event()
+        self.call_after_refresh(event.set)
+        try:
+            await asyncio.wait_for(event.wait(), timeout=0.05)
+        except asyncio.TimeoutError:
+            pass
 
     def on_unmount(self) -> None:
         """The screen is going away — no attack may outlive it.
@@ -1389,7 +1480,7 @@ class IntruderScreen(
             button,
             ai_on=ai_on,
             pro_on=pro_on,
-            on_tooltip="Generate payloads with AI",
+            on_tooltip="🧠 Generate payloads with AI",
         )
 
     def _sync_attack_type_ui(self, tab: _IntruderTabState) -> None:
@@ -2679,8 +2770,8 @@ class IntruderScreen(
         tab.pending_saves = []
         self._clear_limit_note(tab)
         try:
-            self.query_one(f"#{self._wid(tab.tab_id, _TabId.PROGRESS_LABEL)}", Static).update("0/0 (0%)")
-            self.query_one(f"#{self._wid(tab.tab_id, _TabId.ATTACK_PROGRESS)}", ProgressBar).update(total=100)
+            self.query_one(f"#{self._wid(tab.tab_id, _TabId.PROGRESS_LABEL)}", Static).update("0/0")
+            self.query_one(f"#{self._wid(tab.tab_id, _TabId.ATTACK_PROGRESS)}", GaugeBar).reset(100)
         except NoMatches as exc:
             # The results are cleared but the progress and the "N/M" counter
             # still show the previous attack — the screen claims data it lacks.

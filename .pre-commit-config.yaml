@@ -28,9 +28,34 @@ repos:
 
   - repo: local
     hooks:
+      # guard-git-staging: в коммит не попадают временные файлы, кэш и артефакты
+      # сборки. Скрипт смотрит ИНДЕКС (git diff --cached), поэтому стоит первым:
+      # остальные хуки ниже могут переписывать файлы (ruff --fix), и проверять
+      # состав коммита после них — значит проверять уже не то, что коммитится.
+      # Перенесён из .claude/hooks/ (миграция на Harness 2026-12-10); версия в
+      # scripts/ переживает удаление .claude/ и работает в CI (ci.yml, job guard).
+      - id: pre-commit-guard
+        name: "в коммите только файлы проекта"
+        entry: bash scripts/pre-commit-guard.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: check-layers
         name: Check layer violations
         entry: python tools/check_layers.py
+        language: python
+        pass_filenames: false
+        always_run: true
+
+      # check-docs: правило «один вход» в develop/ — каждый документ проиндексирован
+      # в develop/README.md, обратные ссылки ведут на существующие файлы, в планах
+      # нет закрытых пунктов, а в docs/ нет документов про разработку. Гвард был
+      # написан, но не подключён ни к pre-commit, ни к CI, поэтому индекс
+      # развивался вручную. Аудит — develop/rules.md.
+      - id: check-docs
+        name: develop/ index and files agree
+        entry: python tools/check_docs.py
         language: python
         pass_filenames: false
         always_run: true

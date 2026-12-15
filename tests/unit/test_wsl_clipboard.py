@@ -36,6 +36,8 @@ def test_copy_uses_clip_exe_when_running_under_wsl(monkeypatch) -> None:
 
 
 def test_paste_uses_powershell_when_running_under_wsl(monkeypatch) -> None:
+    """Without a usable display (console WSL) the Windows interop is the only reader."""
+    monkeypatch.setattr(copy_as, "_paste_via_tkinter", lambda: None)
     monkeypatch.setattr(copy_as, "_is_wsl", lambda: True)
     monkeypatch.setattr(
         copy_as,
@@ -49,6 +51,45 @@ def test_paste_uses_powershell_when_running_under_wsl(monkeypatch) -> None:
     )
 
     assert copy_as.paste_from_clipboard() == "text from windows clipboard"
+
+
+def test_paste_reads_through_tk_before_spawning_powershell(monkeypatch) -> None:
+    """Tk answers in ~0.1 s where a PowerShell start costs ~4 s under WSL.
+
+    On WSLg the X11 clipboard the Tk reads *is* the Windows clipboard, so the
+    fast path is correct there; the slow interop stays as the fallback.
+    """
+    calls: list[list[str]] = []
+
+    def no_subprocess(args, **kwargs):
+        calls.append(args)
+        return _Completed(0, b"from powershell")
+
+    monkeypatch.setattr(copy_as, "_paste_via_tkinter", lambda: "fast tk text")
+    monkeypatch.setattr(copy_as, "_is_wsl", lambda: True)
+    monkeypatch.setattr(copy_as, "_find_executable", lambda name: "powershell.exe")
+    monkeypatch.setattr(copy_as.subprocess, "run", no_subprocess)
+
+    assert copy_as.paste_from_clipboard() == "fast tk text"
+    assert calls == [], "the slow Windows interop must not be spawned when Tk already answered"
+
+
+def test_paste_falls_back_to_powershell_when_tk_has_nothing(monkeypatch) -> None:
+    """An empty Tk read (no display / empty selection) must not end the chain."""
+    monkeypatch.setattr(copy_as, "_paste_via_tkinter", lambda: None)
+    monkeypatch.setattr(copy_as, "_is_wsl", lambda: True)
+    monkeypatch.setattr(
+        copy_as,
+        "_find_executable",
+        lambda name: "powershell.exe" if name.startswith("powershell") else None,
+    )
+    monkeypatch.setattr(
+        copy_as.subprocess,
+        "run",
+        lambda args, **kwargs: _Completed(0, b"from windows\r\n"),
+    )
+
+    assert copy_as.paste_from_clipboard() == "from windows"
 
 
 def test_paste_falls_through_when_the_windows_clipboard_is_empty(monkeypatch) -> None:
@@ -70,6 +111,7 @@ def test_paste_falls_through_when_the_windows_clipboard_is_empty(monkeypatch) ->
 
     monkeypatch.setattr(builtins, "__import__", _no_tkinter)
     monkeypatch.setattr(copy_as, "_x11_display_ok", lambda: False)
+    monkeypatch.setattr(copy_as, "_paste_via_tkinter", lambda: None)
     monkeypatch.setattr(copy_as, "_is_wsl", lambda: True)
 
     def only_powershell(args, **kwargs):

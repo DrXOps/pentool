@@ -29,21 +29,33 @@ IntruderScreen .attack-type-desc {
     color: $text-muted;
 }
 
-/* ── Top area (template + payloads side by side) ────────────────────── */
+/* ── Top area: left column (Positions over Results) | right column ───── */
+IntruderScreen .intruder-tab-body {
+    height: 1fr;
+    layout: vertical;
+}
 IntruderScreen .intruder-top-area {
     layout: horizontal;
     height: 1fr;
     min-height: 8;
 }
 
-IntruderScreen .intruder-positions-panel {
+IntruderScreen .intruder-left-col {
+    /* Positions sits above Results; both take a share of the left half. */
     width: 1fr;
     height: 100%;
     layout: vertical;
 }
+
+IntruderScreen .intruder-positions-panel {
+    width: 1fr;
+    height: 1fr;
+    min-height: 6;
+    layout: vertical;
+}
 IntruderScreen .intruder-template-panel {
     width: 100%;
-    height: 100%;
+    height: 1fr;
     min-height: 3;
 }
 IntruderScreen .intruder-template-panel .text-area--selection {
@@ -54,6 +66,23 @@ IntruderScreen .intruder-body-right {
     width: 1fr;
     height: 100%;
     layout: vertical;
+}
+
+/* Actions and Progress are a third shorter than the thirds they used to be
+   (both were 1fr and took ~9-10 rows each); Payloads, the growing block,
+   takes the freed height (height: 1fr below). The explicit heights matter:
+   an auto/1fr child inside a 100%-height column would otherwise stretch. */
+IntruderScreen .intruder-actions-row {
+    height: 1;
+    layout: horizontal;
+}
+IntruderScreen .intruder-actions {
+    height: 6;
+    width: 1fr;
+}
+IntruderScreen .intruder-progress-box {
+    height: 6;
+    width: 1fr;
 }
 
 /* ── Payloads panel ─────────────────────────────────────────────────── */
@@ -108,6 +137,8 @@ IntruderScreen .intruder-results-area {
 }
 
 IntruderScreen .progress-row {
+    /* One row: the dashboard CPU scale with half-height blocks
+       (MODULE_GAUGE_SLIM) — half the height of the dashboard bar. */
     height: 1;
     background: transparent;
     padding: 0 1;

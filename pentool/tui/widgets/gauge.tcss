@@ -1,0 +1,7 @@
+/* GaugeBar — the shared progress/CPU scale widget (see gauge.py). */
+
+GaugeBar {
+    width: 1fr;
+    height: 1;
+    content-align: left middle;
+}

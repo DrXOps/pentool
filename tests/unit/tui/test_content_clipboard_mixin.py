@@ -4,7 +4,7 @@ The mixin used to declare its handlers with ``@on(...)``. Textual registers
 ``@on`` handlers only in the concrete class that defines them (it walks the
 class ``__dict__``, not the MRO), so on a plain mixin the handlers were never
 registered and every Copy/Paste button in the app silently did nothing.
-See docs/audit/2026-11-21-tui-report.md, finding F-001.
+See history: develop/DONE.md.
 """
 
 from __future__ import annotations
@@ -67,6 +67,7 @@ class TestMixinDispatchesByConvention:
             await pilot.pause()
 
             panel.post_message(ContentPanel.PasteRequested(panel))
+            await app.workers.wait_for_complete()
             await pilot.pause()
 
             assert app.pasted == ["CLIP"], (
@@ -83,6 +84,7 @@ class TestMixinDispatchesByConvention:
             await pilot.pause()
 
             panel.post_message(ContentPanel.PasteRequested(panel))
+            await app.workers.wait_for_complete()
             await pilot.pause()
 
             assert app.pasted == []
@@ -146,6 +148,7 @@ class TestPasteIntoTypedWidgets:
             await pilot.pause()
 
             panel.post_message(ContentPanel.PasteRequested(panel))
+            await app.workers.wait_for_complete()
             await pilot.pause()
 
             assert area.text == "CLIP world"
@@ -167,6 +170,7 @@ class TestPasteIntoTypedWidgets:
             await pilot.pause()
 
             panel.post_message(ContentPanel.PasteRequested(panel))
+            await app.workers.wait_for_complete()
             await pilot.pause()
 
             assert area.text == "abCLIP"

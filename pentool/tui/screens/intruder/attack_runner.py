@@ -1,6 +1,6 @@
 """Starting, stopping and supervising Intruder attacks — one responsibility, one file.
 
-Extracted from `IntruderScreen` (docs/audit/2026-11-21-tui-report.md, step 5.6): the attack lifecycle
+Extracted from `IntruderScreen` (history: develop/DONE.md): the attack lifecycle
 was ~200 lines in the middle of a 2 900-line screen, mixed with template editing, payload
 lists and table rendering. The screen keeps the DOM it must draw; the lifecycle lives here.
 
@@ -240,9 +240,15 @@ class AttackRunner:
                 )
 
     def progress(self, done: int, total: int, tab: Any | None = None) -> None:
-        """Move the tab's progress bar and "N/M" label."""
+        """Move the tab's progress gauge and the "N/M" label.
+
+        The gauge draws the percentage itself (the shared CPU-scale look); the
+        label keeps the raw done/total counts.
+        """
         from textual.css.query import NoMatches
-        from textual.widgets import ProgressBar, Static
+        from textual.widgets import Static
+
+        from pentool.tui.widgets.gauge import GaugeBar
 
         screen = self._screen
         if tab is None:
@@ -250,18 +256,14 @@ class AttackRunner:
         if tab is None:
             return
         try:
-            bar = screen.query_one(f"#{screen._wid(tab.tab_id, screen._TabId.ATTACK_PROGRESS)}", ProgressBar)
-            if done == 0:
-                bar.update(total=max(1, total), progress=0)
-            else:
-                bar.advance(done - bar.progress)
+            bar = screen.query_one(f"#{screen._wid(tab.tab_id, screen._TabId.ATTACK_PROGRESS)}", GaugeBar)
+            bar.set_progress(done, max(1, total))
         except NoMatches as exc:
             # The tab was closed mid-attack: the bar is gone, the attack is not.
             logger.debug("intruder progress bar: %s", exc)
         try:
-            percent = f"{done / total * 100:.1f}%" if total > 0 else "0%"
             label = screen.query_one(f"#{screen._wid(tab.tab_id, screen._TabId.PROGRESS_LABEL)}", Static)
-            label.update(f"{done}/{total} ({percent})")
+            label.update(f"{done}/{total}")
         except NoMatches as exc:
             logger.debug("intruder progress label: %s", exc)
 

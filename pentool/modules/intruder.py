@@ -518,6 +518,23 @@ def _lazy_cartesian_product(*sets):
             yield (head,) + rest
 
 
+def _template_host(template: str) -> str:
+    """Host the attack template targets, or ``""`` when it cannot be read.
+
+    Used only for the project's per-host request limit: every request of one
+    attack goes to the same host, so it is resolved once instead of per request.
+    """
+    try:
+        from pentool.utils.parser import parse_http_request
+        from pentool.utils.rate_limit import host_from_url
+
+        request = parse_http_request(substitute_payload(template, []))
+        return host_from_url(getattr(request, "url", "") or "")
+    except Exception:  # noqa: BLE001 — an unreadable template just skips the limit
+        logger.debug("intruder: template host not resolved", exc_info=True)
+        return ""
+
+
 def _parse_retry_after(headers) -> float | None:
     """Seconds from a `Retry-After` header; HTTP-dates are ignored (numeric form only)."""
     if not headers:
@@ -768,6 +785,12 @@ class IntruderAttack:
         owns_client = self._http_client is None
         client = self._http_client or _http_client_mod.HTTPClient(timeout=self._config.timeout)
 
+        # Project-wide per-host rate limit (Settings → Network). Applied per request
+        # inside the worker pool so it also holds when several attacks/scans run.
+        from pentool.utils.rate_limit import wait_for_slot
+
+        target_host = _template_host(self._config.template)
+
         async def _run_one(req_num: int, payload_values: list[str]) -> None:
             if self._stopped:
                 return
@@ -784,6 +807,10 @@ class IntruderAttack:
                 await _wait_cooldown()
                 if self._stopped:
                     return
+                if target_host:
+                    await wait_for_slot(target_host)
+                    if self._stopped:
+                        return
                 # Delay: the adaptive value (when enabled) moves between the user's minimum
                 # and the cap, so a target under load is not hammered at the old rate.
                 delay_ms = self._limits.delay_ms if self._limits is not None else self._config.delay_ms

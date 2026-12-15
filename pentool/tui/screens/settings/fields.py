@@ -289,8 +289,8 @@ NETWORK = SectionSpec(
             "scan_marker_enabled",
             "set-scan-marker-enabled",
             "bool",
-            label="Scan Marker Header",
-            widget_label="Add custom header to all scan requests",
+            label="Custom request header",
+            widget_label="Add this header to every request of this project",
         ),
         FieldSpec(
             "scan_marker_name",
@@ -318,6 +318,10 @@ NETWORK = SectionSpec(
             label="Use payload prefix",
             widget_label="Prepend the prefix to the injected payload",
         ),
+        # The per-host request limit is a project-scoped setting (stored in
+        # `project_settings`, see services/host_limit.py), not a config.yaml key:
+        # its two widgets are composed by hand in the Network pane, like the
+        # custom request header, and saved by SettingsScreen directly.
     ),
 )
 

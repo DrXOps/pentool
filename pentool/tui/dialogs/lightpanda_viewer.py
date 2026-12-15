@@ -13,6 +13,7 @@ from textual.widgets import RichLog, Static
 from pentool.core.logging import get_logger
 from pentool.tui.dialogs.base_dialog import BaseDialog
 from pentool.tui.markup import esc
+from pentool.utils.custom_headers import lightpanda_args
 
 logger = get_logger(__name__)
 
@@ -52,6 +53,7 @@ class LightpandaViewer(BaseDialog[None]):
                 "fetch",
                 "--dump",
                 "markdown",
+                *lightpanda_args(),
                 self._url,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

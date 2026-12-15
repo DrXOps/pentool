@@ -25,6 +25,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from pentool.utils.custom_headers import lightpanda_args
+
 # stdlib logging (NOT pentool.core.logging) — utils/ must not import core/.
 logger = logging.getLogger(__name__)
 
@@ -243,7 +245,7 @@ async def lightpanda_fetch_html(
     binary = find_lightpanda_binary()
     if binary is None:
         return None
-    cmd = [binary, "fetch", "--dump", "html", url]
+    cmd = [binary, "fetch", "--dump", "html", *lightpanda_args(), url]
     try:
         # Executes JS and prints the serialized DOM. Output may be large for
         # heavy pages — cap to a sane bound and run in an executor thread so

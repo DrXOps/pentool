@@ -135,6 +135,37 @@ class TestScanServiceRun:
         )
 
     @pytest.mark.asyncio
+    async def test_max_rps_forwarded_to_engine(
+        self,
+        scanner_api,
+        spider_api,
+        event_bus,
+    ):
+        """The request-per-second cap chose in the Scanner tab must reach the
+        engine via configure_engine, not stay in the UI."""
+        from pentool.modules.spider import SpiderResult
+        from pentool.services.scan_service import ScanService
+
+        spider_api.crawl = AsyncMock(
+            return_value=SpiderResult(
+                base_url="https://example.com",
+                pages=[],
+                auth_headers={},
+            )
+        )
+        scanner_api.run_active_on_requests = AsyncMock(return_value=[])
+        scanner_api.save_findings = AsyncMock(return_value=None)
+        scanner_api.configure_engine = Mock(return_value=None)
+
+        service = ScanService(scanner_api, spider_api, event_bus)
+        config = ScanConfig(targets=["https://example.com"], resume=False, max_rps=7.5)
+
+        await service.run(config)
+
+        kwargs = scanner_api.configure_engine.call_args.kwargs
+        assert kwargs.get("max_rps") == 7.5
+
+    @pytest.mark.asyncio
     async def test_auth_headers_forwarded_to_engine_http_client(
         self,
         scanner_api,

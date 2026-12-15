@@ -31,6 +31,14 @@ from pentool.core.logging import setup_logging
     "--delay", "cli_delay", default=0.0, type=float, show_default=True, help="Delay between requests (seconds)."
 )
 @click.option(
+    "--max-rps",
+    "cli_max_rps",
+    default=0.0,
+    type=float,
+    show_default=True,
+    help="Maximum requests per second for the whole scan (0 = unlimited).",
+)
+@click.option(
     "--no-browser",
     "cli_no_browser",
     is_flag=True,
@@ -90,6 +98,7 @@ def cli(
     cli_checks: str | None,
     cli_threads: int,
     cli_delay: float,
+    cli_max_rps: float,
     cli_crawl: bool,
     cli_depth: int,
     cli_max_pages: int,
@@ -139,6 +148,7 @@ def cli(
                 check_names=names,
                 concurrency=cli_threads,
                 delay=cli_delay,
+                max_rps=cli_max_rps,
                 use_ai=cli_ai,
                 crawl=cli_crawl,
                 crawl_depth=cli_depth,
@@ -194,7 +204,7 @@ def cli(
 # and the docs kept pointing at while it did not exist (`pentool license trial` used to
 # answer "No such command"). The other modules in this package (`scan.py`, `proxy.py`,
 # `ai_cmd.py`, `project.py`) are still unreachable and are tracked for removal in
-# develop/audits/2026-11-21-tui-report.md — mounting a command that half-works is worse than none.
+# develop/DONE.md — mounting a command that half-works is worse than none.
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)

@@ -20,6 +20,7 @@ from threading import Lock
 from typing import Any
 
 from pentool.core.logging import get_logger
+from pentool.utils.custom_headers import merge_headers
 
 logger = get_logger(__name__)
 
@@ -215,7 +216,7 @@ async def detect_tech(url: str, force: bool = False, js_render: bool = False) ->
     import aiohttp
 
     timeout = aiohttp.ClientTimeout(total=10)
-    req_headers = {"User-Agent": "Mozilla/5.0 Pentool TechDetector/1.0"}
+    req_headers = merge_headers({"User-Agent": "Mozilla/5.0 Pentool TechDetector/1.0"})
     signals: dict[str, Any] = {"headers": {}, "html": [], "cookies": []}
 
     try:
@@ -533,7 +534,7 @@ async def _probe_wp_version(url: str) -> str | None:
     import aiohttp
 
     timeout = aiohttp.ClientTimeout(total=5)
-    headers = {"User-Agent": "Pentool TechDetector/1.0"}
+    headers = merge_headers({"User-Agent": "Pentool TechDetector/1.0"})
 
     # Try /wp-json/wp/v2/
     try:
@@ -569,7 +570,7 @@ async def _probe_graphql(url: str) -> bool:
     import aiohttp
 
     timeout = aiohttp.ClientTimeout(total=5)
-    headers = {"User-Agent": "Pentool TechDetector/1.0", "Content-Type": "application/json"}
+    headers = merge_headers({"User-Agent": "Pentool TechDetector/1.0", "Content-Type": "application/json"})
     query = {"query": "{__schema{types{name}}}"}
 
     gql_paths = ["/graphql", "/api/graphql", "/gql", "/query"]
