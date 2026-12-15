@@ -21,8 +21,10 @@ from pentool.core.logging import get_logger
 
 # Same Worker as pentool.core.license — kept as a separate literal here
 # (rather than importing _LICENSE_API_BASE) so crash reporting has no
-# import-time dependency on the licensing module.
-_API_BASE = "https://pentool-license.akashtanov2020.workers.dev"
+# import-time dependency on the licensing module. The custom domain is the
+# same Worker route as the license API (workers.dev is blocked on some
+# networks).
+_API_BASE = "https://license.pentool.pro"
 
 logger = get_logger(__name__)
 

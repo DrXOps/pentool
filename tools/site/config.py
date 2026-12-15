@@ -23,7 +23,8 @@ TAGLINE_EN = "Web pentesting in your terminal"
 
 #: Payment: Coinso issues the invoice. The amount is computed server-side by the
 #: licence worker; the site only displays the price and forwards e-mail + slots.
-CHECKOUT_API = "https://pentool-license.akashtanov2020.workers.dev/api/checkout"
+#: Served on the custom domain: `workers.dev` is blocked on some networks.
+CHECKOUT_API = "https://license.pentool.pro/api/checkout"
 
 #: PRO price, USD per year. First slot, then every additional slot.
 PRICE_FIRST_SLOT = 29

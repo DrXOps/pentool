@@ -29,6 +29,7 @@ pentool --url https://example.com --headless \\
 | `--check NAMES` | all | Comma-separated checks: `xss,sqli,lfi,ssti,xxe,ssrf,open_redirect,info_leak` |
 | `--threads N` | 10 | Parallel scan threads |
 | `--delay SEC` | 0.0 | Delay between requests |
+| `--max-rps N` | 0 (unlimited) | Hard cap on requests per second for the whole scan; applies to every request (checks, fingerprint, baseline) |
 | `--ai` | — | Enable AI-assisted scanning (endpoint discovery, WAF bypass, payload gen). Launches MCP server. |
 | `--no-browser` | — | With `--url`: skip the built-in browser, make one plain HTTP request. |
 | `--install-browser` | — | Download the Lightpanda JS browser (~150 MiB, one time) without asking. |
@@ -216,6 +217,7 @@ docker compose up
 
 - Start with `--threads 10` — increase if the target handles it
 - Add `--delay 0.5` for rate-limited targets
+- Use `--max-rps 5` to cap the scan at a fixed request rate regardless of how many threads run
 - Use `--crawl` for dynamic sites (SPA, JS-heavy)
 - Disable unneeded checks with `--check xss,sqli` for speed
 

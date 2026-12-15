@@ -40,7 +40,26 @@ def _base_version(v: str) -> str:
         return m.group(0) if m else v
 
 
-_LICENSE_API_BASE = "https://pentool-license.akashtanov2020.workers.dev"
+#: License API host. It is served by the `pentool-license` Cloudflare Worker
+#: through the `license.pentool.pro/api/*` route. The previous host
+#: (`pentool-license.akashtanov2020.workers.dev`) is a shared workers.dev
+#: domain that some networks block; a timeout there looked like "server
+#: unreachable" and broke both licence activation and the trial button.
+_LICENSE_API_BASE = "https://license.pentool.pro"
+
+
+def _describe_network_error(exc: BaseException) -> str:
+    """Readable reason for a failed license-server call.
+
+    aiohttp's ``TimeoutError`` and some connector errors carry an empty
+    message, so the notification used to read "License server unreachable: "
+    with nothing after it. Always name the exception type and the host that
+    could not be reached, and keep the original message when there is one.
+    """
+    detail = str(exc).strip()
+    kind = type(exc).__name__
+    reason = f"{kind}: {detail}" if detail else kind
+    return f"{reason} ({_LICENSE_API_BASE})"
 
 # PRO package delivery
 PRO_PACKAGE_DIR = Path.home() / ".pentool" / "pro"
@@ -421,7 +440,7 @@ async def activate_license(key: str) -> LicenseInfo:
             plan="free",
             machine_id=machine_id,
             license_key=key,
-            error=f"License server unreachable: {exc}",
+            error=f"License server unreachable: {_describe_network_error(exc)}",
         )
 
 
@@ -588,7 +607,7 @@ async def start_trial() -> LicenseInfo:
             valid=False,
             plan="free",
             machine_id=machine_id,
-            error=f"License server unreachable: {exc}",
+            error=f"License server unreachable: {_describe_network_error(exc)}",
         )
 
 
