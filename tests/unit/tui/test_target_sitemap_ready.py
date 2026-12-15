@@ -53,11 +53,17 @@ async def test_a_project_switch_resets_readiness() -> None:
 
 
 def test_the_seed_waits_for_readiness() -> None:
-    """The app's handler awaits `wait_sitemap_ready` before adding the host."""
+    """The app awaits `wait_sitemap_ready` before adding the host to the map.
+
+    The ordering lives in `_add_url_to_target_and_flush`, which the `--url` seed and
+    the Recon row visit share; the message handler delegates to it.
+    """
     import inspect
 
     from pentool.tui.app import PentoolApp
 
-    source = inspect.getsource(PentoolApp.on_send_url_to_target)
+    handler = inspect.getsource(PentoolApp.on_send_url_to_target)
+    assert "_add_url_to_target_and_flush" in handler, "the handler no longer delegates to the shared helper"
+    source = inspect.getsource(PentoolApp._add_url_to_target_and_flush)
     assert "wait_sitemap_ready" in source, "сид добавляет хост, не дождавшись загрузки карты"
     assert source.index("wait_sitemap_ready") < source.index("add_request_from_proxy")

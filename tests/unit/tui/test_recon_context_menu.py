@@ -29,6 +29,8 @@ class _RecordingApp:
         self.copied: list[str] = []
         self.switched: list[str] = []
         self.mounted: list[object] = []
+        self.posted: list[object] = []
+        self.visit_calls: list[tuple[str, str]] = []
 
     def show_context_menu(self, items, x, y, callback=None):  # noqa: ANN001, ANN202
         self.menus.append((list(items), x, y, callback))
@@ -44,6 +46,12 @@ class _RecordingApp:
 
     def action_switch_module(self, module_id):  # noqa: ANN001, ANN202
         self.switched.append(module_id)
+
+    def post_message(self, message):  # noqa: ANN001, ANN202
+        self.posted.append(message)
+
+    def visit_url_for_repeater(self, url, method="GET"):  # noqa: ANN001, ANN202
+        self.visit_calls.append((url, method))
 
     async def ensure_module_screen(self, module_id, expect=None):  # noqa: ANN001, ANN202
         return None
@@ -102,17 +110,61 @@ def test_subdomain_menu_offers_the_three_sends(fake) -> None:  # noqa: ANN001
         assert expected in labels, f"{expected} missing from the subdomain menu: {labels}"
 
 
-def test_menu_action_reaches_the_target_module(fake) -> None:  # noqa: ANN001
+def test_menu_action_hands_the_row_to_the_browser_visit(fake) -> None:  # noqa: ANN001
     import asyncio
 
     screen, app = fake
     # The menu stores the URL; the callback reads it.
     screen._open_row_menu("recon-endpoints-table", 0, 1, 1)
-    # A missing module screen is enough for the routing check: the switch call
-    # happens after the send.
     asyncio.run(screen._cm_callback("repeater", "endpoint", None))
 
-    assert app.switched == ["repeater"], f"endpoint was not sent to Repeater: {app.switched}"
+    assert app.visit_calls == [("https://api.example.com/admin", "POST")], (
+        f"endpoint was not handed to the in-project browser visit: {app.visit_calls}"
+    )
+
+
+def test_repeater_fallback_sends_a_real_raw_request(fake) -> None:  # noqa: ANN001
+    """Without the App capture path the row must still open a non-empty request.
+
+    The old code called `add_tab_from_request`, which Repeater never had, so the
+    module opened an empty tab ("an empty request arrives in Repeater").
+    """
+    import asyncio
+
+    from pentool.tui.messages import SendToRepeater
+
+    screen, app = fake
+    app.visit_url_for_repeater = None  # simulate a host without the capture path
+    screen._open_row_menu("recon-subdomains-table", 0, 1, 1)
+    asyncio.run(screen._cm_callback("repeater", "subdomain", None))
+
+    assert len(app.posted) == 1, f"no request was posted to Repeater: {app.posted}"
+    message = app.posted[0]
+    assert isinstance(message, SendToRepeater)
+    assert message.raw.startswith("GET / HTTP/1.1"), f"empty/broken request: {message.raw!r}"
+    assert "Host: api.example.com" in message.raw
+    assert "\r\n\r\n" in message.raw
+
+
+def test_intruder_receives_a_raw_request_string(fake) -> None:  # noqa: ANN001
+    """Intruder expects raw HTTP text, not a `ParsedRequest` object.
+
+    Handing it an object loaded nothing: `load_request(raw: str)` stored it as
+    pending text and the tab opened empty.
+    """
+    import asyncio
+
+    from pentool.tui.messages import SendToIntruder
+
+    screen, app = fake
+    screen._open_row_menu("recon-endpoints-table", 0, 1, 1)
+    asyncio.run(screen._cm_callback("intruder", "endpoint", None))
+
+    assert len(app.posted) == 1, f"no request was posted to Intruder: {app.posted}"
+    message = app.posted[0]
+    assert isinstance(message, SendToIntruder)
+    assert message.raw.startswith("GET /admin HTTP/1.1")
+    assert "Host: api.example.com" in message.raw
 
 
 def test_copy_action_puts_the_url_on_the_clipboard(fake) -> None:  # noqa: ANN001

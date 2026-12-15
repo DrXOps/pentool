@@ -190,6 +190,91 @@ async def test_sitemap_is_filled_and_saved() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_entered_host_lands_in_the_sitemap_even_without_findings() -> None:
+    """The domain the user typed is a host in its own right.
+
+    Target used to receive only verified endpoints, so a run that found none left
+    the site map empty — "the initial host is not added to Target".
+    """
+    sitemap = _Sitemap()
+    runner = DiscoveryRunner(
+        http_client=FakeClient({}),
+        resolver=FakeResolver({}),
+        sitemap=sitemap,
+        crt_client=FakeCrtClient(),
+    )
+
+    await runner.run(
+        "example.com",
+        run_subdomains=False,
+        run_endpoints=False,
+        run_real_ip=False,
+        run_param_fuzz=False,
+    )
+
+    urls = dict(sitemap.added)
+    assert "https://example.com/" in urls, f"initial host missing from the site map: {urls}"
+    assert urls["https://example.com/"] == "recon"
+    assert sitemap.saved >= 1, "the host was not flushed to storage"
+
+
+@pytest.mark.asyncio
+async def test_alive_subdomains_land_in_the_sitemap_as_hosts() -> None:
+    sitemap = _Sitemap()
+    hosts = {"www.example.com": "1.2.3.4"}
+    runner = DiscoveryRunner(
+        http_client=FakeClient({}),
+        resolver=FakeResolver(hosts),
+        sitemap=sitemap,
+        crt_client=FakeCrtClient(),
+    )
+
+    await runner.run(
+        "example.com",
+        run_subdomains=True,
+        run_endpoints=False,
+        run_real_ip=False,
+        run_param_fuzz=False,
+    )
+
+    urls = dict(sitemap.added)
+    assert "https://example.com/" in urls, f"entered host missing: {urls}"
+    assert "https://www.example.com/" in urls, f"alive subdomain missing: {urls}"
+    assert urls["https://www.example.com/"] == "recon"
+    assert "https://mail.example.com/" not in urls, "an unresolvable wordlist name made it into the map"
+
+
+@pytest.mark.asyncio
+async def test_host_findings_are_emitted_for_the_target_tree() -> None:
+    """`ReconDiscovered` reaches the app (EventBus has `emit`, not `publish`)."""
+    from pentool.core.event_bus import EventBus, override_event_bus
+    from pentool.core.events import ReconDiscovered
+
+    bus = EventBus()
+    seen: list[ReconDiscovered] = []
+    bus.subscribe(ReconDiscovered, seen.append)
+    hosts = {"www.example.com": "1.2.3.4"}
+    with override_event_bus(bus):
+        runner = DiscoveryRunner(
+            http_client=FakeClient({}),
+            resolver=FakeResolver(hosts),
+            sitemap=_Sitemap(),
+            crt_client=FakeCrtClient(),
+        )
+        await runner.run(
+            "example.com",
+            run_subdomains=True,
+            run_endpoints=False,
+            run_real_ip=False,
+            run_param_fuzz=False,
+        )
+
+    emitted = {(event.host, event.path) for event in seen}
+    assert ("example.com", "/") in emitted, f"initial host not announced: {emitted}"
+    assert ("www.example.com", "/") in emitted, f"alive subdomain not announced: {emitted}"
+
+
+@pytest.mark.asyncio
 async def test_stop_unwinds_a_run_immediately() -> None:
     control = RunControl()
     client = FakeClient(_routes())

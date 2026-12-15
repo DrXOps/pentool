@@ -2408,22 +2408,209 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
     @on(SendToRepeater)
     async def on_send_to_repeater(self, msg: SendToRepeater) -> None:
         try:
-            # Get-or-mount: the user may never have opened Repeater in this run,
-            # and "Send to Repeater" must still work — that is what the helper is
-            # for. The switch right after only reveals it.
-            repeater = await self.ensure_module_screen("repeater")
-            if repeater is None:
-                self.notify("Repeater is unavailable", severity="error")
-                return
-            repeater.load_request_in_new_tab(msg.raw)
-            self.action_switch_module("repeater")
-            self.call_after_refresh(self._focus_repeater_editor, repeater)
-            self.notify("→ Repeater", severity="information")
-            self._add_raw_to_target(msg.raw)
+            await self.deliver_to_repeater(msg.raw)
         except Exception as exc:
             from pentool.core.error_guard import err
 
             err(exc, "Send to Repeater", self, severity="error")
+
+    async def deliver_to_repeater(self, raw: str) -> None:
+        """Open a new Repeater tab with `raw`, reveal it and record it in Target."""
+        # Get-or-mount: the user may never have opened Repeater in this run,
+        # and "Send to Repeater" must still work — that is what the helper is
+        # for. The switch right after only reveals it.
+        repeater = await self.ensure_module_screen("repeater")
+        if repeater is None:
+            self.notify("Repeater is unavailable", severity="error")
+            return
+        repeater.load_request_in_new_tab(raw)
+        self.action_switch_module("repeater")
+        self.call_after_refresh(self._focus_repeater_editor, repeater)
+        self.notify("→ Repeater", severity="information")
+        self._add_raw_to_target(raw)
+
+    # ── Recon row → the current project, the browser, Repeater ───────────────
+
+    def visit_url_for_repeater(self, url: str, method: str = "GET") -> None:
+        """Open a Recon row the way `--url` opens a target, but in THIS project.
+
+        The visit runs in an App worker: the context-menu callback must not wait
+        for the browser (it runs on the app message pump), and a screen worker
+        would be cancelled if the user switches module mid-fetch. The captured
+        request — or a plain GET when nothing was captured — is then sent to
+        Repeater; the host is already in Target.
+        """
+        try:
+            self.notify(f"Opening {url} in the browser through the proxy…", timeout=3)
+            self.run_worker(
+                self._visit_url_for_repeater(url, method),
+                name="visit-for-repeater",
+                group="recon-visit",
+                exclusive=False,
+                exit_on_error=False,
+            )
+        except Exception:
+            logger.exception("visit-for-repeater: worker not started for %s", url)
+
+    async def _visit_url_for_repeater(self, url: str, method: str) -> None:
+        from pentool.utils.parser import ParsedRequest, build_http_request
+
+        raw: str | None = None
+        try:
+            raw = await self.visit_url_in_project(url)
+        except Exception:
+            logger.exception("visit-for-repeater: browser visit failed for %s", url)
+        if not raw:
+            raw = build_http_request(ParsedRequest(method=(method or "GET").upper(), url=url, headers={}))
+        try:
+            await self.deliver_to_repeater(raw)
+        except Exception as exc:
+            from pentool.core.error_guard import err
+
+            err(exc, "Send to Repeater", self, severity="error")
+
+    async def visit_url_in_project(self, url: str, *, timeout: float = 140.0) -> str | None:
+        """Visit `url` through the built-in browser in the CURRENT project.
+
+        The `--url` capture path without creating/switching a project:
+        the URL goes into Target/SiteMap first, the proxy is started if needed,
+        Lightpanda fetches the page through it (plain HTTP when the browser is
+        not installed), the traffic lands in HTTP History + Target, and the raw
+        request of the captured exchange is returned. `None` means nothing was
+        captured — the caller decides on a fallback request.
+        """
+        from pentool.utils.parser import ParsedRequest
+        from pentool.utils.urls import host_of, normalize_url
+
+        target_url = normalize_url(url)
+        host = host_of(target_url)
+        if not host:
+            logger.warning("visit: not a URL: %r", url)
+            return None
+
+        # Target first: even a slow or failed browser fetch must leave the host in
+        # the project tree ("the subdomain is not in Target").
+        try:
+            await self._add_url_to_target_and_flush(ParsedRequest(method="GET", url=target_url))
+        except Exception:
+            logger.exception("visit: %s not added to Target", target_url)
+
+        try:
+            from pentool.tui.mixins.auto_scope import _force_scope_host
+
+            _force_scope_host(host, self)
+        except Exception:
+            logger.exception("visit: scope failed for %s", target_url)
+
+        if getattr(self, "_proxy", None) is None:
+            logger.warning("visit: no proxy — %s cannot be captured", target_url)
+            return None
+        try:
+            if not self._proxy.is_running:
+                self._start_proxy(notify=False)
+        except Exception:
+            logger.exception("visit: proxy start failed for %s", target_url)
+
+        try:
+            loop = asyncio.get_running_loop()
+            ok = await asyncio.wait_for(
+                loop.run_in_executor(None, self._do_browser_fetch_sync, [target_url]),
+                timeout=timeout,
+            )
+        except Exception:
+            logger.warning("visit: browser fetch failed for %s", target_url, exc_info=True)
+            ok = False
+        if ok:
+            try:
+                self.call_after_refresh(self._refresh_target_tree)
+            except Exception:
+                logger.debug("visit: Target refresh not scheduled", exc_info=True)
+
+        raw = await self._captured_raw_request(target_url)
+        if raw is None:
+            logger.info("visit: no captured request for %s", target_url)
+        return raw
+
+    async def _captured_raw_request(self, url: str, *, wait_s: float = 4.0) -> str | None:
+        """Wait for the proxy to store the exchange for `url`; return it as raw HTTP.
+
+        Completion events are delivered to the app after the browser exits, so
+        the row may appear a moment later. Exact URL wins over another path of
+        the same host; CONNECT tunnels are ignored.
+        """
+        from urllib.parse import urlparse
+
+        from pentool.utils.parser import ParsedRequest, build_http_request
+        from pentool.utils.urls import host_of, normalize_url
+
+        service = getattr(self, "_proxy_service", None)
+        if service is None:
+            return None
+        wanted = normalize_url(url)
+        wanted_host = host_of(wanted)
+        if not wanted_host:
+            return None
+
+        def same_url(candidate: str, reference: str) -> bool:
+            try:
+                a, b = urlparse(candidate), urlparse(reference)
+            except ValueError:
+                return False
+            return (
+                a.scheme.lower(),
+                (a.hostname or "").lower(),
+                a.port,
+                a.path or "/",
+                a.query,
+            ) == (
+                b.scheme.lower(),
+                (b.hostname or "").lower(),
+                b.port,
+                b.path or "/",
+                b.query,
+            )
+
+        deadline = time.monotonic() + max(wait_s, 0.0)
+        chosen: dict | None = None
+        while True:
+            rows: list[dict] = []
+            try:
+                rows = await service.get_history(offset=0, limit=100, desc=True)
+            except Exception:
+                logger.debug("visit: history not read", exc_info=True)
+            matches = [
+                row
+                for row in rows
+                if str(row.get("method") or "").upper() != "CONNECT"
+                and host_of(str(row.get("url") or "")) == wanted_host
+            ]
+            if matches:
+                exact = [row for row in matches if same_url(str(row.get("url") or ""), wanted)]
+                chosen = (exact or matches)[0]
+                break
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.1)
+        if chosen is None:
+            return None
+
+        try:
+            entry = await service.get_full_entry(int(chosen["id"]))
+        except Exception:
+            logger.debug("visit: full history entry not read", exc_info=True)
+            entry = None
+        if not entry:
+            return None
+        headers = entry.get("request_headers") or {}
+        if not isinstance(headers, dict):
+            headers = {}
+        request = ParsedRequest(
+            method=str(entry.get("method") or "GET").upper(),
+            url=str(entry.get("url") or wanted),
+            headers={str(name): str(value) for name, value in headers.items()},
+            body=str(entry.get("request_body") or ""),
+        )
+        return build_http_request(request)
 
     @on(SendToIntruder)
     async def on_send_to_intruder(self, msg: SendToIntruder) -> None:
@@ -2658,27 +2845,37 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         try:
             # The `--url` seed lands here; Target must exist even though the user
             # has not opened it, or the URL would be silently dropped.
-            target = await self.ensure_module_screen("target")
-            if target is None:
-                logger.warning("on_send_url_to_target: Target screen unavailable")
-                return
-            # A freshly mounted Target reads the project's site map in a worker, and that
-            # read *clears* the in-memory nodes. Adding the seed before it finishes put the
-            # host into a map that was then replaced by the (empty) database read — the
-            # host never landed ("with --url Target stays empty").
-            wait_ready = getattr(target, "wait_sitemap_ready", None)
-            if wait_ready is not None:
-                await wait_ready()
-            target.add_request_from_proxy(msg.req)
-            # The `--url` seed adds ONE host, so the debounced flush may never run
-            # before the user restarts: write it through now, otherwise the new
-            # project opens with an empty Target tree ("the host does not land").
-            flush = getattr(target, "flush_sitemap", None)
-            if flush is not None:
-                await flush()
+            await self._add_url_to_target_and_flush(msg.req)
         except Exception:
             # The URL from --url never made it into the site tree.
             logger.exception("on_send_url_to_target: url not added")
+
+    async def _add_url_to_target_and_flush(self, req) -> None:
+        """Put one URL into the Target site map and persist it.
+
+        Used by the `--url` seed and by a Recon row opened in the browser: the
+        host must be in Target even when the Target screen was never opened, and
+        the write has to be on disk before a restart (one host never reaches the
+        batched-flush threshold).
+        """
+        target = await self.ensure_module_screen("target")
+        if target is None:
+            logger.warning("url not added to Target: screen unavailable (%s)", getattr(req, "url", "?"))
+            return
+        # A freshly mounted Target reads the project's site map in a worker, and that
+        # read *clears* the in-memory nodes. Adding the URL before it finishes put the
+        # host into a map that was then replaced by the (empty) database read — the
+        # host never landed ("with --url Target stays empty").
+        wait_ready = getattr(target, "wait_sitemap_ready", None)
+        if wait_ready is not None:
+            await wait_ready()
+        target.add_request_from_proxy(req)
+        # The `--url` seed adds ONE host, so the debounced flush may never run
+        # before the user restarts: write it through now, otherwise the new
+        # project opens with an empty Target tree ("the host does not land").
+        flush = getattr(target, "flush_sitemap", None)
+        if flush is not None:
+            await flush()
 
     @on(ProxyLoadProject)
     def on_proxy_load_project(self, msg: ProxyLoadProject) -> None:
