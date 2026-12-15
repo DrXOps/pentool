@@ -97,7 +97,7 @@ in_whitelist() {
   case "$p" in
     */*) return 1 ;;
     README* | LICENSE* | CHANGELOG* | CONTRIBUTING* | SECURITY.md | \
-    CODE_OF_CONDUCT* | AUTHORS | NOTICE | ailog.sh | pro | \
+    CODE_OF_CONDUCT* | AUTHORS | NOTICE | ailog.sh | pro | AGENTS.md | \
     pyproject.toml | setup.py | setup.cfg | requirements*.txt | tox.ini | pytest.ini | \
     .python-version | .ruff.toml | ruff.toml | mkdocs.yml | \
     package.json | tsconfig.json | jsconfig.json | package-lock.json | yarn.lock | \

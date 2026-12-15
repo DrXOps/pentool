@@ -33,10 +33,11 @@ _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 logger = get_logger(__name__)
 
 #: Frames to wait for a freshly mounted editor to compose its TextArea. Mount
-#: is asynchronous and `call_after_refresh` runs once per frame, so a couple
-#: of attempts is already generous; the cap exists so a genuinely broken
-#: compose fails loudly instead of rescheduling forever.
-_MOUNT_ATTEMPTS = 5
+#: is asynchronous and `call_after_refresh` runs once per frame; a slow machine
+#: (CI) can take more frames than a local run, so the cap is generous — it
+#: exists only so a genuinely broken compose fails loudly instead of
+#: rescheduling forever.
+_MOUNT_ATTEMPTS = 30
 
 
 class _TabState:
@@ -596,7 +597,18 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
         try:
             editor = self._editor(tab_id)
         except Exception as exc:
-            logger.error("repeater: tab %s editor not reachable: %s", tab_id, exc, exc_info=True)
+            # The pane's editor is mounted a few frames after the tab is
+            # announced. On a slow machine (CI) that is more than one
+            # `call_after_refresh` — returning here dropped the tab forever
+            # (no state.ui_ready, nothing saved to the registry). Wait instead
+            # of guessing, same as for the not-yet-composed body below.
+            if self._get_tab_state(tab_id) is not state:
+                # The tab was closed while its editor was still mounting.
+                return
+            if attempt >= _MOUNT_ATTEMPTS:
+                logger.error("repeater: tab %s editor never reachable: %s", tab_id, exc, exc_info=True)
+                return
+            self.call_after_refresh(self._load_request_into, tab_id, state, attempt + 1)
             return
         if not editor.content_mounted:
             # The editor widget exists but its TextArea has not been composed
