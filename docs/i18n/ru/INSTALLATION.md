@@ -194,7 +194,7 @@ echo $LANG    # должно быть en_US.UTF-8, а не C и не POSIX
 
 ### 3. Шрифт, в котором есть нужные глифы
 
-**Сторона WSL (Kitty — терминал, который мы рекомендуем):**
+**Сторона WSL (эталонный терминал — Kitty, Alacritty или WezTerm):**
 
 ```bash
 sudo apt install -y unzip curl fonts-noto-color-emoji
@@ -203,7 +203,7 @@ curl -LO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBra
 unzip -o JetBrainsMono.zip && fc-cache -fv
 ```
 
-### 4. Kitty — основной терминал (рекомендуется на всех платформах, включая WSL)
+### 4. Kitty — эталонный терминал (рекомендуется на всех платформах, включая WSL)
 
 ```bash
 sudo apt install -y kitty
@@ -213,22 +213,21 @@ sudo apt install -y kitty
 
 ```conf
 font_family JetBrainsMono Nerd Font
-font_size 12.0
+font_size 12
 # рамки и блоки
 symbol_map U+2500-U+257F JetBrainsMono Nerd Font
 # эмодзи
 symbol_map U+1F300-U+1FAFF Noto Color Emoji
-# задержки: замерено 15 мс -> 6.7 мс на кадр 120x40 в WSLg
-input_delay 0.01
+# задержка кадра в миллисекундах (дефолт 10); input_delay тоже в мс (дефолт 3)
 repaint_delay 5
 ```
 
 Запуск: `kitty pentool`, либо из Windows:
 `wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
 
-> **Kitty — основной терминал; Windows Terminal и классические Linux-терминалы не
-> рекомендуются.** Полное обоснование, таблица терминалов и траблшутинг:
-> [Поддержка терминалов](TERMINALS.md).
+> **Kitty, Alacritty и WezTerm — эталонные терминалы; Windows Terminal и классические
+> Linux-терминалы не рекомендуются.** Полное обоснование, измеренная таблица терминалов,
+> конфиги для каждого и траблшутинг: [Поддержка терминалов](TERMINALS.md).
 
 Если часть иконок панелей не рисуется — переключите набор в
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).
@@ -250,7 +249,7 @@ infocmp -1 | head -3    # TERM должен быть *-256color, не dumb
 | Рамки двойной ширины, вёрстка едет | в шрифте нет глифов рамок | шаг 3 |
 | Иконки квадратами | нет emoji/Nerd шрифта | шаг 3 или набор `ascii` |
 | TUI не стартует | `TERM=dumb` | `export TERM=xterm-256color` |
-| Нет цветов | 8-цветный терминал | используйте Kitty (true color) |
+| Нет цветов | 8-цветный терминал | используйте эталонный терминал (true color) |
 
 ## Установка для разработки
 

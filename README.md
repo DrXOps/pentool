@@ -28,15 +28,17 @@ the project. You start auditing immediately, without manual setup.
 
 ## Terminal
 
-**Use Kitty.** It is the terminal Pentool is built, tuned and measured on — on every
-platform, including Windows through WSL.
+**Use Kitty, Alacritty or WezTerm.** They are the terminals Pentool is built, tuned and
+measured on — on every platform, including Windows through WSL.
 
-- ✅ **Kitty** — the reference terminal.
-- 🟡 **WezTerm · Alacritty · Ghostty · iTerm2** — work, but secondary.
+- ✅ **Kitty · Alacritty · WezTerm** — reference terminals (tested on WSLg: true colour,
+  mouse, wide glyphs, Kitty keyboard protocol, fast frames).
+- 🟡 **Ghostty · iTerm2** — supported, secondary. Ghostty passed our scenario but on WSLg
+  ignores the requested window size (caps at 108×40); iTerm2 is macOS-only and not tested.
 - ❌ **Windows Terminal · GNOME Terminal · xterm · konsole** — not recommended: older
   rendering, the TUI may draw incorrectly and needs manual tuning.
 
-→ [Terminal support: why Kitty, the recommended config and the WSL launch command](docs/i18n/en/TERMINALS.md)
+→ [Terminal support: why these three, the recommended configs and the WSL launch command](docs/i18n/en/TERMINALS.md)
 
 > **Icons show up as squares or blanks?** The terminal font has no emoji coverage.
 > On Debian/Ubuntu/WSL one command fixes it: `sudo apt install -y fonts-noto-color-emoji`

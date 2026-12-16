@@ -23,7 +23,7 @@
 
 **CI/CD (बिना TUI):** `pentool --url https://example.com --headless --output result.json` —
 किसी भी पाइपलाइन में एम्बेड करने लायक। देखें [CI/CD गाइड](../en/CI_CD.md)।
-> ⚠️ **टर्मिनल: Kitty।** Windows Terminal और पुराने Linux टर्मिनल अनुशंसित नहीं हैं। विवरण: [Terminal support](../en/TERMINALS.md)।
+> ⚠️ **टर्मिनल: Kitty, Alacritty या WezTerm।** ये Pentool के reference टर्मिनल हैं (WSL सहित); Ghostty और iTerm2 समर्थित हैं पर द्वितीयक; Windows Terminal और पुराने Linux टर्मिनल अनुशंसित नहीं हैं। विवरण: [Terminal support](../en/TERMINALS.md)।
 
 ---
 

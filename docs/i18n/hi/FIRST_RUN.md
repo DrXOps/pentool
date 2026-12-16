@@ -4,12 +4,13 @@
 की एक न्यूनतम गाइड। पूरी जानकारी के लिए [Quick Start Guide](QUICKSTART.md) और
 [User Guide](USER_GUIDE.md) देखें।
 
-> ⚠️ **एक आधुनिक टर्मिनल एमुलेटर का उपयोग करें।** Pentool का TUI माउस
+> ⚠️ **एक reference टर्मिनल एमुलेटर का उपयोग करें।** Pentool का TUI माउस
 > सपोर्ट, ट्रू कलर और आधुनिक रेंडरिंग (Textual फ्रेमवर्क) पर निर्भर करता है।
-> Windows का `cmd.exe` और पुराने/लीगेसी टर्मिनल गलत दिखेंगे। सुझाव:
-> **Windows Terminal**, **iTerm2** (macOS), **GNOME
-> Terminal/Kitty/Alacritty/WezTerm** (Linux)। Windows पर सबसे अच्छे अनुभव के
-> लिए Pentool को **WSL** के अंदर चलाएँ।
+> Windows का `cmd.exe`, Windows Terminal और पुराने/लीगेसी टर्मिनल गलत दिखेंगे।
+> सुझाव: **Kitty, Alacritty या WezTerm** (Linux, macOS, Windows via WSL);
+> **Ghostty** और **iTerm2** (macOS) समर्थित हैं पर द्वितीयक। Windows पर सबसे अच्छे
+> अनुभव के लिए Pentool को **WSL** के अंदर चलाएँ — देखें
+> [Terminal support](../en/TERMINALS.md)।
 
 ---
 

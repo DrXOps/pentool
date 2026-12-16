@@ -192,7 +192,7 @@ frames and for mojibake in Cyrillic.
 
 ### 3. A font that actually has the glyphs
 
-**WSL side (Kitty — the terminal we recommend):**
+**WSL side (a reference terminal — Kitty, Alacritty or WezTerm):**
 
 ```bash
 sudo apt install -y unzip curl fonts-noto-color-emoji
@@ -201,11 +201,11 @@ curl -LO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBra
 unzip -o JetBrainsMono.zip && fc-cache -fv
 ```
 
-If you run a Windows terminal emulator (we do not recommend it — see step 4), install
+If you run Windows Terminal (we do not recommend it — see step 4), install
 **JetBrains Mono Nerd Font** or **Cascadia Code NF** on the Windows side and select it in
 that terminal's profile. Emoji glyphs (`▶ ✖ 💥 🧭`) fall back to **Segoe UI Emoji**.
 
-### 4. Kitty — the reference terminal (recommended on every platform, including WSL)
+### 4. Kitty — a reference terminal (recommended on every platform, including WSL)
 
 ```bash
 sudo apt install -y kitty
@@ -215,22 +215,21 @@ sudo apt install -y kitty
 
 ```conf
 font_family JetBrainsMono Nerd Font
-font_size 12.0
+font_size 12
 # box drawing
 symbol_map U+2500-U+257F JetBrainsMono Nerd Font
 # emoji
 symbol_map U+1F300-U+1FAFF Noto Color Emoji
-# latency: measured 15 ms -> 6.7 ms per 120x40 frame on WSLg
-input_delay 0.01
+# frame delay in milliseconds (default 10); input_delay is also in ms (default 3)
 repaint_delay 5
 ```
 
 Start it with `kitty pentool`, or from Windows:
 `wsl.exe -d Ubuntu --cd ~ -e env -u WAYLAND_DISPLAY kitty`.
 
-> **Kitty is the reference terminal; Windows Terminal and classic Linux terminals are not
-> recommended.** Full rationale, the terminal matrix and troubleshooting:
-> [Terminal support](TERMINALS.md).
+> **Kitty, Alacritty and WezTerm are the reference terminals; Windows Terminal and classic
+> Linux terminals are not recommended.** Full rationale, the measured terminal matrix,
+> configs for each terminal and troubleshooting: [Terminal support](TERMINALS.md).
 
 If some panel icons are missing in your font, switch the icon set in
 **Settings → Interface → Panel icons** (`unicode` / `ascii` / `emoji`).
@@ -252,7 +251,7 @@ infocmp -1 | head -3    # TERM must be *-256color, not dumb
 | Wide frames, layout drifts | font lacks box-drawing glyphs | step 3 |
 | Icons as squares | no emoji / Nerd font | step 3, or `ascii` icon set |
 | TUI refuses to start | `TERM=dumb` | `export TERM=xterm-256color` |
-| No colours | 8-colour terminal | use Kitty (true colour) |
+| No colours | 8-colour terminal | use a reference terminal (true colour) |
 
 ## Development Installation
 

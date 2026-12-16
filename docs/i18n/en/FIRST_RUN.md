@@ -4,12 +4,14 @@ A minimal walkthrough to get from `uv tool install pentool` to seeing your first
 intercepted HTTPS request. For the full picture see the
 [Quick Start Guide](QUICKSTART.md) and [User Guide](USER_GUIDE.md).
 
-> ⚠️ **Use a modern terminal emulator.** Pentool's TUI relies on mouse
+> ⚠️ **Use a reference terminal emulator.** Pentool's TUI relies on mouse
 > support, true color, and modern rendering (Textual framework). Windows
-> `cmd.exe` and old/legacy terminals will look broken or behave oddly.
-> Recommended: **Windows Terminal**, **iTerm2** (macOS), **GNOME
-> Terminal/Kitty/Alacritty/WezTerm** (Linux). On Windows, run Pentool inside
-> **WSL** for the best experience.
+> `cmd.exe`, Windows Terminal and old/legacy terminals will look broken or
+> behave oddly.
+> Recommended: **Kitty, Alacritty or WezTerm** (Linux, macOS, Windows via WSL);
+> **Ghostty** and **iTerm2** (macOS) are supported but secondary. On Windows,
+> run Pentool inside **WSL** for the best experience — see
+> [Terminal support](TERMINALS.md).
 
 ---
 

@@ -4,12 +4,14 @@
 HTTPS-запроса. Полная картина — в [Быстром старте](QUICKSTART.md) и
 [Руководстве пользователя](USER_GUIDE.md).
 
-> ⚠️ **Используйте современный терминал.** TUI Pentool построен на Textual и
+> ⚠️ **Используйте эталонный терминал.** TUI Pentool построен на Textual и
 > опирается на поддержку мыши, true color и современный рендеринг.
-> Стандартный `cmd.exe` в Windows и старые/легаси терминалы будут
-> отображаться некорректно. Рекомендуется: **Windows Terminal**, **iTerm2**
-> (macOS), **GNOME Terminal/Kitty/Alacritty/WezTerm** (Linux). На Windows
-> лучше всего запускать Pentool внутри **WSL**.
+> Стандартный `cmd.exe` в Windows, Windows Terminal и старые/легаси терминалы
+> будут отображаться некорректно.
+> Рекомендуется: **Kitty, Alacritty или WezTerm** (Linux, macOS, Windows через
+> WSL); **Ghostty** и **iTerm2** (macOS) поддерживаются, но второстепенны.
+> На Windows лучше всего запускать Pentool внутри **WSL** — см.
+> [Поддержка терминалов](TERMINALS.md).
 
 ---
 

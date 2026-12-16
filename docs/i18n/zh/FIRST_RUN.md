@@ -3,11 +3,11 @@
 从 `uv tool install pentool` 到看到第一个被拦截的 HTTPS 请求的最简指南。完整内容请参阅
 [快速开始指南](QUICKSTART.md) 和 [用户手册](USER_GUIDE.md)。
 
-> ⚠️ **请使用现代终端模拟器。** Pentool 的 TUI 依赖鼠标支持、真彩色和现代渲染
-> （基于 Textual 框架）。Windows 的 `cmd.exe` 和旧版/传统终端会显示异常。
-> 推荐使用：**Windows Terminal**、**iTerm2**（macOS）、**GNOME
-> Terminal/Kitty/Alacritty/WezTerm**（Linux）。在 Windows 上，建议在
-> **WSL** 中运行 Pentool 以获得最佳体验。
+> ⚠️ **请使用参考终端模拟器。** Pentool 的 TUI 依赖鼠标支持、真彩色和现代渲染
+> （基于 Textual 框架）。Windows 的 `cmd.exe`、Windows Terminal 和旧版/传统终端会显示异常。
+> 推荐使用：**Kitty、Alacritty 或 WezTerm**（Linux、macOS、Windows 经 WSL）；
+> **Ghostty** 和 **iTerm2**（macOS）受支持但为次要。在 Windows 上，建议在
+> **WSL** 中运行 Pentool 以获得最佳体验 — 见 [Terminal support](../en/TERMINALS.md)。
 
 ---
 
