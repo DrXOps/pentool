@@ -53,6 +53,32 @@ class TargetAPI(ExportableAPI):
         """Register a URL in the tree; `source="recon"` marks an AI-discovered endpoint."""
         self._sitemap.add_request(req, count=count, source=source)
 
+    def record_metadata(
+        self,
+        host: str,
+        path: str,
+        *,
+        status: int | None = None,
+        size: int | None = None,
+        content_type: str = "",
+        crawled: bool = False,
+        has_form: bool = False,
+    ):
+        """Attach response/crawl evidence to a registered URL (see SiteMap)."""
+        return self._sitemap.record_metadata(
+            host,
+            path,
+            status=status,
+            size=size,
+            content_type=content_type,
+            crawled=crawled,
+            has_form=has_form,
+        )
+
+    def get_node(self, host: str, path: str):
+        """The registry metadata of one URL, or None."""
+        return self._sitemap.get_node(host, path)
+
     def get_tree(self) -> dict[str, list[SiteNode]]:
         return self._sitemap.get_tree()
 

@@ -230,7 +230,7 @@ async def test_stale_screen_reloads_once_when_it_is_mounted() -> None:
     host = FakeHost()
     reloaded: list[tuple[str, Any]] = []
 
-    async def reload(module_id: str, screen: Any) -> None:
+    async def reload(module_id: str, screen: Any, *, is_new: bool = False) -> None:
         reloaded.append((module_id, screen))
 
     manager = LazyScreenManager(host, registry=_registry, reload=reload)
@@ -248,7 +248,7 @@ async def test_failed_reload_keeps_the_screen_stale_for_the_next_attempt() -> No
     host = FakeHost()
     attempts: list[str] = []
 
-    async def reload(module_id: str, screen: Any) -> None:
+    async def reload(module_id: str, screen: Any, *, is_new: bool = False) -> None:
         attempts.append(module_id)
         raise OSError("disk gone")
 
@@ -267,7 +267,7 @@ async def test_mounted_screen_is_not_reloaded_on_activate() -> None:
     host = FakeHost(mounted=("proxy",))
     reloaded: list[str] = []
 
-    async def reload(module_id: str, screen: Any) -> None:
+    async def reload(module_id: str, screen: Any, *, is_new: bool = False) -> None:
         reloaded.append(module_id)
 
     manager = LazyScreenManager(host, registry=_registry, reload=reload)
@@ -276,6 +276,57 @@ async def test_mounted_screen_is_not_reloaded_on_activate() -> None:
     await manager.activate("proxy")
 
     assert reloaded == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_replay_is_a_reload_never_a_new_project_reset() -> None:
+    """A stale screen that mounts later must read the project, not reset it.
+
+    A project created in this session keeps `_current_is_new=True` for the whole
+    session; a deferred reset on the next mount of Target cleared the shared
+    SiteMap after Recon had already filled it — the tree stayed empty exactly
+    while Recon was finding things.
+    """
+    host = FakeHost()
+    seen: list[bool] = []
+
+    async def reload(module_id: str, screen: Any, *, is_new: bool = False) -> None:
+        seen.append(is_new)
+
+    manager = LazyScreenManager(host, registry=_registry, reload=reload)
+    manager.mark_stale("target")
+
+    await manager.activate("target")
+
+    assert seen == [False], "the deferred replay asked for a new-project reset"
+
+
+@pytest.mark.asyncio
+async def test_reload_screen_uses_reset_only_for_the_current_new_project() -> None:
+    """The project manager resets a mounted screen only when the switch made a new project."""
+    from pentool.tui.project_manager import ProjectManager
+
+    calls: list[str] = []
+
+    class _Screen:
+        async def reload_from_project(self, db_path: str) -> None:
+            calls.append(f"reload:{db_path}")
+
+        async def reset_for_new_project(self) -> None:
+            calls.append("reset")
+
+    pm = ProjectManager.__new__(ProjectManager)
+    pm._current_path = "/tmp/p.db"
+    pm._current_is_new = True
+    screen = _Screen()
+
+    # A deferred replay passes is_new=False explicitly: a reload, not a reset.
+    await pm.reload_screen("target", screen, is_new=False)
+    assert calls == ["reload:/tmp/p.db"]
+
+    # The switch itself (no explicit flag) uses the last switch's semantics.
+    await pm.reload_screen("target", screen)
+    assert calls[-1] == "reset"
 
 
 # ── `ensure`: mount without showing (T-031) ─────────────────────────────────

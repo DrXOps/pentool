@@ -178,8 +178,12 @@ class TestTargetTree:
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause()
             screen = app.query_one(TargetScreen)
-            screen._build_tree({"a[b]c": []})
+            # Target reads the project site map on mount; finish that read first,
+            # otherwise its delayed repaint replaces the tree built below.
+            assert await screen.wait_sitemap_ready(timeout=2.0), "site map load did not finish"
+            # Let the repaint queued by on_show run before the synthetic tree.
             await pilot.pause()
+            screen._build_tree({"a[b]c": []})
 
             tree = screen.query_one("#site-tree")
             labels = [child.label.plain for child in tree.root.children]

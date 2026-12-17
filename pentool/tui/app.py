@@ -2001,9 +2001,9 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             raise ScreenNotMounted(f"module screen {module_id!r} is not mounted")
         return screen
 
-    async def _reload_mounted_screen(self, module_id: str, screen: Widget) -> None:
+    async def _reload_mounted_screen(self, module_id: str, screen: Widget, *, is_new: bool = False) -> None:
         """LazyScreenManager callback: refresh a screen that came back stale."""
-        await self._pm.reload_screen(module_id, screen)
+        await self._pm.reload_screen(module_id, screen, is_new=is_new)
 
     def get_proxy(self) -> ProxyServer | None:
         return self._proxy
@@ -3071,19 +3071,12 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
         """A recon-discovered endpoint → Target shows it, Dashboard reports it.
 
         The site map row is already written by the publisher (the PRO runner), so this
-        handler is UI only: it marks the Target tree stale — the node may arrive while
-        the screen is unmounted, and it must be there when the user opens it — and puts
-        a line in the Dashboard feed.
-
-        A run can discover hundreds of endpoints in a few seconds; writing one feed
-        line per endpoint re-rendered the Dashboard's RichLog per endpoint and made
-        the whole TUI stutter while Recon was working. Lines are buffered and
-        flushed at most twice per second.
+        handler is UI only. A finding is *not* a project switch: marking Target stale
+        here made the next open run the deferred project reload (for a project created
+        in this session — `reset_for_new_project`) and wipe the live SiteMap, so the
+        tree stayed empty exactly while Recon was finding things. The screen loads its
+        map when it mounts and repaints from memory when it is already open.
         """
-        try:
-            self.mark_screen_stale("target")
-        except Exception as exc:
-            logger.debug("bus: recon find did not mark Target stale: %s", exc)
         # Target may be open right now: the row is already in the shared SiteMap,
         # so the tree only needs a repaint (debounced — a run finds hundreds of
         # endpoints per minute, and rebuilding the tree per endpoint stuttered).

@@ -30,6 +30,7 @@ async def _open_target_with_requests(pilot):
     app.action_switch_module("target")
     await _settle(pilot, 25)
     screen = app.query_one("TargetScreen")
+    assert await screen.wait_sitemap_ready(timeout=2.0), "Target did not finish reading the site map"
     for path in ("/", "/admin"):
         screen.add_request_from_proxy(
             ParsedRequest(method="GET", url=f"http://tree.example{path}", headers={"Host": "tree.example"})
@@ -61,8 +62,10 @@ async def test_selecting_a_host_node_does_not_crash_and_fills_details() -> None:
         tree = screen.query_one("#site-tree", Tree)
         hosts = list(tree.root.children)
         assert hosts, "карта сайта пуста — тест не проверит выбор узла"
+        host = next((node for node in hosts if "tree.example" in str(node.label)), None)
+        assert host is not None, f"host tree.example missing: {[str(node.label) for node in hosts]!r}"
 
-        tree.select_node(hosts[0])  # this exact call used to crash with AttributeError
+        tree.select_node(host)  # this exact call used to crash with AttributeError
         await _settle(pilot, 15)
 
         panel = screen.query_one("#detail-panel", ContentPanel)
@@ -79,7 +82,8 @@ async def test_selecting_a_path_node_fills_details() -> None:
     async with app.run_test(size=(160, 45)) as pilot:
         screen = await _open_target_with_requests(pilot)
         tree = screen.query_one("#site-tree", Tree)
-        host = list(tree.root.children)[0]
+        host = next((node for node in tree.root.children if "tree.example" in str(node.label)), None)
+        assert host is not None, "host tree.example missing"
         host.expand()
         await _settle(pilot, 15)
 

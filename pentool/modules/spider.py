@@ -15,6 +15,13 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 import aiohttp
 
 from pentool.core.logging import get_logger
+from pentool.modules.harvest import (
+    js_endpoint_urls,
+    nested_sitemap_urls,
+    paths_from_robots,
+    sitemap_entries,
+    sitemap_urls_from_robots,
+)
 from pentool.utils.custom_headers import merge_headers
 from pentool.utils.lightpanda import is_lightpanda_available, lightpanda_fetch_html
 from pentool.utils.rate_limit import wait_for_slot
@@ -260,20 +267,6 @@ def _iter_form_inputs(form):
     tags = ("input", "textarea", "select")
     return [el for el in form.iter() if el.tag in tags]
 
-
-# Regex to find API endpoints in JS
-_JS_API_PATTERNS = [
-    re.compile(r'["\'](/api/[^"\'?\s]{1,200})', re.IGNORECASE),
-    re.compile(r'["\'](/v\d+/[^"\'?\s]{1,200})', re.IGNORECASE),
-    re.compile(r'fetch\s*\(\s*["\']([^"\']{1,200})["\']', re.IGNORECASE),
-    re.compile(r'axios\.[a-z]+\s*\(\s*["\']([^"\']{1,200})["\']', re.IGNORECASE),
-    re.compile(r'url\s*[:=]\s*["\']([^"\']{4,200})["\']', re.IGNORECASE),
-    re.compile(r'endpoint\s*[:=]\s*["\']([^"\']{4,200})["\']', re.IGNORECASE),
-    re.compile(r'href\s*=\s*["\']([^"\'#\s]{4,200})["\']', re.IGNORECASE),
-    re.compile(r'action\s*=\s*["\']([^"\'#\s]{4,200})["\']', re.IGNORECASE),
-    re.compile(r'(?:get|post|put|delete|patch)\s*\(\s*["\']([^"\']{4,200})["\']', re.IGNORECASE),
-    re.compile(r'\.open\s*\(\s*["\'][A-Z]+["\']\s*,\s*["\']([^"\']{4,200})["\']', re.IGNORECASE),
-]
 
 # Regex for path parameters (numbers/UUIDs in path)
 _PATH_SEGMENT_RE = re.compile(
@@ -531,26 +524,21 @@ class AsyncSpider:
             async with session.get(robots_url, ssl=False, allow_redirects=True) as resp:
                 if resp.status == 200:
                     text = await resp.text(errors="replace")
-                    for line in text.splitlines():
-                        line = line.strip()
-                        low = line.lower()
-                        if low.startswith("disallow:") or low.startswith("allow:"):
-                            path = line.split(":", 1)[1].strip()
-                            if path and path != "/" and "*" not in path:
-                                url = urljoin(base, path)
-                                norm = self._normalize_url(url)
-                                if norm not in visited and self._in_scope(url, domain):
-                                    queue.append((url, 1))
-                                    result.endpoints.append(
-                                        SpiderEndpoint(
-                                            url=url,
-                                            source="robots",
-                                            method="GET",
-                                        )
-                                    )
-                        elif low.startswith("sitemap:"):
-                            sitemap_url = line.split(":", 1)[1].strip()
-                            await self._fetch_sitemap(session, sitemap_url, result, visited, queue, domain)
+                    # Rules for both sources live in modules.harvest (shared with Recon).
+                    for path in paths_from_robots(text):
+                        url = urljoin(base, path)
+                        norm = self._normalize_url(url)
+                        if norm not in visited and self._in_scope(url, domain):
+                            queue.append((url, 1))
+                            result.endpoints.append(
+                                SpiderEndpoint(
+                                    url=url,
+                                    source="robots",
+                                    method="GET",
+                                )
+                            )
+                    for sitemap_url in sitemap_urls_from_robots(text):
+                        await self._fetch_sitemap(session, sitemap_url, result, visited, queue, domain)
             result.total_requests += 1
         except Exception as exc:
             logger.debug("robots.txt fetch error: %s", exc)
@@ -579,9 +567,11 @@ class AsyncSpider:
                     return
                 text = await resp.text(errors="replace")
                 result.total_requests += 1
-                # Look for <loc>URL</loc>
-                for match in re.finditer(r"<loc>\s*(https?://[^<]+)\s*</loc>", text):
-                    url = match.group(1).strip()
+                # <loc> entries and nested sitemap indexes: rules in modules.harvest.
+                for loc in sitemap_entries(text):
+                    url = urljoin(sitemap_url, loc)
+                    if not url.startswith(("http://", "https://")):
+                        continue
                     if self._in_scope(url, domain):
                         norm = self._normalize_url(url)
                         if norm not in visited:
@@ -593,9 +583,7 @@ class AsyncSpider:
                                     method="GET",
                                 )
                             )
-                # Nested sitemap indexes
-                for match in re.finditer(r"<sitemap>.*?<loc>\s*(https?://[^<]+)\s*</loc>", text, re.DOTALL):
-                    nested = match.group(1).strip()
+                for nested in nested_sitemap_urls(text):
                     await self._fetch_sitemap(session, nested, result, visited, queue, domain)
         except Exception as exc:
             logger.debug("sitemap fetch error %s: %s", sitemap_url, exc)
@@ -963,48 +951,18 @@ class AsyncSpider:
     # ── JS endpoint extraction ────────────────────────────────────────────────
 
     def _extract_js_endpoints(self, js_content: str, js_url: str) -> list[SpiderEndpoint]:
-        """Extract API endpoints from JS code."""
+        """Extract API endpoints from JS code (patterns live in modules.harvest)."""
         endpoints: list[SpiderEndpoint] = []
-        seen: set[str] = set()
-
-        parsed_base = urlparse(js_url)
-        base = f"{parsed_base.scheme}://{parsed_base.netloc}"
-
-        for pattern in _JS_API_PATTERNS:
-            for match in pattern.finditer(js_content):
-                path = match.group(1).strip()
-                if not path or len(path) > 300:
-                    continue
-                # Ignore clearly non-URL strings
-                if any(c in path for c in [" ", "\n", "\t"]):
-                    continue
-                if path.startswith(("http://", "https://")):
-                    full_url = path
-                elif path.startswith("/"):
-                    full_url = base + path
-                else:
-                    # Relative path
-                    try:
-                        full_url = urljoin(js_url, path)
-                    except Exception:
-                        continue
-
-                # Remove fragments
-                full_url = full_url.split("#")[0]
-                if full_url in seen:
-                    continue
-                seen.add(full_url)
-
-                params = list(parse_qs(urlparse(full_url).query).keys())
-                endpoints.append(
-                    SpiderEndpoint(
-                        url=full_url,
-                        source="js",
-                        method="GET",
-                        params=params,
-                    )
+        for full_url in js_endpoint_urls(js_content, js_url):
+            params = list(parse_qs(urlparse(full_url).query).keys())
+            endpoints.append(
+                SpiderEndpoint(
+                    url=full_url,
+                    source="js",
+                    method="GET",
+                    params=params,
                 )
-
+            )
         return endpoints
 
     # ── path-segment injection discovery ────────────────────────────────────

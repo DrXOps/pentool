@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -33,6 +34,17 @@ class SiteNode:
     #: discovery screen. Sticky: once recon claimed a path, later traffic does not
     #: erase the mark (the tree badges it either way).
     source: str = ""
+    # ── Registry metadata: what a scan/prioritiser needs to know about a URL ──
+    #: First time the URL was registered by any producer (proxy, Recon, crawler).
+    first_seen: datetime | None = None
+    #: Evidence of the last observed response (any producer that got one).
+    last_status: int | None = None
+    last_size: int | None = None
+    content_type: str = ""
+    #: Last time the crawler actually fetched the page (crawl cache / TTL).
+    last_crawled_at: datetime | None = None
+    #: An HTML form was seen on this page (an input surface, not another URL).
+    has_form: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -44,6 +56,12 @@ class SiteNode:
             "last_seen": self.last_seen.isoformat(),
             "in_scope": self.in_scope,
             "source": self.source,
+            "first_seen": self.first_seen.isoformat() if self.first_seen else "",
+            "last_status": self.last_status,
+            "last_size": self.last_size,
+            "content_type": self.content_type,
+            "last_crawled_at": self.last_crawled_at.isoformat() if self.last_crawled_at else "",
+            "has_form": self.has_form,
         }
 
     @classmethod
@@ -53,6 +71,15 @@ class SiteNode:
             ts = datetime.fromisoformat(ts)
         except (ValueError, TypeError):
             ts = datetime.now(timezone.utc)
+
+        def _dt(value) -> datetime | None:  # noqa: ANN001
+            if not value:
+                return None
+            try:
+                return datetime.fromisoformat(str(value))
+            except (ValueError, TypeError):
+                return None
+
         return cls(
             id=d.get("id", str(uuid.uuid4())),
             host=d["host"],
@@ -62,6 +89,12 @@ class SiteNode:
             last_seen=ts,
             in_scope=bool(d.get("in_scope", False)),
             source=str(d.get("source", "") or ""),
+            first_seen=_dt(d.get("first_seen")) or ts,
+            last_status=d.get("last_status"),
+            last_size=d.get("last_size"),
+            content_type=str(d.get("content_type") or ""),
+            last_crawled_at=_dt(d.get("last_crawled_at")),
+            has_form=bool(d.get("has_form", False)),
         )
 
 
@@ -84,6 +117,10 @@ class SiteMap(BaseSqliteStorage):
         # Wildcard scope: list of suffixes like ".example.com" — any host
         # ending with one of these is considered in scope.
         self._scope_wildcards: list[str] = []
+        #: Serialises the async save/load cycles of this map. Request handlers
+        #: add nodes synchronously between the awaits of a write; the lock keeps
+        #: two writers (or a read and a write) from interleaving the cycles.
+        self._lock = asyncio.Lock()
 
     async def init_db(self, path: str) -> None:
         """Open/create the connection and ensure the `site_map` table exists."""
@@ -110,6 +147,23 @@ class SiteMap(BaseSqliteStorage):
             # "duplicate column name" on every launch after the first — expected, hence
             # debug; anything else would be a broken schema and shows up on save/load.
             logger.debug("target: site_map.source already present: %s", exc)
+        # Registry metadata (2026-12-17): what a scan/prioritiser needs to know about
+        # a URL besides "it exists". Same explicit ALTER: the shared DDL creates the
+        # table for new projects, these lines upgrade the older ones in place.
+        for column, definition in (
+            ("first_seen", "TEXT NOT NULL DEFAULT ''"),
+            ("last_status", "INTEGER"),
+            ("last_size", "INTEGER"),
+            ("content_type", "TEXT NOT NULL DEFAULT ''"),
+            ("last_crawled_at", "TEXT NOT NULL DEFAULT ''"),
+            ("has_form", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            try:
+                await self._db.execute(f"ALTER TABLE site_map ADD COLUMN {column} {definition}")
+                await self._db.commit()
+                logger.debug("target: site_map.%s added to an older project database", column)
+            except Exception as exc:  # noqa: BLE001 — duplicate column is the expected case
+                logger.debug("target: site_map.%s already present: %s", column, exc)
 
     @staticmethod
     def _norm_host(host: str) -> str:
@@ -181,7 +235,41 @@ class SiteMap(BaseSqliteStorage):
                 last_seen=now,
                 in_scope=in_scope,
                 source=source,
+                first_seen=now,
             )
+
+    def record_metadata(
+        self,
+        host: str,
+        path: str,
+        *,
+        status: int | None = None,
+        size: int | None = None,
+        content_type: str = "",
+        crawled: bool = False,
+        has_form: bool = False,
+    ) -> SiteNode | None:
+        """Attach response/crawl evidence to an existing node (registry metadata).
+
+        Used by Recon (verified endpoints), the crawler (crawled pages, forms) and
+        the scanner (probe results). Returns the node, or None when the path is
+        unknown (call add_request first — the registry is the single writer).
+        """
+        host_key = self._strip_default_port(host)
+        node = self._nodes.get(host_key, {}).get(path)
+        if node is None:
+            return None
+        if status is not None:
+            node.last_status = int(status)
+        if size is not None:
+            node.last_size = int(size)
+        if content_type:
+            node.content_type = content_type
+        if crawled:
+            node.last_crawled_at = datetime.now(timezone.utc)
+        if has_form:
+            node.has_form = True
+        return node
 
     def get_tree(self) -> dict[str, list[SiteNode]]:
         # Start with hosts that have real traffic (nodes registered via add_request).
@@ -204,6 +292,10 @@ class SiteMap(BaseSqliteStorage):
 
     def get_paths(self, host: str) -> list[SiteNode]:
         return sorted(self._nodes.get(host, {}).values(), key=lambda n: n.path)
+
+    def get_node(self, host: str, path: str) -> SiteNode | None:
+        """One registered URL's node (with its registry metadata), or None."""
+        return self._nodes.get(self._strip_default_port(host), {}).get(path)
 
     def get_scope(self) -> list[str]:
         # Union of hosts flagged via nodes (legacy/DB-loaded state) and hosts
@@ -259,45 +351,72 @@ class SiteMap(BaseSqliteStorage):
         try:
             if not await self.ensure_open():
                 return
-            db = self._db
-            for host, paths in self._nodes.items():
-                for path, node in paths.items():
+            # Snapshot the live map BEFORE the first await. Rows are written from
+            # a stable copy: a request that arrives while the write is in flight
+            # mutates the live dicts (it used to cross the loop's iteration and
+            # raise "dictionary changed size during iteration") and stays in
+            # memory for the next flush instead of being lost.
+            rows = [
+                (
+                    node.id,
+                    node.host,
+                    node.path,
+                    json.dumps(list(node.methods)),
+                    node.request_count,
+                    node.last_seen.isoformat(),
+                    1 if node.in_scope else 0,
+                    node.source,
+                    node.first_seen.isoformat() if node.first_seen else "",
+                    node.last_status,
+                    node.last_size,
+                    node.content_type or "",
+                    node.last_crawled_at.isoformat() if node.last_crawled_at else "",
+                    1 if node.has_form else 0,
+                )
+                for paths in self._nodes.values()
+                for node in paths.values()
+            ]
+            wildcards_json = ",".join(self._scope_wildcards)
+            async with self._lock:
+                db = self._db
+                for row in rows:
                     await db.execute(
                         """
-                        INSERT INTO site_map (id, host, path, methods, request_count, last_seen, in_scope, source)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO site_map
+                            (id, host, path, methods, request_count, last_seen, in_scope, source,
+                             first_seen, last_status, last_size, content_type, last_crawled_at, has_form)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(host, path) DO UPDATE SET
                             methods = excluded.methods,
                             request_count = excluded.request_count,
                             last_seen = excluded.last_seen,
                             in_scope = excluded.in_scope,
-                            source = excluded.source
+                            source = excluded.source,
+                            first_seen = CASE WHEN excluded.first_seen != '' THEN excluded.first_seen
+                                              ELSE site_map.first_seen END,
+                            last_status = COALESCE(excluded.last_status, site_map.last_status),
+                            last_size = COALESCE(excluded.last_size, site_map.last_size),
+                            content_type = CASE WHEN excluded.content_type != '' THEN excluded.content_type
+                                                ELSE site_map.content_type END,
+                            last_crawled_at = CASE WHEN excluded.last_crawled_at != '' THEN excluded.last_crawled_at
+                                                   ELSE site_map.last_crawled_at END,
+                            has_form = MAX(excluded.has_form, site_map.has_form)
                         """,
-                        (
-                            node.id,
-                            node.host,
-                            node.path,
-                            json.dumps(list(node.methods)),
-                            node.request_count,
-                            node.last_seen.isoformat(),
-                            1 if node.in_scope else 0,
-                            node.source,
-                        ),
+                        row,
                     )
-            # Save wildcard scope rules on the SAME persistent connection.
-            # `db_schema.set_project_setting()` opens its own aiosqlite
-            # connection to this file — that second connection competes for
-            # the write lock with the transaction opened above and raised
-            # "database is locked" (silently swallowed by the except below,
-            # so nothing was saved at all). One connection, one commit.
-            if self._db_path:
-                wildcards_json = ",".join(self._scope_wildcards)
-                await db.execute(
-                    "INSERT INTO project_settings (key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    ("scope_wildcards", wildcards_json),
-                )
-            await db.commit()
+                # Save wildcard scope rules on the SAME persistent connection.
+                # `db_schema.set_project_setting()` opens its own aiosqlite
+                # connection to this file — that second connection competes for
+                # the write lock with the transaction opened above and raised
+                # "database is locked" (silently swallowed by the except below,
+                # so nothing was saved at all). One connection, one commit.
+                if self._db_path:
+                    await db.execute(
+                        "INSERT INTO project_settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        ("scope_wildcards", wildcards_json),
+                    )
+                await db.commit()
         except Exception:
             # Site map not saved: on the next launch the project will open
             # without it. The traceback is mandatory — without it the cause can't be found.
@@ -307,39 +426,105 @@ class SiteMap(BaseSqliteStorage):
         try:
             if not await self.ensure_open():
                 return
-            db = self._db
-            async with db.execute("SELECT * FROM site_map") as cur:
-                rows = await cur.fetchall()
-            self._nodes.clear()
-            for row in rows:
-                # A project database from before the `source` column: the key is simply
-                # absent, and the node is a plain traffic/spider find.
-                keys = row.keys()
-                node = SiteNode(
-                    id=row["id"],
-                    host=row["host"],
-                    path=row["path"],
-                    methods=set(json.loads(row["methods"] or "[]")),
-                    request_count=row["request_count"],
-                    last_seen=datetime.fromisoformat(row["last_seen"]),
-                    in_scope=bool(row["in_scope"]),
-                    source=str(row["source"] or "") if "source" in keys else "",
-                )
-                self._nodes.setdefault(node.host, {})[node.path] = node
+            async with self._lock:
+                db = self._db
+                async with db.execute("SELECT * FROM site_map") as cur:
+                    rows = [dict(row) for row in await cur.fetchall()]
+                raw_wildcards = ""
+                if self._db_path:
+                    async with db.execute(
+                        "SELECT value FROM project_settings WHERE key = ?",
+                        ("scope_wildcards",),
+                    ) as cur:
+                        wildrow = await cur.fetchone()
+                    raw_wildcards = wildrow[0] if wildrow else ""
+            # MERGE, never clear: Recon/proxy can add nodes while the read is in
+            # flight (and before the first read finishes — the project may have
+            # been collecting since it opened). A clear here dropped everything
+            # added since the last flush; the read only fills in what memory
+            # does not know yet.
+            for data in rows:
+                host = data["host"]
+                path = data["path"]
+                host_map = self._nodes.setdefault(host, {})
+                db_methods = set(json.loads(data["methods"] or "[]"))
+                db_in_scope = bool(data["in_scope"])
+                db_source = str(data.get("source") or "")
+
+                def _db_dt(key: str) -> datetime | None:
+                    raw = data.get(key)
+                    if not raw:
+                        return None
+                    try:
+                        return datetime.fromisoformat(str(raw))
+                    except (TypeError, ValueError):
+                        return None
+
+                db_first_seen = _db_dt("first_seen")
+                db_crawled_at = _db_dt("last_crawled_at")
+                db_last_status = data.get("last_status")
+                db_last_size = data.get("last_size")
+                db_content_type = str(data.get("content_type") or "")
+                db_has_form = bool(data.get("has_form") or 0)
+
+                existing = host_map.get(path)
+                if existing is None:
+                    node = SiteNode(
+                        id=data["id"],
+                        host=host,
+                        path=path,
+                        methods=db_methods,
+                        request_count=data["request_count"],
+                        last_seen=datetime.fromisoformat(data["last_seen"]),
+                        in_scope=db_in_scope,
+                        source=db_source,
+                        first_seen=db_first_seen,
+                        last_status=db_last_status,
+                        last_size=db_last_size,
+                        content_type=db_content_type,
+                        last_crawled_at=db_crawled_at,
+                        has_form=db_has_form,
+                    )
+                    host_map[path] = node
+                else:
+                    node = existing
+                    node.methods.update(db_methods)
+                    node.request_count = max(node.request_count, data["request_count"])
+                    try:
+                        seen = datetime.fromisoformat(data["last_seen"])
+                    except (TypeError, ValueError):
+                        seen = None
+                    if seen is not None and seen > node.last_seen:
+                        node.last_seen = seen
+                    node.in_scope = node.in_scope or db_in_scope
+                    if not node.source and db_source:
+                        node.source = db_source
+                    # Registry metadata: the live (newer) value wins, the DB fills
+                    # in what memory has not observed yet.
+                    if db_first_seen is not None and (node.first_seen is None or db_first_seen < node.first_seen):
+                        node.first_seen = db_first_seen
+                    if node.last_status is None:
+                        node.last_status = db_last_status
+                    if node.last_size is None:
+                        node.last_size = db_last_size
+                    if not node.content_type and db_content_type:
+                        node.content_type = db_content_type
+                    if db_crawled_at is not None and (
+                        node.last_crawled_at is None or db_crawled_at > node.last_crawled_at
+                    ):
+                        node.last_crawled_at = db_crawled_at
+                    node.has_form = node.has_form or db_has_form
+                if node.first_seen is None:
+                    node.first_seen = node.last_seen
                 if node.in_scope:
-                    self._scope_hosts.add(self._norm_host(node.host))
-            # Load wildcard scope rules on the same persistent connection
-            # (same reason as in save(): a second connection to the file is
-            # an unnecessary writer-lock contender).
-            if self._db_path:
-                async with db.execute(
-                    "SELECT value FROM project_settings WHERE key = ?",
-                    ("scope_wildcards",),
-                ) as cur:
-                    row = await cur.fetchone()
-                raw = row[0] if row else ""
-                if raw:
-                    self._scope_wildcards = [s for s in raw.split(",") if s.strip()]
+                    self._scope_hosts.add(self._norm_host(host))
+            # Wildcards: union of what the project stored and what memory already
+            # knew, so a scope rule added since the last save survives the read.
+            if raw_wildcards:
+                for suffix in raw_wildcards.split(","):
+                    suffix = suffix.strip()
+                    if suffix and suffix not in self._scope_wildcards:
+                        self._scope_wildcards.append(suffix)
         except Exception:
             # Site map not loaded: the Target screen will be empty even though
             # the data is in the DB. The traceback is mandatory.

@@ -229,7 +229,42 @@ _register(
     )
 )
 
-# === 7. Discovery: subdomains and endpoints (Recon) ===
+# === 7. Ranking of discovered endpoints: what to check first ===
+_register(
+    AITask(
+        name="rank_findings",
+        system_prompt=(
+            "You are a penetration tester. Given discovered endpoints with their URL "
+            "registry metadata (status, size, content type, has_form) and confirmed "
+            "vulnerabilities of this project, rank ONLY the provided endpoints by how "
+            "likely they are to be worth checking first. You do not discover new URLs: "
+            "never add a host/path that is not in the provided list.\n\n"
+            "Return ONLY a compact JSON array ordered by priority (highest first). "
+            "Each object must be:\n"
+            '{"host": "example.com", "path": "/admin", "priority": "high", '
+            '"reason": "why this endpoint goes first"}\n'
+            "priority: high | medium | low. Cover as many provided endpoints as you can, "
+            "at most 80. If nothing stands out, return an empty array []."
+        ),
+        expected_json_schema={
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string"},
+                    "path": {"type": "string"},
+                    "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "reason": {"type": "string"},
+                },
+                "required": ["path", "priority", "reason"],
+            },
+        },
+        max_tokens=2048,
+        temperature=0.1,
+    )
+)
+
+# === 8. Discovery: subdomains and endpoints (Recon) ===
 # One task serves both jobs because the Recon modules build their own instruction text
 # (``pro/pentool/modules/ai_discovery/prompts.py``) and pass it through ``context``.
 # Before this task existed every Recon AI call ended with "unknown task 'discovery'",

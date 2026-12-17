@@ -72,6 +72,9 @@ class ScanConfig:
     use_ai: bool = False
     # Called when the AI worker performs an action (bypass, discovery, ...)
     on_ai_action: Callable[[], None] | None = None
+    # Reuse the project's SiteMap (Recon/Spider/proxy findings) as scan seeds
+    # instead of crawling a host from scratch when that map already knows paths.
+    reuse_sitemap: bool = True
 
 
 class ScanService(BaseService):
@@ -133,6 +136,11 @@ class ScanService(BaseService):
                 source="scanner",
             )
         )
+
+        # The target itself is a site-map entry from the very start: a scan that
+        # finds nothing must still leave the host in Target, and Recon must see
+        # the same host ("the host never appears in Target").
+        await self._record_sitemap_urls(config, list(config.targets), source="scanner")
 
         # Session baseline: if seed requests carry auth headers (Cookie/
         # Authorization), seed them so the ACTIVE phase can reuse them even
@@ -196,6 +204,21 @@ class ScanService(BaseService):
             for base_url in config.targets:
                 if self._stop_requested:
                     break
+                # The project's SiteMap is the shared discovery registry: Recon,
+                # Target's crawler, the proxy and earlier scans all write there.
+                # Reusing it means Recon-discovered endpoints (wordlist, robots,
+                # JS literals) become scan targets without crawling the host a
+                # second time. A map that holds only the root is not enough —
+                # then the normal crawl still runs (and fills the map).
+                if getattr(config, "reuse_sitemap", True):
+                    reused = await self._sitemap_urls_for(config, base_url)
+                    if any(urlparse(url).path not in ("", "/") for url in reused):
+                        self._log(f"[dim]SiteMap: reusing {len(reused)} discovered URL(s) for {base_url}[/dim]")
+                        self._send_reused_to_target(base_url, reused)
+                        for url in reused:
+                            if url not in all_scan_targets:
+                                all_scan_targets.append(url)
+                        continue
                 # If Target already crawled this host, reuse its results
                 if SpiderAPI.has_cached_result(base_url):
                     cached_pages = SpiderAPI.get_cached_pages(base_url)
@@ -207,6 +230,89 @@ class ScanService(BaseService):
                 await self._crawl_target(base_url, config, all_scan_targets, all_forms)
 
         return all_scan_targets, all_forms
+
+    async def _sitemap_urls_for(self, config: ScanConfig, base_url: str) -> list[str]:
+        """URLs already discovered for the target's authority in the project SiteMap.
+
+        Reads a short-lived TargetAPI bound to `config.db_path`. Both the exact
+        authority (host:port) and the bare hostname are considered, so a recon
+        map keyed by `host:443` matches `https://host`. Nothing is written here.
+        """
+        db_path = getattr(config, "db_path", "") or ""
+        if not db_path:
+            return []
+        try:
+            from pentool.api.target_api import TargetAPI
+            from pentool.utils.urls import host_of
+
+            parsed = urlparse(base_url)
+            scheme = parsed.scheme or "https"
+            authority = (parsed.netloc or "").lower()
+            hostname = (parsed.hostname or "").lower()
+            if not hostname:
+                return []
+            api = TargetAPI(db_path=db_path)
+            try:
+                await api.load()
+                tree = api.get_tree()
+            finally:
+                await api.close()
+            urls: list[str] = []
+            for host, nodes in tree.items():
+                key = str(host).lower()
+                if key != authority and host_of(f"{scheme}://{key}") != hostname:
+                    continue
+                for node in nodes:
+                    path = getattr(node, "path", "/") or "/"
+                    url = f"{scheme}://{host}{path}"
+                    if url not in urls:
+                        urls.append(url)
+            return urls
+        except Exception:
+            logger.warning("ScanService: project SiteMap not read for %s", base_url, exc_info=True)
+            return []
+
+    def _send_reused_to_target(self, base_url: str, urls: list[str]) -> None:
+        """Announce reused SiteMap URLs so the TUI registers them in the scan tab."""
+        for url in urls:
+            self._emit(UrlCrawled(url=url, base_target=base_url, source="sitemap"))
+
+    async def _record_sitemap_urls(self, config: ScanConfig, urls: list[str], source: str = "spider") -> None:
+        """Write crawl results into the project SiteMap (the shared registry).
+
+        The UI receives the same URLs through `UrlCrawled`; the database write
+        makes them available to Recon, Target and later scans even when no
+        TUI subscriber is listening (headless runs) and after a restart.
+        """
+        db_path = getattr(config, "db_path", "") or ""
+        if not db_path or not urls:
+            return
+        try:
+            from urllib.parse import urlparse
+
+            from pentool.api.target_api import TargetAPI
+            from pentool.utils.parser import ParsedRequest
+
+            api = TargetAPI(db_path=db_path)
+            try:
+                await api.load()
+                for url in urls:
+                    if not url or not url.startswith(("http://", "https://")):
+                        continue
+                    api.add_request(ParsedRequest(method="GET", url=url), count=False, source=source)
+                    parsed = urlparse(url)
+                    host = parsed.netloc
+                    if host:
+                        api.record_metadata(
+                            host,
+                            parsed.path or "/",
+                            crawled=(source == "spider"),
+                        )
+                await api.save()
+            finally:
+                await api.close()
+        except Exception:
+            logger.warning("ScanService: crawl results not stored in SiteMap", exc_info=True)
 
     # Cap how many distinct parameter-value variants we keep for one path
     # template. `/vulnerabilities/sqli/?id=1` and `?id=2` collapse to the SAME
@@ -544,6 +650,7 @@ class ScanService(BaseService):
                 base_url,
                 extra_headers=auth_headers,
                 db_path=config.db_path,
+                use_cache=True,
             )
             # Guard against an unexpected return shape (older spiders could
             # return a bare list instead of a SpiderResult). Fail silently but
@@ -658,6 +765,10 @@ class ScanService(BaseService):
                 ):
                     all_scan_targets.append(ep.url)
                     self._emit(UrlCrawled(url=ep.url, base_target=base_url, source="spider"))
+
+            # The SiteMap is the shared discovery registry: crawl results must be
+            # visible to Recon/Target and to the next scan, not only in this run.
+            await self._record_sitemap_urls(config, list(all_scan_targets))
 
         except Exception as exc:
             logger.warning("ScanService._crawl_target error for %s: %s", base_url, exc)

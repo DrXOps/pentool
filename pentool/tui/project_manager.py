@@ -554,7 +554,7 @@ class ProjectManager:
         if tasks:
             await asyncio.gather(*tasks)
 
-    async def reload_screen(self, module_id: str, screen: object) -> None:
+    async def reload_screen(self, module_id: str, screen: object, *, is_new: bool | None = None) -> None:
         """Reload one screen from the project that is currently open.
 
         The manager knows the contract (``ProjectReloadable``) and nothing else: it does
@@ -562,9 +562,14 @@ class ProjectManager:
         private attributes. Raises when the reload fails — the caller decides whether
         that is fatal (a mounted screen still showing another project's rows) or
         retryable (the deferred reload after a lazy mount, which keeps the screen stale).
+
+        ``is_new`` is the project semantics the reload belongs to. ``None`` = the
+        current/last switch (mounted screens are reloaded right after it); a deferred
+        reload passes the flag captured when the screen went stale.
         """
         path = self._current_path
-        is_new = self._current_is_new
+        if is_new is None:
+            is_new = self._current_is_new
 
         if module_id == "scanner":
             # PRO module: it is only importable when the package is installed, and its

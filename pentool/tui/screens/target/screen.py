@@ -158,6 +158,11 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         self._sitemap_save_timer = None
         #: Set once the project's site map has been read from the database.
         self._sitemap_ready = asyncio.Event()
+        #: A read is in flight (a mount and a project switch can both start one).
+        self._sitemap_loading: bool = False
+        #: Generation of the current read: a superseded worker must neither
+        #: repaint the tree nor mark the map ready for a newer read.
+        self._load_serial: int = 0
 
     #: Header buttons (see `header_spec`) → methods that run them.
     ACTIONS = {
@@ -174,6 +179,10 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
 
     #: "Use AI" for the crawl (a header toggle now, not a checkbox in its own row).
     _use_ai: bool = False
+    #: Class-level defaults so a bare `object.__new__(TargetScreen)` in a test
+    #: reads them without the constructor having run.
+    _sitemap_loading: bool = False
+    _load_serial: int = 0
 
     def _toggle_use_ai(self) -> None:
         """Header "AI: ON/OFF" toggle (the action is disabled while AI mode is off)."""
@@ -224,6 +233,11 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 # mismatch this code was written to prevent.
                 logger.debug("target: AI crawl box not hidden on mount: %s", exc)
         self._init_ai_sync()
+        # A freshly mounted Target (lazy screens are born on the first visit) has
+        # never read the project's site map: without this the tree stayed empty
+        # on a plain launch, because only a project switch used to start the read.
+        if not self._sitemap_ready.is_set() and not self._sitemap_loading:
+            self._load_sitemap()
 
     def on_show(self) -> None:
         """Sync the AI UI and repaint the tree from the live (shared) SiteMap."""
@@ -233,6 +247,8 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 # Recon and Proxy write into the shared map while this screen is
                 # hidden; the tree must not show the snapshot from before that.
                 self.call_after_refresh(self._refresh_tree)
+            elif not self._sitemap_loading:
+                self._load_sitemap()
         except Exception:
             logger.debug("target: tree not refreshed on show", exc_info=True)
 
@@ -325,6 +341,10 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
     async def _switch_project(self, *, is_new: bool) -> None:
         """Persist and drop the old SiteMap, then open the new one."""
         self._sitemap_ready.clear()
+        # A read of the previous map may still be in flight: its generation is
+        # superseded, so it must not repaint the tree or mark the map ready.
+        self._load_serial += 1
+        self._sitemap_loading = False
         await self._close_target_api()
         self._get_api()
         if is_new:
@@ -437,10 +457,13 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # the save above prevents. Hence a traceback instead of a plain
             # line: without one the journal would only say "empty".
             logger.exception("target: scope hosts not collected before reload")
-        self._load_worker(scope_hosts)
+        self._load_serial += 1
+        serial = self._load_serial
+        self._sitemap_loading = True
+        self._load_worker(scope_hosts, serial)
 
     @work(group="target-load")
-    async def _load_worker(self, scope_hosts: set[str] | None = None) -> None:
+    async def _load_worker(self, scope_hosts: set[str] | None = None, serial: int | None = None) -> None:
         try:
             api = self._get_api()
             shared = bool(getattr(self, "_api_shared", False))
@@ -460,6 +483,9 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 await api.load()
             else:
                 await api.load()
+            if serial is not None and serial != self._load_serial:
+                # A newer read (project switch) superseded this one.
+                return
             # Restore scope for hosts that were marked before reload
             if scope_hosts:
                 for host in scope_hosts:
@@ -478,8 +504,10 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # Target screen shows something other than the open database holds.
             logger.exception("TargetScreen._load_worker failed")
         finally:
-            # Ready or not: a failed load must not leave writers waiting forever.
-            self._sitemap_ready.set()
+            if serial is None or serial == self._load_serial:
+                # Ready or not: a failed load must not leave writers waiting forever.
+                self._sitemap_loading = False
+                self._sitemap_ready.set()
 
     def _build_tree(self, tree_data: dict) -> None:
         tree = self.query_one("#site-tree", Tree)
@@ -1085,13 +1113,14 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             if backend is None:
                 return 0
 
-            # Already-discovered context: all hosts + their paths from the SiteMap.
-            known: list[str] = []
+            from pentool.services.ai_endpoints import suggest_endpoints
+
+            known_urls: set[str] = set()
             for h in api.get_hosts():
                 try:
                     for node in api.get_paths(h):
                         if node.path and node.path != "/":
-                            known.append(f"https://{h}{node.path}")
+                            known_urls.add(f"https://{h}{node.path}")
                 except Exception as exc:
                     # One host returned no paths — the AI suggestion gets poorer,
                     # but the crawl continues. The record names the host.
@@ -1109,23 +1138,25 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 if tech_profile_raw is None
                 else getattr(tech_profile_raw, "to_context_dict", lambda: str(tech_profile_raw))()
             )
-            prompt_data = {
-                "url": url,
-                "tech_stack": tech_profile,
-                "links": known,
-            }
-            result = await backend.generate("crawl_endpoints", prompt_data)
-            if isinstance(result, dict):
-                _nitems = len(result.get("items") or [])
-                logger.info(
-                    "_ai_suggest_endpoints: %s gen result items=%d %s",
-                    url,
-                    _nitems,
-                    "RAW:" + str(result.get("raw", ""))[:120] if _nitems == 0 else "",
-                )
-            if not result:
-                return 0
-            items = result if isinstance(result, list) else result.get("items", [])
+
+            def _log_raw(result) -> None:  # noqa: ANN001
+                if isinstance(result, dict):
+                    count = len(result.get("items") or [])
+                    logger.info(
+                        "_ai_suggest_endpoints: %s gen result items=%d %s",
+                        url,
+                        count,
+                        "RAW:" + str(result.get("raw", ""))[:120] if count == 0 else "",
+                    )
+
+            items = await suggest_endpoints(
+                backend,
+                url=url,
+                tech=str(tech_profile or ""),
+                known_urls=known_urls,
+                known_links=sorted(known_urls),
+                on_raw=_log_raw,
+            )
             if not items:
                 return 0
 

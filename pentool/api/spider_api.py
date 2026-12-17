@@ -32,6 +32,85 @@ def shutdown_spider_pool() -> None:
     shutdown_proc_pool()
 
 
+def _result_to_payload(result: SpiderResult) -> dict:
+    """JSON payload for the crawl cache (no auth headers — they are not stored)."""
+    return {
+        "base_url": str(getattr(result, "base_url", "") or ""),
+        "pages": list(getattr(result, "pages", None) or []),
+        "js_files": list(getattr(result, "js_files", None) or []),
+        "errors": list(getattr(result, "errors", None) or []),
+        "total_requests": int(getattr(result, "total_requests", 0) or 0),
+        "forms": [
+            {
+                "action": str(getattr(form, "action", "") or ""),
+                "method": str(getattr(form, "method", "GET") or "GET"),
+                "page_url": str(getattr(form, "page_url", "") or ""),
+                "fields": [
+                    {
+                        "name": str(getattr(f, "name", "") or ""),
+                        "type": str(getattr(f, "type", "text") or "text"),
+                        "value": str(getattr(f, "value", "") or ""),
+                    }
+                    for f in (getattr(form, "fields", None) or [])
+                ],
+            }
+            for form in (getattr(result, "forms", None) or [])
+        ],
+        "endpoints": [
+            {
+                "url": str(getattr(ep, "url", "") or ""),
+                "source": str(getattr(ep, "source", "html") or "html"),
+                "method": str(getattr(ep, "method", "GET") or "GET"),
+                "params": list(getattr(ep, "params", None) or []),
+                "body": str(getattr(ep, "body", "") or ""),
+                "headers": dict(getattr(ep, "headers", None) or {}),
+            }
+            for ep in (getattr(result, "endpoints", None) or [])
+        ],
+    }
+
+
+def _result_from_payload(payload: dict) -> SpiderResult:
+    """Rebuild a `SpiderResult` from the crawl cache payload."""
+    from pentool.modules.spider import FormField
+
+    result = SpiderResult(
+        base_url=str(payload.get("base_url") or ""),
+        pages=[str(page) for page in (payload.get("pages") or [])],
+        js_files=[str(js) for js in (payload.get("js_files") or [])],
+        errors=[str(error) for error in (payload.get("errors") or [])],
+        total_requests=int(payload.get("total_requests") or 0),
+    )
+    for form_data in payload.get("forms") or []:
+        result.forms.append(
+            SpiderForm(
+                action=str(form_data.get("action") or ""),
+                method=str(form_data.get("method") or "GET"),
+                page_url=str(form_data.get("page_url") or ""),
+                fields=[
+                    FormField(
+                        name=str(f.get("name") or ""),
+                        type=str(f.get("type") or "text"),
+                        value=str(f.get("value") or ""),
+                    )
+                    for f in (form_data.get("fields") or [])
+                ],
+            )
+        )
+    for ep_data in payload.get("endpoints") or []:
+        result.endpoints.append(
+            SpiderEndpoint(
+                url=str(ep_data.get("url") or ""),
+                source=str(ep_data.get("source") or "html"),
+                method=str(ep_data.get("method") or "GET"),
+                params=[str(param) for param in (ep_data.get("params") or [])],
+                body=str(ep_data.get("body") or ""),
+                headers=dict(ep_data.get("headers") or {}),
+            )
+        )
+    return result
+
+
 # Re-export types — TUI uses them from here
 __all__ = [
     "SpiderAPI",
@@ -95,9 +174,28 @@ class SpiderAPI(ExportableAPI):
         on_progress: Callable[[int, int], None] | None = None,
         extra_headers: dict | None = None,
         db_path: str | None = None,
+        use_cache: bool = False,
+        cache_max_age: float = 3600.0,
     ) -> SpiderResult:
         self._stop_requested = False
         cfg = self._config
+
+        # A previous crawl of this host in THIS project may still be fresh: the
+        # result is cached in the project DB (crawl_cache), so a restart does not
+        # force the whole host to be crawled again. Opt-in: callers that want a
+        # guaranteed fresh crawl (Target's recrawl dialog) leave it off.
+        host = host_of(url)
+        if use_cache and db_path and host:
+            cached = await self._load_cached_result(db_path, host, cache_max_age)
+            if cached is not None:
+                logger.info(
+                    "SpiderAPI.crawl: %s — reusing the cached crawl (%d pages, %d forms, %d endpoints)",
+                    url,
+                    len(cached.pages),
+                    len(cached.forms),
+                    len(cached.endpoints),
+                )
+                return cached
 
         # Auto-discover an already-authenticated session for this host from
         # Proxy's HTTP History, so Spider doesn't crawl protected areas
@@ -132,9 +230,10 @@ class SpiderAPI(ExportableAPI):
             # its active-scan phase instead of sending unauthenticated probes.
             result.auth_headers = merged_headers
             # Cache result by host — Scanner checks this before re-crawling.
-            host = host_of(url)
             if host:
                 self._last_results[host] = result
+            if host and db_path:
+                await self._save_cached_result(db_path, host, result)
             logger.info(
                 "SpiderAPI.crawl: %s -> %d pages, %d forms, %d endpoints",
                 url,
@@ -202,6 +301,44 @@ class SpiderAPI(ExportableAPI):
         except Exception as exc:
             logger.debug("SpiderAPI._discover_auth_headers: %s", exc)
             return {}
+
+    async def _load_cached_result(self, db_path: str, host: str, max_age: float):
+        """Read a fresh crawl result for *host* from the project DB (or None)."""
+        from pentool.storage.crawl_cache import CrawlCache
+
+        cache = CrawlCache(db_path=db_path)
+        try:
+            payload = await cache.load_payload(host, max_age_seconds=max_age)
+        except Exception:  # noqa: BLE001 — a cache miss must not break a crawl
+            logger.warning("SpiderAPI: crawl cache not read for %s", host, exc_info=True)
+            return None
+        finally:
+            try:
+                await cache.close()
+            except Exception as exc:  # logging-ok: closing the cache handle must not mask the result
+                logger.debug("SpiderAPI: crawl cache not closed: %s", exc, exc_info=True)
+        if not payload:
+            return None
+        try:
+            return _result_from_payload(payload)
+        except Exception:  # noqa: BLE001 — a damaged cache row is a cache miss
+            logger.warning("SpiderAPI: cached crawl payload for %s unreadable", host, exc_info=True)
+            return None
+
+    async def _save_cached_result(self, db_path: str, host: str, result) -> None:  # noqa: ANN001
+        """Persist one crawl result for *host* in the project DB."""
+        from pentool.storage.crawl_cache import CrawlCache
+
+        cache = CrawlCache(db_path=db_path)
+        try:
+            await cache.save_payload(host, _result_to_payload(result))
+        except Exception:  # noqa: BLE001 — the crawl itself succeeded
+            logger.warning("SpiderAPI: crawl cache not written for %s", host, exc_info=True)
+        finally:
+            try:
+                await cache.close()
+            except Exception as exc:  # logging-ok: closing the cache handle must not mask the result
+                logger.debug("SpiderAPI: crawl cache not closed: %s", exc, exc_info=True)
 
     @property
     def config(self) -> SpiderConfig:

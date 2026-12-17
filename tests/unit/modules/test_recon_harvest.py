@@ -10,7 +10,8 @@ import pytest
 
 pytest.importorskip("pentool.modules.ai_discovery")
 
-from pentool.modules.ai_discovery import harvest, wordlists
+from pentool.modules import harvest
+from pentool.modules.ai_discovery import wordlists
 
 
 def test_common_wordlist_is_far_bigger_than_the_old_thirty_paths() -> None:

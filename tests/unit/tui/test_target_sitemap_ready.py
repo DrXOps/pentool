@@ -21,7 +21,9 @@ async def test_ready_is_false_until_the_loader_signals() -> None:
     ready = await screen.wait_sitemap_ready(timeout=0.05)
 
     assert ready is False, "загрузка карты ещё не прошла, а сид считает её готовой"
-    assert time.monotonic() - started >= 0.05
+    # The wait must actually have happened; the tolerance keeps the check stable on
+    # timers with a coarse resolution (Windows measured 0.047 s for a 0.05 s wait).
+    assert time.monotonic() - started >= 0.04
 
 
 async def test_ready_turns_true_when_the_loader_finishes() -> None:

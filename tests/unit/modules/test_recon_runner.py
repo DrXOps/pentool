@@ -329,3 +329,102 @@ async def test_subdomain_wordlist_spelling_bruteforce() -> None:
     assert found["www.example.com"].alive is True
     assert found["www.example.com"].found_by == "dns"
     assert len(report.subdomains) > 100, "the DNS brute-force list is missing"
+
+
+class _SlowOnMissClient(FakeClient):
+    """Alive paths answer immediately, all the others take a moment."""
+
+    async def send(self, request: ParsedRequest) -> ParsedResponse:
+        import asyncio
+
+        status, body = self._answer(request.url)
+        if status >= 400:
+            await asyncio.sleep(0.01)
+        self.requests.append(request)
+        return ParsedResponse(
+            status=status,
+            reason="OK" if status < 400 else "Error",
+            headers={"Content-Type": "text/html"},
+            body=body,
+        )
+
+
+@pytest.mark.asyncio
+async def test_endpoints_are_recorded_while_the_stage_is_still_checking(tmp_path) -> None:  # noqa: ANN001
+    """Findings reach the report (and the SiteMap) as they are verified.
+
+    Owner report (2026-12-17): the tables and Target stayed empty for the whole
+    wordlist stage and then jumped at once. The old code added endpoints to the
+    report only after `_verify_candidates` had checked every candidate.
+    """
+    (tmp_path / "paths_common.txt").write_text("alive\nslow1\nslow2\nslow3\n", encoding="utf-8")
+    client = _SlowOnMissClient({"https://example.com/alive": (200, "<html>ok</html>")})
+    runner = DiscoveryRunner(
+        http_client=client,
+        resolver=FakeResolver({}),
+        crt_client=FakeCrtClient(),
+        data_dir=tmp_path,
+        concurrency=2,
+    )
+    live_ticks: list[tuple[str, int]] = []
+
+    async def on_progress(msg, done, total, extra=None):  # noqa: ANN001, ANN202
+        detail = str((extra or {}).get("detail") or "")
+        if (extra or {}).get("stage") == "endpoints" and "checked" in detail:
+            report = runner.last_report
+            live_ticks.append((detail, len(getattr(report, "endpoints", []) or [])))
+
+    await runner.run(
+        "example.com",
+        run_subdomains=False,
+        run_endpoints=True,
+        run_real_ip=False,
+        run_param_fuzz=False,
+        on_progress=on_progress,
+    )
+
+    assert live_ticks, "no verification progress ticks"
+    mid_stage = [(detail, count) for detail, count in live_ticks if detail.startswith("1/")]
+    assert mid_stage, f"no tick after the first candidate: {live_ticks}"
+    assert mid_stage[0][1] >= 1, (
+        "the endpoint was verified but the report was still empty at the next tick — "
+        f"findings are not published live: {live_ticks}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_stop_mid_stage_still_saves_the_endpoints_already_found(tmp_path) -> None:  # noqa: ANN001
+    """Stop during verification must flush the SiteMap: found nodes used to stay in memory."""
+    (tmp_path / "paths_common.txt").write_text("alive\nslow1\nslow2\n", encoding="utf-8")
+    sitemap = _Sitemap()
+    control = RunControl()
+
+    class _StopAfterAlive(FakeClient):
+        async def send(self, request: ParsedRequest) -> ParsedResponse:
+            response = await super().send(request)
+            if request.url.endswith("/alive"):
+                control.stop()
+            return response
+
+    runner = DiscoveryRunner(
+        http_client=_StopAfterAlive({"https://example.com/alive": (200, "<html>ok</html>")}),
+        resolver=FakeResolver({}),
+        crt_client=FakeCrtClient(),
+        sitemap=sitemap,
+        control=control,
+        data_dir=tmp_path,
+        concurrency=1,
+    )
+
+    with pytest.raises(DiscoveryStoppedError):
+        await runner.run(
+            "example.com",
+            run_subdomains=False,
+            run_endpoints=True,
+            run_real_ip=False,
+            run_param_fuzz=False,
+        )
+
+    urls = dict(sitemap.added)
+    assert any(url.endswith("/alive") for url in urls), f"the verified endpoint never reached the map: {urls}"
+    assert sitemap.saved >= 1, "the SiteMap was not flushed on Stop — found endpoints stayed in memory"

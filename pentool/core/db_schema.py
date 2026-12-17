@@ -130,10 +130,41 @@ CREATE TABLE IF NOT EXISTS site_map (
     in_scope        INTEGER NOT NULL DEFAULT 0,
     -- Who found this endpoint: '' for real proxy traffic / spider, 'recon' for the
     -- AI discovery screen. The tree shows a badge for recon finds and can filter them.
-    source          TEXT    NOT NULL DEFAULT ''
+    source          TEXT    NOT NULL DEFAULT '',
+    -- Registry metadata (2026-12-17): what a scan / prioritiser needs to know about
+    -- a URL besides "it exists". Filled by Recon, the crawler, the scanner and traffic
+    -- via SiteMap.record_metadata(); never response bodies or model scores.
+    first_seen      TEXT    NOT NULL DEFAULT '',
+    last_status     INTEGER,
+    last_size       INTEGER,
+    content_type    TEXT    NOT NULL DEFAULT '',
+    last_crawled_at TEXT    NOT NULL DEFAULT '',
+    has_form        INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_site_map_host_path ON site_map (host, path);
+
+-- The Recon module's own report: subdomains (with IP/CDN/source), endpoints
+-- (status/size/type), real IP and param-fuzz hits. Before this table the tables
+-- existed only in the process (`_RECON_SNAPSHOTS`): a restart or a project
+-- switch re-read the project and left them empty, even though the SiteMap kept
+-- the hosts/paths. One row per domain — the latest run wins.
+CREATE TABLE IF NOT EXISTS recon_reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain      TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    report      TEXT NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recon_reports_domain ON recon_reports (domain);
+
+-- Persisted spider crawl results per host: pages, forms, endpoints, JS files.
+-- The crawler used to keep its last result in a process-level dict, so after a
+-- restart Scanner and Target crawled the same host again.
+CREATE TABLE IF NOT EXISTS crawl_cache (
+    host        TEXT PRIMARY KEY,
+    crawled_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    result      TEXT NOT NULL DEFAULT '{}'
+);
 
 -- Generic per-project key/value settings (e.g. "proxy.enforce_scope").
 -- Lives in the project .db file itself so it travels with the project,

@@ -150,6 +150,11 @@ class LazyScreenManager:
         self._keep_recent = max(0, keep_recent)
         self._recent: list[str] = []
         self._reload = reload
+        #: Modules that are not on screen and need a reload when they come back.
+        #: A deferred reload is a *read of the new project*, never a "new project"
+        #: reset: the reset belongs to the switch itself (mounted screens), while
+        #: by the time an unmounted screen mounts the shared project state (Recon
+        #: findings, proxy traffic) may already hold data that a reset would wipe.
         self._stale: set[str] = set()
         self._lock = asyncio.Lock()
         #: Module ids mounted by this manager (the host is the source of truth,
@@ -276,11 +281,18 @@ class LazyScreenManager:
         del self._recent[50:]  # the history only needs to be longer than keep_recent
 
     async def _replay_reload(self, module_id: str, screen: Any) -> None:
-        """Refresh a freshly mounted screen if it went stale while unmounted."""
+        """Refresh a freshly mounted screen if it went stale while unmounted.
+
+        Always a reload of the current project, never `reset_for_new_project`:
+        between the project switch and this mount the shared state of the new
+        project may already hold findings (Recon ran while the screen was lazy),
+        and a "new project" reset here wiped them (the Target tree stayed empty).
+        The mounted-screen reset happens at switch time, in `reload_screen`.
+        """
         if module_id not in self._stale or self._reload is None:
             return
         try:
-            await self._reload(module_id, screen)
+            await self._reload(module_id, screen, is_new=False)
         except Exception:
             # The screen is on, but with data from the previous project. Keep it
             # stale so the next attempt retries, and say so loudly: silently
