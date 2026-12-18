@@ -87,7 +87,8 @@ class CollabClient:
                         nested = nested.get("code")
                     code = str(parsed.get("code") or nested or code)
                     message = str(parsed.get("message") or "")
-            except Exception:
+            except (OSError, ValueError):
+                # Malformed/undecodable error body: keep the transport status.
                 pass
             raise CollabError(status, code, message) from None
         if not raw:

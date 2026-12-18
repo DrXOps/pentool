@@ -8,10 +8,13 @@ directly with sqlite3 in read-only mode and fails defensively.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 MAX_TEXT = 500
 _HEADER_RE = re.compile(
@@ -252,6 +255,7 @@ def call_tool(
     except (sqlite3.Error, OSError, ValueError) as exc:
         return _db_error(exc)
     except Exception as exc:  # defensive: never traceback to the agent
+        logger.exception("mcp tool %s failed unexpectedly", name)
         return {"error": f"internal_error: {exc}", "items": [], "total": 0}
 
 
