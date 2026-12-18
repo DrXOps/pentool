@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import re
 from pathlib import Path
 
 from pentool.tui.mixins.notify import NotifyMixin
@@ -17,13 +17,12 @@ DIRECT_NOTIFY_BUDGET = 77
 
 
 def _direct_calls() -> int:
-    result = subprocess.run(
-        ["grep", "-rho", "self.app.notify(", str(SCREENS)],
-        capture_output=True,
-        text=True,
-        check=False,
+    """Count ``self.app.notify(`` occurrences under ``pentool/tui/screens`` in pure Python."""
+    pattern = re.compile(r"self\.app\.notify\(")
+    return sum(
+        len(pattern.findall(path.read_text(encoding="utf-8", errors="replace")))
+        for path in SCREENS.rglob("*.py")
     )
-    return len(result.stdout.splitlines())
 
 
 def test_module_screen_exposes_the_mixin() -> None:

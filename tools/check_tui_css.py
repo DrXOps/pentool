@@ -49,6 +49,7 @@ import argparse
 import ast
 import contextlib
 import importlib
+import os
 import pkgutil
 import re
 import sys
@@ -117,7 +118,7 @@ _PSEUDO_ELEMENT = {
     "background",
     "link",
 }
-_DEVNULL = open("/dev/null", "w")  # noqa: SIM115 - process-lifetime sink
+_DEVNULL = open(os.devnull, "w")  # noqa: SIM115 - process-lifetime sink
 _CLASS_ATTRS = {"classes"}
 # Severity names shared by app.notify() and Textual's own Toast widget; each maps to
 # the ``-<severity>`` class the toast sets (textual/widgets/_toast.py).
