@@ -942,8 +942,14 @@ class IntruderAttack:
 
             response_raw = response_raw_from_parsed(resp)
         except Exception as exc:
-            error_msg = str(exc)
-            logger.warning("INTRUDER: _send_request #%d error: %s", req_num, exc)
+            # A refused/hung connection surfaces as a bare `TimeoutError()` with an
+            # empty message, so `str(exc)` left both the result and this log line
+            # blank ("_send_request #1 error:") and the adaptive controller never
+            # saw the failure. Always name the exception type; keep the message
+            # when there is one.
+            detail = str(exc).strip()
+            error_msg = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+            logger.warning("INTRUDER: _send_request #%d error: %s", req_num, error_msg)
 
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         logger.debug(
