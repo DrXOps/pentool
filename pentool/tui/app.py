@@ -58,8 +58,10 @@ from pentool.tui.messages import (
     SyncScopeToProxy,
     SyncScopeToTarget,
 )
+from pentool.tui.mixins.app_mixin import AppMixin
 from pentool.tui.mixins.events_handlers import ProxyEventHandlersMixin
 from pentool.tui.mixins.notifications import NotificationsMixin
+from pentool.tui.mixins.notify import NotifyMixin
 from pentool.tui.mixins.project_autosave import ProjectAutoSaveMixin
 from pentool.tui.mixins.proxy_runtime import ProxyRuntimeMixin
 from pentool.tui.screen_lifecycle import SCREEN_ID_PREFIX, LazyScreenManager, ScreenNotMounted
@@ -154,7 +156,15 @@ def _release_pyarrow_thread() -> None:
         logger.debug("jemalloc decay not configured: %s", exc)
 
 
-class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin, ProjectAutoSaveMixin, App):
+class PentoolApp(
+    NotificationsMixin,
+    ProxyRuntimeMixin,
+    ProxyEventHandlersMixin,
+    ProjectAutoSaveMixin,
+    AppMixin,
+    NotifyMixin,
+    App,
+):
     """Main Pentool TUI application."""
 
     TITLE = "Pentool"
@@ -2738,8 +2748,10 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
             host = msg.host
             url = f"https://{host}" if not host.startswith("http") else host
             # Pass url directly to action_new_tab — it will store in state.pending_target
-            # and apply in _fill_settings when Input is already mounted
-            scanner.action_new_tab(initial_url=url)
+            # and apply in _fill_settings when Input is already mounted.
+            # `claim_pristine=True` (BUG-44): the untouched example tab is scaffolding, so
+            # the host takes its place instead of landing in a second, inactive tab.
+            scanner.action_new_tab(initial_url=url, claim_pristine=True)
             self.action_switch_module("scanner")
             self.notify(f"✓ {host} → Scanner (new tab, F5 to start)", timeout=3)
             logger.info("SendHostToScanner: host=%s url=%s", host, url)
@@ -2759,8 +2771,11 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 return
             # Each "Send to Scanner" opens a new tab so as not to overwrite
             # data from an already running scan (bug: old findings were loaded).
+            # `claim_pristine=True` (BUG-44): an untouched example tab is scaffolding and is
+            # replaced by the request instead of leaving the user on the example tab while
+            # the URL lands in a second one.
             first_url = msg.urls.splitlines()[0].strip() if msg.urls.strip() else msg.urls
-            scanner.action_new_tab(initial_url=first_url)
+            scanner.action_new_tab(initial_url=first_url, claim_pristine=True)
             self.action_switch_module("scanner")
             count = len(msg.urls.splitlines())
             self.notify(f"Sent {count} URL(s) to Scanner (new tab)", severity="information", timeout=2)
@@ -3188,7 +3203,7 @@ class PentoolApp(NotificationsMixin, ProxyRuntimeMixin, ProxyEventHandlersMixin,
                 "APP: run() exiting — quitting=%s active_screen=%r current_task=%r app_running=%s",
                 quitting,
                 screen_id,
-                task.name if task else None,
+                task.get_name() if task else None,
                 getattr(self, "is_running", False),
             )
             logger.info("APP: exit stack:\n%s", "".join(traceback.format_stack()))

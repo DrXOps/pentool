@@ -268,7 +268,7 @@ Scanner автоматически обнаруживает уязвимости
 - **WAF Detection** — автоматическое определение WAF
 - **Smart Payloads** — адаптивные payloads под WAF bypass
 - **Advanced Checks:** HTTP Smuggling, Deserialization, IDOR
-- **AI Analysis** — GPT-4 анализ результатов
+- **AI Analysis** — локальная модель на вашей машине (выключена по умолчанию, подсказка, а не вердикт)
 
 ---
 

@@ -268,7 +268,7 @@ Scanner 自动发现漏洞。
 - **WAF Detection** — 自动检测 WAF
 - **Smart Payloads** — 适应 WAF 绕过的 payloads
 - **Advanced Checks:** HTTP Smuggling、Deserialization、IDOR
-- **AI Analysis** — GPT-4 结果分析
+- **AI Analysis** — 本地模型在您自己的机器上运行（默认关闭，仅作提示，不是结论）
 
 ---
 

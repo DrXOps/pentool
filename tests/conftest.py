@@ -15,6 +15,23 @@ os.environ.setdefault("PENTOOL_LOG_FILE", str(__import__("pathlib").Path(tempfil
 os.environ.setdefault("PENTOOL_LOG_LEVEL", "WARNING")
 
 from pathlib import Path
+
+# Audit A4 (develop/plans/tui-lifecycle-audit.md): tests must never touch the
+# live profile. pentool.core.config creates LOGS_DIR at import time, so HOME /
+# USERPROFILE are redirected to a temp home BEFORE any pentool import.
+LIVE_HOME = Path(os.path.expanduser("~"))
+LIVE_CONFIG_DIR = LIVE_HOME / ".config" / "pentool"
+
+
+def _live_state():
+    return (LIVE_CONFIG_DIR.exists(), LIVE_CONFIG_DIR.stat().st_mtime if LIVE_CONFIG_DIR.exists() else None)
+
+
+LIVE_CONFIG_STATE = _live_state()
+TEST_HOME = Path(tempfile.gettempdir()) / "pentool-test-home"
+TEST_HOME.mkdir(parents=True, exist_ok=True)
+os.environ["HOME"] = str(TEST_HOME)
+os.environ["USERPROFILE"] = str(TEST_HOME)
 from unittest.mock import MagicMock
 
 # PRO package paths are now extended automatically by pentool/__init__.py
@@ -26,6 +43,19 @@ import pytest_asyncio
 from pentool.core.config import Config, override_config
 from pentool.core.db_schema import init_db
 from pentool.utils.parser import ParsedRequest, ParsedResponse
+
+
+@pytest.fixture(scope="session")
+def live_profile_snapshot():
+    """Audit A4 guard: live ~/.config/pentool state captured before any test ran."""
+    return {"dir": LIVE_CONFIG_DIR, "state": LIVE_CONFIG_STATE, "test_home": TEST_HOME}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _live_profile_unchanged():
+    """Fail the session if any test created or modified the live config dir (A4)."""
+    yield
+    assert _live_state() == LIVE_CONFIG_STATE, "tests touched the live ~/.config/pentool"
 
 
 def has_scanner_module():

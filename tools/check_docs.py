@@ -35,16 +35,21 @@ def main() -> int:
     # 1. docs/ is the published product documentation only
     for path in DEVELOP.glob("**/*.md"):
         pass  # (the mirror rule is checked below)
-    for path in DOCS.glob("*.md"):
+    dev_dirs = {"design", "devops", "marketing", "audits", "plans", "reports"}  # i18n-ok: dev subdirs
+    plan_markers = (
+        "план работ",
+        "статус: в работе",
+        "## этап",
+        "реестр находок",
+    )  # i18n-ok: Russian phrases a dev doc uses
+    for path in sorted(DOCS.glob("**/*.md")):
+        rel = path.relative_to(ROOT).as_posix()
+        if dev_dirs & set(path.relative_to(DOCS).parts[:-1]):
+            problems.append(f"{rel}: каталог про разработку в docs/")
+            continue
         text = path.read_text(encoding="utf-8").lower()
-        plan_markers = (
-            "план работ",
-            "статус: в работе",
-            "## этап",
-            "реестр находок",
-        )  # i18n-ok: Russian phrases a dev doc uses
         if any(word in text for word in plan_markers):
-            problems.append(f"{path.relative_to(ROOT).as_posix()}: документ про разработку в docs/")
+            problems.append(f"{rel}: документ про разработку в docs/")
 
     # 2/3. index and files agree
     index = DEVELOP / "README.md"

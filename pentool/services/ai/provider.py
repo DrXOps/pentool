@@ -76,6 +76,9 @@ class MCPBackend(AIBackend):
         self._stdout: Any = None  # asyncio StreamReader (process stdout)
         self._max_restarts: int = 3  # maximum consecutive restarts
         self._restart_count: int = 0  # restart counter for this session
+        self._req_id: int = 0
+        self._io_lock: asyncio.Lock | None = None
+        self._stderr_task: asyncio.Task | None = None
 
     async def start(self) -> bool:
         """Start the MCP server as a subprocess."""
@@ -93,6 +96,7 @@ class MCPBackend(AIBackend):
             # StreamWriter/StreamReader, correctly bound to the event loop.
             self._stdin = self._process.stdin
             self._stdout = self._process.stdout
+            self._stderr_task = asyncio.create_task(self._drain_stderr())
             global _MCP_PROCESS_PID
             _MCP_PROCESS_PID = self._process.pid
             log.info("MCP-сервер запущен (PID=%s)", self._process.pid)
@@ -100,6 +104,20 @@ class MCPBackend(AIBackend):
         except Exception as exc:
             log.error("MCPBackend: не удалось запустить сервер: %s", exc)
             return False
+
+    async def _drain_stderr(self) -> None:
+        """Drain the MCP server's stderr so it never blocks on a full pipe."""
+        try:
+            assert self._process is not None and self._process.stderr is not None
+            while True:
+                line = await self._process.stderr.readline()
+                if not line:
+                    break
+                log.debug("MCP stderr: %s", line.decode("utf-8", "replace").rstrip())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.debug("MCP stderr drain stopped: %s", exc)
 
     async def _ensure_alive(self) -> bool:
         """Check whether the MCP server process is alive. If not — restart it.
@@ -137,27 +155,31 @@ class MCPBackend(AIBackend):
         if not await self._ensure_alive():
             log.warning("MCPBackend: сервер не запущен")
             return None
-        req = {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": tool_name, "arguments": arguments},
-        }
+        if self._io_lock is None:
+            self._io_lock = asyncio.Lock()
         try:
-            payload = json.dumps(req, ensure_ascii=False)
-            # process.stdin/stdout from create_subprocess_exec are asyncio
-            # StreamWriter/StreamReader, correctly bound to the event loop.
-            self._stdin.write((payload + "\n").encode("utf-8"))
-            await self._stdin.drain()
+            async with self._io_lock:
+                self._req_id += 1
+                req = {
+                    "jsonrpc": "2.0",
+                    "id": self._req_id,
+                    "method": "tools/call",
+                    "params": {"name": tool_name, "arguments": arguments},
+                }
+                payload = json.dumps(req, ensure_ascii=False)
+                # process.stdin/stdout from create_subprocess_exec are asyncio
+                # StreamWriter/StreamReader, correctly bound to the event loop.
+                self._stdin.write((payload + "\n").encode("utf-8"))
+                await self._stdin.drain()
 
-            line = await asyncio.wait_for(self._stdout.readline(), timeout=120.0)
-            if not line:
-                return None
-            resp = json.loads(line.decode("utf-8").strip())
-            if "error" in resp:
-                log.error("MCP-сервер вернул ошибку: %s", resp["error"])
-                return None
-            return resp.get("result")
+                line = await asyncio.wait_for(self._stdout.readline(), timeout=120.0)
+                if not line:
+                    return None
+                resp = json.loads(line.decode("utf-8").strip())
+                if "error" in resp:
+                    log.error("MCP-сервер вернул ошибку: %s", resp["error"])
+                    return None
+                return resp.get("result")
         except asyncio.TimeoutError:
             log.warning("MCPBackend: таймаут при вызове tool %s", tool_name)
         except Exception as exc:
@@ -249,6 +271,15 @@ class MCPBackend(AIBackend):
     async def close(self) -> None:
         """Stop the MCP server."""
         global _MCP_PROCESS_PID
+        task, self._stderr_task = self._stderr_task, None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
         if self._process:
             try:
                 self._process.terminate()

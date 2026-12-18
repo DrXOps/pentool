@@ -33,6 +33,10 @@ class AutoSaveMixin:
     #: Worker group used for every auto-save worker of this widget.
     SAVE_WORKER_GROUP: str = "autosave"
 
+    #: Monotonic counter that makes `_save_worker_name` unique even when the clock
+    #: resolution is coarser than the gap between two calls (Windows: ~15 ms).
+    _worker_name_seq: int = 0
+
     def _init_save_tasks(self) -> None:
         """Initialise the tracked-worker list (call once, e.g. in compose/on_mount)."""
         if not hasattr(self, "_running_save_tasks"):
@@ -89,4 +93,9 @@ class AutoSaveMixin:
 
     @staticmethod
     def _save_worker_name(prefix: str) -> str:
-        return f"{prefix}-{time.monotonic_ns()}"
+        # `time.monotonic_ns()` is not unique: on Windows it advances in ~15 ms ticks,
+        # so two saves started in the same tick got the same worker name and the second
+        # `run_worker(name=...)` replaced the first in the worker group. A counter keeps
+        # the name unique per process regardless of the clock's resolution.
+        AutoSaveMixin._worker_name_seq += 1
+        return f"{prefix}-{time.monotonic_ns()}-{AutoSaveMixin._worker_name_seq}"

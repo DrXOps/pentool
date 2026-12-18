@@ -9,3 +9,14 @@ BaseDialog #dialog {
     padding: 1 2;
     layout: vertical;
 }
+
+/* BUG-43: one compact-controls rule for dialogs.
+   `classes="compact"` was set on Selects in SmartPayloadsDialog, but no `.compact`
+   rule existed anywhere — the dialogs rendered tall bordered controls. This is the
+   dialog-wide rule; Textual's own compact form is `compact=True`, which also strips
+   the inner SelectCurrent border that a plain class rule cannot override. */
+BaseDialog .compact {
+    border: none;
+    height: 1;
+    padding: 0 1;
+}

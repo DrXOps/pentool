@@ -45,8 +45,6 @@ class Feature:
 FEATURE_SCANNER_PRO = "scanner_pro"
 #: Unlocks the Reconnaissance module (subdomains, endpoints, real IP, param fuzz).
 FEATURE_AI_DISCOVERY = "ai_discovery"
-#: AI analysis of scanner findings (requires a configured AI backend).
-FEATURE_AI_ANALYSIS = "ai_analysis"
 #: Scanner reports: single-finding and bulk HTML (Bug Bounty template).
 FEATURE_REPORTS_PRO = "reports_pro"
 #: Smart Payloads and the PRO payload sets for Intruder.
@@ -68,12 +66,6 @@ FEATURES: dict[str, Feature] = {
         FEATURE_AI_DISCOVERY,
         "Reconnaissance — subdomains, endpoints, real IP behind CDN, parameter fuzzing",
         FeatureStatus.BETA,
-        "pro",
-    ),
-    FEATURE_AI_ANALYSIS: Feature(
-        FEATURE_AI_ANALYSIS,
-        "AI analysis of scanner findings",
-        FeatureStatus.ALPHA,
         "pro",
     ),
     FEATURE_REPORTS_PRO: Feature(
@@ -115,7 +107,7 @@ PLAN_NAMES = {
 
 PLAN_DESCRIPTIONS = {
     "free": "Open-source core: proxy, repeater, intruder, decoder, comparer, sequencer, spider",
-    "pro": "Free plus Scanner, Recon, AI analysis, Smart Payloads and HTML reports",
+    "pro": "Free plus Scanner, Recon, local AI, Smart Payloads and HTML reports",
     "enterprise": "Everything in PRO, for organisations that need custom arrangements",
 }
 

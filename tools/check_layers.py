@@ -44,6 +44,9 @@ FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
     # services/ (the screen talks to a service, the service owns the database). The schema
     # module is the data layer too — the service façade is `services/project_settings.py`.
     ("tui", ["pentool.modules", "pentool.storage", "pentool.core.db_schema"]),
+    # mcp/ is a front-end (stdio JSON-RPC): talks to the project database with
+    # sqlite3 directly; schema/services/modules are off limits.
+    ("mcp", ["pentool.modules", "pentool.storage", "pentool.core.db_schema"]),
     # modules/ must not import tui/, api/, cli/
     ("modules", ["pentool.tui", "pentool.api", "pentool.cli"]),
     # core/ must not import modules/, tui/, api/

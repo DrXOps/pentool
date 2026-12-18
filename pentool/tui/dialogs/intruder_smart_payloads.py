@@ -44,6 +44,7 @@ class SmartPayloadsDialog(BaseDialog):
                     id="smart-context",
                     value="string",
                     classes="compact",
+                    compact=True,
                 )
             with Horizontal(classes="row"):
                 yield Label("Tech hint:")
@@ -59,6 +60,7 @@ class SmartPayloadsDialog(BaseDialog):
                     id="smart-tech",
                     value="unknown",
                     classes="compact",
+                    compact=True,
                 )
             with Horizontal(classes="row"):
                 yield Label("WAF profile:")
@@ -73,6 +75,7 @@ class SmartPayloadsDialog(BaseDialog):
                     id="smart-waf",
                     value="none",
                     classes="compact",
+                    compact=True,
                 )
             with Horizontal(classes="row"):
                 yield Label("Count:")

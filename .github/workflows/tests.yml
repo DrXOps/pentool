@@ -27,6 +27,9 @@ jobs:
       - name: Check layer violations
         run: uv run python tools/check_layers.py
 
+      - name: Check mixin -> host contract
+        run: uv run python tools/check_mixin_surface.py
+
       - name: Run unit tests
         run: uv run pytest tests/unit/ -v --tb=short -q
         env:

@@ -73,6 +73,17 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # check-mixin-surface: контракт «миксин → хост» (BUG-45). Экран, который
+      # наследует миксин из tui/mixins/ и не приносит в MRO то, что миксин зовёт
+      # через self.<helper> (notify_user, err, _send_to_decoder, ...), падает
+      # AttributeError только в редкой ветке (клик в контекстном меню). Разбор — AST.
+      - id: check-mixin-surface
+        name: mixin helpers exist on their host screens
+        entry: python tools/check_mixin_surface.py
+        language: python
+        pass_filenames: false
+        always_run: true
+
       # review-new-files: у каждого ДОБАВЛЕННОГО файла должно быть осознанное
       # решение — в репозиторий или в .gitignore. guard-git-staging проверяет
       # только каталог, поэтому внутри разрешённых каталогов в origin попадали

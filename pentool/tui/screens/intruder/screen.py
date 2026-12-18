@@ -2039,6 +2039,17 @@ class IntruderScreen(
 
             s = to_offset(*start)
             e = to_offset(*end)
+            if s == e and start == (0, 0):
+                # No selection and the cursor still sits at the request line's
+                # very start (the editor was never focused): inserting markers
+                # here produces "§§GET …", which no longer parses. Ask for a
+                # selection/cursor instead of corrupting the request.
+                self.notify_user(
+                    "Select the text to mark, or place the cursor where the marker should go",
+                    severity="warning",
+                    timeout=4,
+                )
+                return
             if s == e:
                 new_text = text[:s] + "§§" + text[s:]
             else:

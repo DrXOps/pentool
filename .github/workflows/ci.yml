@@ -90,6 +90,12 @@ jobs:
     - name: Check lazy screen mounting
       run: uv run python tools/check_lazy_screens.py
 
+    # Контракт «миксин → хост» (BUG-45): экран обязан приносить в MRO то, что зовут
+    # миксины через self.<helper> (notify_user, err, ...). Блокирующий: AttributeError
+    # всплывал только при клике в контекстном меню.
+    - name: Check mixin → host contract
+      run: uv run python tools/check_mixin_surface.py
+
     # Трещотка ADR-6: новые `except Exception: pass` запрещены, исторические
     # 284 места зафиксированы в tools/silent_except_baseline.json.
     - name: Check silent except ratchet

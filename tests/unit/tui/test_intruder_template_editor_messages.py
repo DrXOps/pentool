@@ -104,3 +104,52 @@ async def test_events_from_another_editor_are_ignored() -> None:
         await pilot.pause()
 
     assert not calls, "an editor outside the template panel must not recompute payloads"
+
+
+@pytest.mark.asyncio
+async def test_add_marker_wraps_the_selected_text() -> None:
+    """A real selection is wrapped in markers; the pair sits inside the request."""
+    app = _App()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen, area = await _mounted(pilot)
+        area.load_text("GET /a HTTP/1.1\r\nHost: a.example\r\n\r\n")
+        area.selection = area.selection.__class__(start=(1, 0), end=(1, 4))
+        await pilot.pause()
+        await pilot.pause()
+        screen._add_marker_around_selection()
+        await pilot.pause()
+
+    assert area.text == "GET /a HTTP/1.1\n\u00a7Host\u00a7: a.example\n\n"
+
+
+@pytest.mark.asyncio
+async def test_add_marker_with_cursor_at_origin_inserts_nothing() -> None:
+    """Never-focused editor has selection (0,0): «Add §§» must not emit «§§GET …»."""
+    app = _App()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen, area = await _mounted(pilot)
+        original = "GET /a HTTP/1.1\nHost: a.example\n\n"
+        area.load_text(original)
+        area.move_cursor((0, 0))
+        await pilot.pause()
+        screen._last_editor_selection = None
+        screen._add_marker_around_selection()
+        await pilot.pause()
+
+    assert area.text == original, "cursor at (0,0) with no selection must not insert markers"
+
+
+@pytest.mark.asyncio
+async def test_add_marker_with_cursor_mid_text_inserts_pair() -> None:
+    """With a cursor away from the origin the marker pair still follows the cursor."""
+    app = _App()
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen, area = await _mounted(pilot)
+        area.load_text("GET /a HTTP/1.1\r\nHost: a.example\r\n\r\n")
+        area.selection = area.selection.__class__.cursor((1, 5))
+        await pilot.pause()
+        await pilot.pause()
+        screen._add_marker_around_selection()
+        await pilot.pause()
+
+    assert area.text == "GET /a HTTP/1.1\nHost:\u00a7\u00a7 a.example\n\n"

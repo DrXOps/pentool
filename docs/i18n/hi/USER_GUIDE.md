@@ -265,7 +265,7 @@ Scanner स्वचालित रूप से भेद्यताओं �
 - **WAF Detection** — WAF का स्वचालित पता लगाना
 - **Smart Payloads** — WAF बायपास के लिए अनुकूली payloads
 - **Advanced Checks:** HTTP Smuggling, Deserialization, IDOR
-- **AI Analysis** — GPT-4 परिणाम विश्लेषण
+- **AI Analysis** — आपकी मशीन पर लोकल मॉडल (डिफ़ॉल्ट रूप से बंद, केवल संकेत, अंतिम निर्णय नहीं)
 
 ---
 

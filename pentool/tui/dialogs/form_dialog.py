@@ -96,6 +96,7 @@ class FormDialog(BaseDialog[dict[str, Any] | None]):
                 value=spec.default if spec.default not in (None, "") else Select.NULL,
                 allow_blank=not spec.required,
                 id=wid,
+                compact=True,
             )
         if spec.kind == "lines":
             area = TextArea(str(spec.default or ""), id=wid, classes="form-lines")

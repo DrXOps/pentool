@@ -141,6 +141,7 @@ _SCANNER_ENTRIES = [
     _e("F6", "stop_scan", "Stop Scan", show=True, priority=True),
     _e("ctrl+enter", "start_scan", "Start Scan", show=False, priority=True),
     _e("r", "send_to_repeater", "Send to Repeater", show=True),
+    _e("escape", "hide_detail", "Hide Detail", show=True, priority=True),
 ]
 
 _TARGET_ENTRIES = [

@@ -183,11 +183,18 @@ def cli(
             app._pending_start_browser = browser
             app._pending_start_ai = cli_ai
             app.run()
-    elif cli_last:
+    elif (cli_last or config_path) and not ctx.invoked_subcommand:
+        # `--last` and `--config FILE` both mean "start the TUI"; `--config` used to
+        # fall through to the help branch below, so the flag printed --help and exited 0
+        # without ever launching the app (E2E RUN-2026-12-18 B-1). The file itself is
+        # already installed as the process config above, so the app picks it up.
+        # A sub-command (`pentool --config FILE license …`) is not a TUI launch and
+        # falls through to the branch below.
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        app._pending_open_last = True
+        if cli_last:
+            app._pending_open_last = True
         app.run()
     elif ctx.invoked_subcommand:
         # The group is `invoke_without_command=True`, so this callback also runs when a
@@ -208,3 +215,22 @@ def cli(
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)
+
+
+@click.group("mcp")
+def mcp_group() -> None:
+    """Agent MCP server (stdio JSON-RPC) — external agents → Pentool."""
+
+
+@mcp_group.command("serve")
+@click.option("--project", "project_path", default=None, type=click.Path(), help="Project database path.")
+@click.option("--db", "db_path", default=None, type=click.Path(), help="Alias for --project.")
+@click.option("--read-only/--no-read-only", default=True, help="Block write tools (all current tools are read-only).")
+def mcp_serve(project_path: str | None, db_path: str | None, read_only: bool) -> None:
+    """Run the Pentool Agent MCP server over stdio."""
+    from pentool.mcp.server import serve
+
+    serve(db_path=db_path or project_path, read_only=read_only)
+
+
+cli.add_command(mcp_group)

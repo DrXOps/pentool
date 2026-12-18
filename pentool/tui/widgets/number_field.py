@@ -219,6 +219,7 @@ class NumberField(Vertical):
                 placeholder=self._placeholder,
                 select_on_focus=True,
                 classes="nf-input",
+                compact=True,
             )
             yield _Arrow(1)
             yield _Arrow(-1)

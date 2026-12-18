@@ -133,9 +133,9 @@ class FilterBarWidget(Widget):
             case FilterFieldType.RANGE:
                 lo_id = f"{field.id}-lo"
                 hi_id = f"{field.id}-hi"
-                yield Input(id=lo_id, placeholder=field.placeholder)
+                yield Input(id=lo_id, placeholder=field.placeholder, compact=True)
                 yield Label("→", classes="fb-label")
-                yield Input(id=hi_id, placeholder="∞")
+                yield Input(id=hi_id, placeholder="∞", compact=True)
 
     # ── Predicate collection ───────────────────────────────────────────────
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pentool.core.features import (
-    FEATURE_AI_ANALYSIS,
     FEATURE_AI_DISCOVERY,
     FEATURE_PAYLOADS_PRO,
     FEATURE_REPORTS_PRO,
@@ -27,7 +26,7 @@ def test_pro_limit_threads():
 
 
 def test_enterprise_has_all_features():
-    for feature in (FEATURE_SCANNER_PRO, FEATURE_AI_DISCOVERY, FEATURE_AI_ANALYSIS, FEATURE_REPORTS_PRO):
+    for feature in (FEATURE_SCANNER_PRO, FEATURE_AI_DISCOVERY, FEATURE_REPORTS_PRO):
         assert has_feature(feature, "enterprise") is True
 
 

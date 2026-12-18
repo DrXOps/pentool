@@ -96,11 +96,57 @@ def test_config_flag_becomes_the_process_config(tmp_path) -> None:
     path = tmp_path / "custom.yaml"
     path.write_text("proxy_port: 8099\nproxy_host: 127.0.0.1\n", encoding="utf-8")
     try:
-        with patch("pentool.cli.main.setup_logging"):
-            # No --url: the group prints help and never starts a scan, so this
-            # stays a unit test (a headless run would go to the network).
+        with (
+            patch("pentool.cli.main.setup_logging"),
+            patch("pentool.tui.app.PentoolApp") as app_cls,
+        ):
             r = CliRunner().invoke(cli, ["--config", str(path)])
-        assert r.exit_code == 0
+        assert r.exit_code == 0, r.output
         assert get_config().proxy_port == 8099, "the --config file did not become the process config"
+        app_cls.return_value.run.assert_called_once()
     finally:
         set_config(previous)
+
+
+def test_config_flag_alone_starts_the_tui(tmp_path) -> None:
+    """`pentool --config FILE` without a subcommand must start the TUI (B-1).
+
+    Before this the branch fell through to `click.echo(ctx.get_help())` and exited 0:
+    the flag was listed in --help but never launched anything (E2E RUN-2026-12-18).
+    """
+    path = tmp_path / "custom.yaml"
+    path.write_text("proxy_port: 8099\n", encoding="utf-8")
+    with (
+        patch("pentool.cli.main.setup_logging"),
+        patch("pentool.tui.app.PentoolApp") as app_cls,
+    ):
+        r = CliRunner().invoke(cli, ["--config", str(path)])
+
+    assert r.exit_code == 0, r.output
+    assert "Usage:" not in r.output, "--config printed help instead of starting the TUI"
+    app_cls.assert_called_once()
+    app_cls.return_value.run.assert_called_once()
+
+
+def test_last_flag_still_starts_the_tui() -> None:
+    """--last keeps working alongside the --config fix."""
+    with patch("pentool.tui.app.PentoolApp") as app_cls:
+        r = CliRunner().invoke(cli, ["--last"])
+
+    assert r.exit_code == 0, r.output
+    app_cls.return_value.run.assert_called_once()
+    assert app_cls.return_value._pending_open_last is True
+
+
+def test_config_with_subcommand_does_not_start_the_tui(tmp_path) -> None:
+    """`pentool --config FILE license --help` is a sub-command, not a TUI launch."""
+    path = tmp_path / "custom.yaml"
+    path.write_text("proxy_port: 8099\n", encoding="utf-8")
+    with (
+        patch("pentool.cli.main.setup_logging"),
+        patch("pentool.tui.app.PentoolApp") as app_cls,
+    ):
+        r = CliRunner().invoke(cli, ["--config", str(path), "license", "--help"])
+
+    assert r.exit_code == 0, r.output
+    app_cls.assert_not_called()

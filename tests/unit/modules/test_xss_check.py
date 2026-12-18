@@ -257,6 +257,31 @@ class TestXSSCheckClass:
         assert result.type == "xss"
 
     @pytest.mark.asyncio
+    async def test_analyze_escaped_reflection_is_not_xss(self):
+        """BUG-47: escaped/URL-encoded reflection must not be reported as XSS."""
+        from pentool.utils.parser import ParsedRequest, ParsedResponse
+
+        req = ParsedRequest(method="GET", url="http://x.com/", headers={}, body="")
+        payload = "<iframe srcdoc=\"<script>alert('xsspwn9195792e')</script>\">"
+        body = (
+            "<html><body>"
+            "&lt;iframe srcdoc=\"&lt;script&gt;alert('xsspwn9195792e')&lt;/script&gt;\"&gt;"
+            "<a href=\"http://x.com/?q=%3Ciframe%20srcdoc%3D%22%3Cscript%3Ealert('xsspwn9195792e')%3C/script%3E%22%3E\">link</a>"
+            "</body></html>"
+        )
+        resp = ParsedResponse(
+            status=200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            body=body,
+        )
+        point = MagicMock()
+        point.kind = "get"
+        point.name = "q"
+
+        result = await self.check.analyze(req, req, point, payload, resp)
+        assert result is None
+
+    @pytest.mark.asyncio
     async def test_passive_scan_weak_csp(self):
         from pentool.utils.parser import ParsedRequest, ParsedResponse
 
