@@ -59,6 +59,48 @@ async def test_a_stale_activation_is_ignored_instead_of_fatal() -> None:
         assert tc.active == tab_id, "житевая вкладка остаётся активной"
 
 
+async def test_a_queued_stale_activation_message_is_ignored_instead_of_fatal() -> None:
+    """QA-BUG-1: the stale activation arrives through Textual's message pump.
+
+    Textual dispatches `_on_tabs_tab_activated` for every class in the MRO, so the
+    override must call the base handler once and stop the default action; otherwise
+    the uncaught `NoMatches`/`ValueError` from the base handler still kills the app.
+    """
+    app = _Host()
+    async with app.run_test() as pilot:
+        panel = await _panel(pilot)
+        tab_id = panel.action_new_tab(name="one")
+        await pilot.pause()
+        tc = panel.tabs_content
+
+        from textual.widgets._tabbed_content import ContentTab
+
+        stale = Tab("gone", id=ContentTab.add_prefix("gone-tab"))
+        tc.post_message(Tabs.TabActivated(_content_tabs(panel), stale))
+        await _settle(pilot)
+
+        assert app._exception is None, f"stale activation crashed the app: {app._exception!r}"
+        assert tc.active == tab_id, "житевая вкладка остаётся активной"
+
+
+async def test_watching_a_removed_active_id_is_ignored() -> None:
+    """QA-BUG-1: Textual 8.2.8 raises ValueError from ContentTabs.validate_active."""
+    app = _Host()
+    async with app.run_test() as pilot:
+        panel = await _panel(pilot)
+        tab_id = panel.action_new_tab(name="one")
+        await pilot.pause()
+        tc = panel.tabs_content
+
+        # A queued activation for a removed tab: `_watch_active` asks ContentTabs to
+        # activate an id that is no longer in the strip -> ValueError, must be swallowed.
+        tc._watch_active("gone-tab")
+        await _settle(pilot)
+
+        assert app._exception is None
+        assert tc.active == tab_id
+
+
 async def test_set_active_waits_for_the_content_tab() -> None:
     app = _Host()
     async with app.run_test() as pilot:

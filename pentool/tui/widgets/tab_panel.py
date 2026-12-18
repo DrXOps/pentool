@@ -33,11 +33,14 @@ class _SafeTabbedContent(TabbedContent):
 
     Textual resolves the active tab in two places (`_on_tabs_tab_activated` and
     `_watch_active`) by querying the `ContentTab` for the new active id. Both raise
-    `NoMatches` when that tab was removed in the same message cycle — which is exactly what
-    a project switch does: the panel closes its tabs (Intruder on mount, a restored project,
-    `close_all`) and creates a new one while the activation message for the old id is still
-    queued. The exception escapes Textual's own message handler, so Textual treats it as
-    fatal and takes the whole TUI down:
+    `NoMatches` when that tab was removed in the same message cycle — and Textual 8.2.8
+    raises `ValueError("No Tab with id ...")` from `ContentTabs.validate_active` when the
+    active id refers to a tab that is no longer in the strip. Both are exactly what a
+    project switch or reclaiming an example tab does: the panel closes its tabs (Intruder
+    on mount, a restored project, `close_all`, `claim_or_create`) and creates a new one
+    while the activation message for the old id is still queued. The exception escapes
+    Textual's own message handler, so Textual treats it as fatal and takes the whole TUI
+    down:
 
         FATAL EXCEPTION: No nodes match '#--content-tab-intruder-tab-1' on ContentTabs()
 
@@ -47,9 +50,13 @@ class _SafeTabbedContent(TabbedContent):
     """
 
     def _on_tabs_tab_activated(self, event) -> None:  # type: ignore[override]
+        # Textual's MRO dispatch calls every `_on_tabs_tab_activated` in the hierarchy,
+        # including `TabbedContent`'s own: stop the default action here so the base
+        # handler does not run a second time after we already delegated to it.
+        event.prevent_default()
         try:
             super()._on_tabs_tab_activated(event)
-        except NoMatches:
+        except (NoMatches, ValueError):
             logger.debug(
                 "tab panel: stale activation for %r ignored",
                 getattr(getattr(event, "tab", None), "id", "?"),
@@ -58,7 +65,7 @@ class _SafeTabbedContent(TabbedContent):
     def _watch_active(self, active: str) -> None:
         try:
             super()._watch_active(active)
-        except NoMatches:
+        except (NoMatches, ValueError):
             logger.debug("tab panel: active %r has no ContentTab yet", active)
 
 
