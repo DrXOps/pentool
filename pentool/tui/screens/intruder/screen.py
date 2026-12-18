@@ -314,7 +314,9 @@ class IntruderScreen(
         self._toolbar_tab_id: str | None = None
         # Legacy _tabs kept for backward compatibility (tests)
         self._tabs: list[_IntruderTabState] = []
-        self._active_tab_id: str | None = None
+        # Fallback for `_active_tab_id`: the real value is read from the tab panel
+        # (see the property); this only serves tests that never compose the panel.
+        self._fallback_active_tab_id: str | None = None
         self._tab_counter: int = 0
         # ── Tab factory for TabbedContentPanel ──
         import uuid as _uuid
@@ -360,6 +362,32 @@ class IntruderScreen(
         return self.query_one("#intruder-tabs", TabbedContentPanel)
 
     @property
+    def _active_tab_id(self) -> str | None:
+        """The active tab's id — owned by the panel, read from its registry.
+
+        Same source of truth as `_active_tab` (the panel), so the action box
+        (`_refresh_tab_actions`) and the licence hints (`_apply_license_limits`)
+        follow the tab the user actually sees. A local fallback keeps the
+        `_active_tab_id` name working for unit tests that build the screen
+        without composing the panel (and assign the id directly).
+        """
+        try:
+            panel = self._tc_panel
+        except Exception as exc:
+            # Below is the fallback path for tests without compose.
+            logger.debug("intruder: tab panel unavailable: %s", exc)
+        else:
+            # `getattr`: unit tests stub `query_one` with an object that is not a panel.
+            tab_id = getattr(panel, "active_tab_id", None)
+            if tab_id is not None:
+                return tab_id
+        return getattr(self, "_fallback_active_tab_id", None)
+
+    @_active_tab_id.setter
+    def _active_tab_id(self, value: str | None) -> None:
+        self._fallback_active_tab_id = value
+
+    @property
     def _active_tab(self) -> _IntruderTabState | None:
         """Return active tab state, with fallback to old _tabs list for tests."""
         try:
@@ -372,9 +400,9 @@ class IntruderScreen(
             # tells "no screen yet" apart from "panel exists but is broken".
             logger.debug("intruder: tab panel state unavailable: %s", exc)
         # Fallback for tests (without compose)
-        if hasattr(self, "_tabs") and self._active_tab_id:
+        if hasattr(self, "_tabs") and (tab_id := self._active_tab_id):
             for t in self._tabs:
-                if t.tab_id == self._active_tab_id:
+                if t.tab_id == tab_id:
                     return t
         return None
 
@@ -498,6 +526,17 @@ class IntruderScreen(
     def _refresh_actions(self) -> None:
         """Module strip (counters) + the active tab's box, in one call."""
         self.refresh_header()
+
+    def refresh_header(self) -> None:
+        """Module header AND the active tab's action box.
+
+        Every attack transition (start, pause/resume, stop, worker finished) asks
+        the screen for a header refresh. The Start/Pause/Stop buttons live in the
+        tab's box, so they must follow the same state change — without this the
+        box kept the label it was painted with when the tab body was built
+        (QA-BUG-9: "▶ Start" while the attack ran, Stop never enabled).
+        """
+        super().refresh_header()
         self._refresh_tab_actions()
 
     async def _mount_tab_body(self, tab_id: str, state: _IntruderTabState) -> None:

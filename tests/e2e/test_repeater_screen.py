@@ -8,22 +8,38 @@ from pentool.tui.app import PentoolApp
 from pentool.tui.screens.repeater.screen import RepeaterScreen
 from pentool.tui.widgets.diff_panel import DiffPanel
 from pentool.tui.widgets.request_editor import RequestEditor
+from pentool.tui.widgets.toolbar_button import ToolbarButton
 from pentool.utils.parser import ParsedRequest
 
 
 @pytest.mark.e2e
 class TestRepeaterScreen:
     async def test_send_button_present(self) -> None:
-        """Send is a module-header state button (module screens are lazy)."""
+        """Send is a per-tab button in the tab's own action row.
+
+        Repeater's Send/Cancel/Follow/→ modules act on *one request*, so they live in
+        that tab's row (`_build_tab_actions`), not in the module strip: the strip keeps
+        only ➕/➖ (`header_spec`). The button id is `rep-act-send-<tab_id>` and its
+        `data_action` is `send`. The old assertion looked for `.hdr-act` with
+        `data_action == "send"`, which no longer exists.
+        """
         app = PentoolApp()
         app._skip_project_guard = True
-        async with app.run_test(size=(120, 30)) as pilot:
+        async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             await pilot.press("R")
-            for _ in range(6):
+            for _ in range(20):
                 await pilot.pause()
-            buttons = [b for b in app.query(".hdr-act") if b.display and b.data_action == "send"]
-            assert buttons, "Send is missing from the module header"
+                if app.query(RepeaterScreen):
+                    break
+            screen = app.query_one(RepeaterScreen)
+            tab_id = screen._active_tab_id
+            assert tab_id, "Repeater mounted without an active tab"
+            send = screen.query_one(f"#rep-act-send-{tab_id}", ToolbarButton)
+            assert send.display is True, "the Send button of the active tab is hidden"
+            assert send.data_action == "send"
+            assert send.label == "⚡ Send"
+            assert app._exception is None
 
     async def test_request_editor_present(self) -> None:
         """RequestEditor is present in the DOM after switching to Repeater."""

@@ -77,6 +77,28 @@ def _req(url: str = "http://example.com/") -> ParsedRequest:
     return ParsedRequest(method="GET", url=url, headers={}, body="")
 
 
+def _assert_paced(stamps: list[float], interval: float, what: str) -> None:
+    """Assert the limiter really paced the requests at *interval* seconds.
+
+    QA-BUG-6 (2026-12-19): the old assertions required *every* gap to be
+    ``>= interval - 0.02`` (0.08 s for 10 rps). On Windows the asyncio timer
+    granularity is ~15.6 ms, so a 100 ms slot lands on either 5 or 8 ticks —
+    the gaps alternate 0.079/0.125 while the total time is exactly right. The
+    per-gap bound was therefore a platform test, not a rate test: it failed on
+    this machine with the limiter working correctly.
+
+    The rate promise is preserved by two bounds that still fail loudly when the
+    limiter is bypassed (unpaced gaps are ~0.0001 s):
+      * no single gap is below half the interval, and
+      * the average gap is at least 90 % of the interval.
+    """
+    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+    assert len(gaps) >= 1, f"{what}: fewer than two timestamps"
+    assert min(gaps) >= interval * 0.5, f"{what}: a gap was far below {interval:.3f}s: {gaps}"
+    average = sum(gaps) / len(gaps)
+    assert average >= interval * 0.9, f"{what}: average gap {average:.4f}s is below {interval:.3f}s: {gaps}"
+
+
 @pytest.fixture(autouse=True)
 def _no_project_host_limit():
     """The project-wide per-host limit is process state: keep tests isolated."""
@@ -95,8 +117,7 @@ async def test_limiter_spaces_requests_evenly() -> None:
         assert await limiter.acquire()
         stamps.append(time.monotonic())
 
-    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
-    assert all(gap >= 0.08 for gap in gaps), f"requests were sent closer than 10/s: {gaps}"
+    _assert_paced(stamps, 0.1, "limiter at 10 rps")
 
 
 @pytest.mark.asyncio
@@ -122,8 +143,7 @@ async def test_engine_caps_requests_made_inside_a_check_scan() -> None:
     elapsed = time.monotonic() - started
 
     assert len(client.calls) >= 6, "the fake check never sent its requests"
-    gaps = [b - a for a, b in zip(client.calls, client.calls[1:])]
-    assert min(gaps) >= 0.08, f"requests inside scan() ignored the limit: {gaps}"
+    _assert_paced(client.calls, 0.1, "requests inside scan()")
     # Fingerprinting runs through the same limiter, so the whole run is paced.
     assert elapsed >= 0.5
 
@@ -184,8 +204,7 @@ async def test_engine_honours_the_project_per_host_limit() -> None:
         elapsed = time.monotonic() - started
 
         assert len(client.calls) >= 4
-        gaps = [b - a for a, b in zip(client.calls, client.calls[1:])]
-        assert all(gap >= 0.08 for gap in gaps), f"project per-host limit ignored: {gaps}"
+        _assert_paced(client.calls, 0.1, "project per-host limit")
         assert elapsed >= 0.2
     finally:
         rate_limit.reset()

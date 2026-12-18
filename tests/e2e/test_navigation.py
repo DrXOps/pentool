@@ -36,7 +36,13 @@ class TestNavigation:
             assert cs.current == "screen-intruder"
 
     async def test_switch_to_decoder(self) -> None:
-        """Key D → DecoderScreen is active in ContentSwitcher."""
+        """Key D → Utils module with the Decoder sub-tab active.
+
+        Decoder/Comparer/Sequencer are sub-tabs of the single Utils module since the
+        three tools were merged (`module_catalog.UTILS_TABS`): the module screen in the
+        switcher is `screen-utils`, and the hotkey must also select the tool — a D that
+        only opened Utils on whatever sub-tab was last used would be a regression.
+        """
         app = PentoolApp()
         app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
@@ -45,7 +51,16 @@ class TestNavigation:
             await pilot.pause()
             await pilot.pause()
             cs = app.query_one(ContentSwitcher)
-            assert cs.current == "screen-decoder"
+            assert cs.current == "screen-utils", f"D opened {cs.current!r}, expected the Utils module"
+
+            from textual.widgets import TabbedContent
+
+            from pentool.tui.screens.utils.screen import UtilsScreen
+
+            utils = app.query_one(UtilsScreen)
+            assert utils.query_one("#utils-tabs", TabbedContent).active == "utils-decoder", (
+                "D opened Utils on the wrong sub-tab"
+            )
 
     async def test_back_to_proxy(self) -> None:
         """R → P → ProxyScreen is active in ContentSwitcher."""
@@ -104,7 +119,7 @@ class TestNavigation:
                 assert cs.current != "screen-scanner", "unlicensed Scanner must not open"
 
     async def test_multiple_switches(self) -> None:
-        """P → R → I → D without a crash."""
+        """P → R → I → D without a crash, ending on the Utils module (Decoder tool)."""
         app = PentoolApp()
         app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
@@ -119,4 +134,5 @@ class TestNavigation:
             await pilot.pause()
             await pilot.pause()
             cs = app.query_one(ContentSwitcher)
-            assert cs.current == "screen-decoder"
+            assert cs.current == "screen-utils", f"D ended on {cs.current!r}, expected the Utils module"
+            assert app._exception is None

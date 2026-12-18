@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from pentool.collections.filter_predicate import FilterOp, FilterPredicate, FilterSpec
 from pentool.storage.http_storage import HttpStorage
 from pentool.utils.parser import ParsedRequest, ParsedResponse
 
@@ -137,11 +138,13 @@ class TestHttpStorageGetMetadataBatch:
         assert isinstance(rows[0], dict)
 
     async def test_get_metadata_batch_filter_host(self, storage: HttpStorage) -> None:
-        """get_metadata_batch filters by host."""
+        """get_metadata_batch filters by host (FilterSpec: host LIKE %example.com%)."""
         await storage.add_request(_make_req("http://example.com/a"))
         await storage.add_request(_make_req("http://other.org/b"))
 
-        rows = await storage.get_metadata_batch(filters={"host": "example.com"})
+        rows = await storage.get_metadata_batch(
+            filters=FilterSpec([FilterPredicate("host", FilterOp.LIKE, "example.com")])
+        )
         assert all("example.com" in r["host"] for r in rows)
         hosts = {r["host"] for r in rows}
         assert "other.org" not in hosts
@@ -151,7 +154,9 @@ class TestHttpStorageGetMetadataBatch:
         await storage.add_request(_make_req(method="GET"))
         await storage.add_request(_make_req(method="POST"))
 
-        rows = await storage.get_metadata_batch(filters={"method": "POST"})
+        rows = await storage.get_metadata_batch(
+            filters=FilterSpec([FilterPredicate("method", FilterOp.EQ, "POST")])
+        )
         assert all(r["method"] == "POST" for r in rows)
 
     async def test_get_metadata_batch_filter_status_code_range(self, storage: HttpStorage) -> None:
@@ -160,7 +165,9 @@ class TestHttpStorageGetMetadataBatch:
         await storage.add_request(_make_req(), _make_resp(status=301))
         await storage.add_request(_make_req(), _make_resp(status=404))
 
-        rows = await storage.get_metadata_batch(filters={"status_code": [300, 399]})
+        rows = await storage.get_metadata_batch(
+            filters=FilterSpec([FilterPredicate("status_code", FilterOp.BETWEEN, (300, 399))])
+        )
         assert all(300 <= r["status_code"] <= 399 for r in rows)
 
 
@@ -222,7 +229,7 @@ class TestHttpStorageCount:
         """count with a filter counts only matching records."""
         await storage.add_request(_make_req(method="GET"))
         await storage.add_request(_make_req(method="POST"))
-        n = await storage.count(filters={"method": "GET"})
+        n = await storage.count(filters=FilterSpec([FilterPredicate("method", FilterOp.EQ, "GET")]))
         assert n == 1
 
     async def test_count_distinct_hosts(self, storage: HttpStorage) -> None:
@@ -289,7 +296,9 @@ class TestHttpStorageWebsocket:
         await storage.add_request(_make_req(), is_websocket=False)
         await storage.add_request(_make_req(), is_websocket=True)
 
-        rows = await storage.get_metadata_batch(filters={"is_websocket": False})
+        rows = await storage.get_metadata_batch(
+            filters=FilterSpec([FilterPredicate("is_websocket", FilterOp.EQ, False)])
+        )
         assert all(r.get("id") is not None for r in rows)
         # Verify via get_full_entry that the results contain no WS records
         for r in rows:
@@ -301,7 +310,9 @@ class TestHttpStorageWebsocket:
         await storage.add_request(_make_req(), is_websocket=False)
         ws_id = await storage.add_request(_make_req(), is_websocket=True)
 
-        rows = await storage.get_metadata_batch(filters={"is_websocket": True})
+        rows = await storage.get_metadata_batch(
+            filters=FilterSpec([FilterPredicate("is_websocket", FilterOp.EQ, True)])
+        )
         ids = {r["id"] for r in rows}
         assert ws_id in ids
 

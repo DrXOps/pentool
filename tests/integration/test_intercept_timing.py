@@ -19,6 +19,7 @@ import time
 import pytest
 
 from pentool.core.config import Config, set_config
+from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.utils.intercepted_request import InterceptedRequest
 from pentool.utils.parser import ParsedResponse
 
@@ -66,6 +67,33 @@ def _make_response(status: int = 200, body: str = "Hello from server") -> "Parse
     )
 
 
+async def _open_proxy(pilot, frames: int = 80):
+    """Open the Proxy module on the Intercept sub-tab and return its screen.
+
+    Module screens are lazy-mounted (`LazyScreenManager`): `#screen-proxy` does not
+    exist until the Proxy module is opened, so a test that queries it right after
+    `run_test()` fails with `NoMatches: No nodes match '#screen-proxy'`. Open it with
+    the `P` hotkey the way a user does, then switch to the Intercept tab the way the
+    `ctrl+i` binding does — `#intercept-editor` only exists in the active pane.
+    """
+    from pentool.tui.screens.proxy.screen import ProxyScreen
+
+    await pilot.pause()
+    await pilot.press("P")
+    for _ in range(frames):
+        await pilot.pause()
+        hits = pilot.app.query("#screen-proxy")
+        if hits:
+            screen = pilot.app.query_one("#screen-proxy", ProxyScreen)
+            screen._switch_proxy_tab("tab-intercept")
+            for _ in range(frames):
+                await pilot.pause()
+                if pilot.app.query("#intercept-panel"):
+                    return screen
+            raise AssertionError("the Intercept tab did not mount #intercept-panel")
+    raise AssertionError("ProxyScreen did not mount after the P hotkey")
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("patch_tui_io")
 class TestInterceptTiming:
@@ -77,17 +105,15 @@ class TestInterceptTiming:
         manually simulate on_request_done (no real server) →
         measure time until content appears.
         """
-        from textual.widgets import TextArea
-
         from pentool.tui.app import PentoolApp
-        from pentool.tui.screens.proxy.screen import ProxyScreen
         from pentool.tui.widgets.request_editor import HttpView
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause(0.3)
 
-            screen = app.query_one("#screen-proxy", ProxyScreen)
+            screen = await _open_proxy(pilot)
 
             # Enable intercept directly (without real proxy)
             app._proxy.intercept_enabled = True
@@ -104,12 +130,14 @@ class TestInterceptTiming:
             t_shown = time.perf_counter()
             print(f"\n[TIMING] show_intercepted_request: {(t_shown - t_show) * 1000:.1f}ms")
 
-            # Verify the request is displayed in the editor
-            editor = app.query_one("#intercept-editor", TextArea)
-            assert "/api/data" in editor.text or "example.com" in editor.text, (
-                f"Editor should contain path or host. Got: {editor.text[:100]}"
+            # Verify the request is displayed in the editor (the Intercept tab's
+            # request area is a ContentPanel around a TextArea).
+            editor = app.query_one("#intercept-panel", ContentPanel)
+            text = editor.get_text()
+            assert "/api/data" in text or "example.com" in text, (
+                f"Editor should contain path or host. Got: {text[:100]}"
             )
-            print(f"[OK] Editor contains request: {editor.text[:60]!r}")
+            print(f"[OK] Editor contains request: {text[:60]!r}")
 
             # Call Forward directly (pilot.click hangs on large windows under pytest-asyncio)
             t_forward_click = time.perf_counter()
@@ -144,17 +172,17 @@ class TestInterceptTiming:
 
     @pytest.mark.asyncio
     async def test_drop_clears_editor(self) -> None:
-        """Drop → editor is cleared, buttons are disabled."""
-        from textual.widgets import TextArea
+        """Drop → editor is cleared and the hint says the request was dropped."""
+        from textual.widgets import Label
 
         from pentool.tui.app import PentoolApp
-        from pentool.tui.screens.proxy.screen import ProxyScreen
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(200, 50)) as pilot:
             await pilot.pause(0.5)
 
-            screen = app.query_one("#screen-proxy", ProxyScreen)
+            screen = await _open_proxy(pilot)
             app._proxy.intercept_enabled = True
             screen._sync_intercept_button()
             await pilot.pause(0.1)
@@ -165,9 +193,10 @@ class TestInterceptTiming:
             screen.show_intercepted_request(ireq)
             await pilot.pause(0.1)
 
-            editor = app.query_one("#intercept-editor", TextArea)
-            assert "/drop-me" in editor.text or "example.com" in editor.text, (
-                f"Editor should contain path. Got: {editor.text[:100]}"
+            editor = app.query_one("#intercept-panel", ContentPanel)
+            text = editor.get_text()
+            assert "/drop-me" in text or "example.com" in text, (
+                f"Editor should contain path. Got: {text[:100]}"
             )
 
             t_drop = time.perf_counter()
@@ -179,31 +208,35 @@ class TestInterceptTiming:
             assert screen._intercept_req is None, "After Drop _intercept_req should be None"
 
             # Editor should show a cleared message
-            editor_text = app.query_one("#intercept-editor", TextArea).text
+            editor_text = app.query_one("#intercept-panel", ContentPanel).get_text()
             print(f"[OK] Editor after Drop: {editor_text[:60]!r}")
 
-            from pentool.tui.widgets.toolbar_button import ToolbarButton
-
-            fwd_btn = next(b for b in app.query(".hdr-act") if b.data_action == "forward")
-            drop_btn = app.query_one("#btn-drop", ToolbarButton)
-            assert fwd_btn.disabled, "Forward should be disabled after Drop"
-            assert drop_btn.disabled, "Drop should be disabled after Drop"
-            print("[OK] Forward and Drop buttons are disabled")
+            # Forward/Drop are header actions now, and the spec deliberately keeps them
+            # clickable when nothing is intercepted (screen.py header_spec: a disabled
+            # button reads as a broken UI; the handler explains it). The observable
+            # result after a Drop is the hint line and the cleared editor.
+            header_actions = {
+                b.data_action: b for b in app.query(".hdr-act") if getattr(b, "data_action", "")
+            }
+            assert "forward" in header_actions and "drop" in header_actions, (
+                f"Forward/Drop header actions are missing: {sorted(header_actions)}"
+            )
+            hint = app.query_one("#intercept-hint", Label).render()
+            assert "Dropped" in str(hint), f"the hint does not say the request was dropped: {hint!r}"
+            print("[OK] Drop reflected in the hint; Forward/Drop stay clickable by design")
 
     @pytest.mark.asyncio
     async def test_queue_shows_next_after_forward(self) -> None:
         """Two requests in a row → first shown, second in queue →
         Forward the first → second appears automatically."""
-        from textual.widgets import TextArea
-
         from pentool.tui.app import PentoolApp
-        from pentool.tui.screens.proxy.screen import ProxyScreen
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(200, 50)) as pilot:
             await pilot.pause(0.5)
 
-            screen = app.query_one("#screen-proxy", ProxyScreen)
+            screen = await _open_proxy(pilot)
             app._proxy.intercept_enabled = True
             screen._sync_intercept_button()
             await pilot.pause(0.1)
@@ -227,11 +260,10 @@ class TestInterceptTiming:
             print(f"\n[OK] req1 active, req2 in queue (len={len(screen._intercept_pending)})")
 
             # Editor contains the first request
-            editor = app.query_one("#intercept-editor", TextArea)
-            assert "/req1" in editor.text or "GET" in editor.text, (
-                f"Editor should show first request: {editor.text[:100]}"
-            )
-            print(f"[OK] Editor shows req1: {editor.text[:50]!r}")
+            editor = app.query_one("#intercept-panel", ContentPanel)
+            text = editor.get_text()
+            assert "/req1" in text or "GET" in text, f"Editor should show first request: {text[:100]}"
+            print(f"[OK] Editor shows req1: {text[:50]!r}")
 
             # Forward the first (direct call — pilot.click hangs on large windows)
             t0 = time.perf_counter()
@@ -248,7 +280,7 @@ class TestInterceptTiming:
             print("[OK] req2 automatically became active")
 
             # Editor contains the second request
-            editor_text = app.query_one("#intercept-editor", TextArea).text
+            editor_text = app.query_one("#intercept-panel", ContentPanel).get_text()
             assert "/req2" in editor_text or "POST" in editor_text, (
                 f"Editor should show second request: {editor_text[:100]}"
             )
@@ -261,13 +293,13 @@ class TestInterceptTiming:
         Check there is no delay in show_intercept_response → ResponseViewer.load_response.
         """
         from pentool.tui.app import PentoolApp
-        from pentool.tui.screens.proxy.screen import ProxyScreen
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(200, 50)) as pilot:
             await pilot.pause(0.5)
 
-            screen = app.query_one("#screen-proxy", ProxyScreen)
+            screen = await _open_proxy(pilot)
             app._proxy.intercept_enabled = True
 
             ireq = _make_intercepted_req("timing-001", "GET", "http://timing.test/")

@@ -102,45 +102,66 @@ class TestSequencerScreen:
 @pytest.mark.integration
 @pytest.mark.usefixtures("patch_tui_io")
 class TestTargetScreen:
+    @staticmethod
+    async def _open_target(pilot):
+        """Open Target with the `T` hotkey and wait for the lazy screen to mount."""
+        from pentool.tui.screens.target.screen import TargetScreen
+
+        await pilot.pause()
+        await pilot.press("T")
+        for _ in range(80):
+            await pilot.pause()
+            if pilot.app.query(TargetScreen):
+                return pilot.app.query_one(TargetScreen)
+        raise AssertionError("TargetScreen did not mount after the T hotkey")
+
     @pytest.mark.asyncio
     async def test_target_in_dom(self) -> None:
-        """Target screen mounts."""
+        """Target screen mounts on the `T` hotkey."""
         from pentool.tui.app import PentoolApp
         from pentool.tui.screens.target.screen import TargetScreen
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 30)) as pilot:
-            await pilot.pause()
-            await pilot.press("T")
-            await pilot.pause()
+        app._skip_project_guard = True
+        async with app.run_test(size=(120, 35)) as pilot:
+            await self._open_target(pilot)
             screens = app.query(TargetScreen)
-            assert len(screens) > 0
+            assert len(screens) > 0, "TargetScreen did not mount"
 
     @pytest.mark.asyncio
     async def test_scope_rules_button_in_dom(self) -> None:
-        """'Scope Rules' button (Block 4.9) is present in DOM."""
+        """The Scope action is a module-header button (`header_spec()` actions).
+
+        Target's scope controls (Add/Remove/Scope/Crawl) moved from an in-screen
+        button row into the module header's action strip (see
+        `TargetScreen.header_spec`), drawn into `#hdr-act-N` slots. The old id
+        `#btn-scope-rules` no longer exists.
+        """
         from pentool.tui.app import PentoolApp
+        from pentool.tui.widgets.toolbar_button import ToolbarButton
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 30)) as pilot:
-            await pilot.pause()
-            await pilot.press("T")
-            await pilot.pause()
-            btn = app.query("#btn-scope-rules")
-            assert len(btn) > 0
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            await self._open_target(pilot)
+            actions = [
+                b.data_action
+                for b in app.query(".hdr-act")
+                if isinstance(b, ToolbarButton) and b.display and b.data_action
+            ]
+            assert "scope_rules" in actions, f"the Scope header action is missing; header shows {actions}"
 
     @pytest.mark.asyncio
     async def test_site_tree_in_dom(self) -> None:
-        """Tree widget is present in DOM."""
+        """The Site Map tree is mounted when Target opens."""
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 30)) as pilot:
-            await pilot.pause()
-            await pilot.press("T")
-            await pilot.pause()
+        app._skip_project_guard = True
+        async with app.run_test(size=(120, 35)) as pilot:
+            await self._open_target(pilot)
             tree = app.query("#site-tree")
-            assert len(tree) > 0
+            assert len(tree) > 0, "the Site Map tree is missing"
 
 
 # ── Decoder ───────────────────────────────────────────────────────────────────
@@ -250,18 +271,39 @@ class TestSettingsNetworkTab:
 @pytest.mark.integration
 @pytest.mark.usefixtures("patch_tui_io")
 class TestIntruderGrepBar:
+    @staticmethod
+    async def _open_intruder(pilot):
+        """Open Intruder and return (screen, active tab id) once the body is mounted.
+
+        Module screens are lazy and the Intruder tab body mounts asynchronously a few
+        frames after the `I` keypress, so every widget below has a per-tab id
+        (`#intruder-filter-bar-<tab_id>`).
+        """
+        from pentool.tui.screens.intruder.screen import IntruderScreen
+
+        await pilot.pause()
+        await pilot.press("I")
+        for _ in range(80):
+            await pilot.pause()
+            hits = pilot.app.query(IntruderScreen)
+            if hits and hits.first()._active_tab is not None:
+                screen = hits.first()
+                tab_id = screen._active_tab.tab_id
+                if screen.query(f"#intruder-filter-bar-{tab_id}"):
+                    return screen, tab_id
+        raise AssertionError("Intruder tab body did not mount")
+
     @pytest.mark.asyncio
     async def test_grep_bar_in_dom(self) -> None:
-        """#grep-bar with Match/Extract fields is present in DOM (Block 4.4)."""
+        """The filter bar with Status/Length/Grep/Extract is mounted in the tab."""
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 35)) as pilot:
-            await pilot.pause()
-            await pilot.press("I")
-            await pilot.pause()
-            bar = app.query("#grep-bar")
-            assert len(bar) > 0
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            _, tab_id = await self._open_intruder(pilot)
+            bar = app.query(f"#intruder-filter-bar-{tab_id}")
+            assert len(bar) > 0, "the Intruder filter bar is missing"
 
     @pytest.mark.asyncio
     async def test_grep_match_input_in_dom(self) -> None:
@@ -269,25 +311,23 @@ class TestIntruderGrepBar:
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 35)) as pilot:
-            await pilot.pause()
-            await pilot.press("I")
-            await pilot.pause()
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            await self._open_intruder(pilot)
             inp = app.query("#grep-match-input")
-            assert len(inp) > 0
+            assert len(inp) > 0, "the Grep Match input is missing"
 
     @pytest.mark.asyncio
     async def test_grep_apply_button_in_dom(self) -> None:
-        """Grep Apply button is present in DOM."""
+        """Filter Apply button is present in DOM."""
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 35)) as pilot:
-            await pilot.pause()
-            await pilot.press("I")
-            await pilot.pause()
-            btn = app.query("#btn-grep-apply")
-            assert len(btn) > 0
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            await self._open_intruder(pilot)
+            btn = app.query("#btn-filter-apply")
+            assert len(btn) > 0, "the filter Apply button is missing"
 
     @pytest.mark.asyncio
     async def test_grep_apply_no_crash(self) -> None:
@@ -295,10 +335,9 @@ class TestIntruderGrepBar:
         from pentool.tui.app import PentoolApp
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 35)) as pilot:
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            await self._open_intruder(pilot)
+            await pilot.click("#btn-filter-apply")
             await pilot.pause()
-            await pilot.press("I")
-            await pilot.pause()
-            await pilot.click("#btn-grep-apply")
-            await pilot.pause()
-            # No Exception = OK
+            assert app._exception is None

@@ -151,29 +151,12 @@ jobs:
       # app, so a TUI regression must be able to fail CI (QA-BUG-4: the job used to
       # be continue-on-error, which is why a red suite stayed invisible).
       #
-      # Only the 7 tests QA measured as stale against the refactored UI are
-      # deselected, so any NEW failure is red. They are deselected, NOT deleted:
-      # each one still guards real behaviour and must be rewritten against the
-      # current ids (see tests/qa/findings-2026-12-18.md §QA-BUG-4):
-      #   - test_app_lifecycle.py::TestAppLifecycle::test_proxy_screen_in_dom
-      #       asserts the old eager mount; ProxyScreen is lazy-mounted now.
-      #   - test_intruder_screen.py (3) — pokes #btn-start, which became the
-      #       per-tab #btn-tab-start-<tab_id>.
-      #   - test_navigation.py::test_switch_to_decoder, ::test_multiple_switches
-      #       assert screen-decoder; Decoder is a sub-tab of Utils (screen-utils).
-      #   - test_repeater_screen.py::TestRepeaterScreen::test_send_button_present
-      #       looks for a .hdr-act send action; Send moved into the tab row.
-      # Once a test is fixed here, drop its --deselect line.
+      # QA rewrote the 7 previously-stale tests against the current ids
+      # (tests/qa/findings-2026-12-18.md §QA-BUG-4), so the whole suite runs
+      # blocking with no deselections.
       - name: Run E2E tests
         run: |
-          uv run pytest tests/e2e/ -v --tb=short \
-            --deselect tests/e2e/test_app_lifecycle.py::TestAppLifecycle::test_proxy_screen_in_dom \
-            --deselect tests/e2e/test_intruder_screen.py::TestIntruderScreen::test_fresh_tab_starts_stopped \
-            --deselect tests/e2e/test_intruder_screen.py::TestIntruderScreen::test_pause_resume_button_label_toggles \
-            --deselect tests/e2e/test_intruder_screen.py::TestIntruderScreen::test_stop_resets_pause_label_even_when_paused \
-            --deselect tests/e2e/test_navigation.py::TestNavigation::test_switch_to_decoder \
-            --deselect tests/e2e/test_navigation.py::TestNavigation::test_multiple_switches \
-            --deselect tests/e2e/test_repeater_screen.py::TestRepeaterScreen::test_send_button_present
+          uv run pytest tests/e2e/ -v --tb=short
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 

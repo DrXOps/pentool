@@ -11,6 +11,30 @@ from pentool.core.config import Config, set_config
 from pentool.utils.parser import ParsedRequest
 
 
+async def _wait_screen(pilot, cls, frames: int = 80):
+    """Wait for a lazily mounted module screen to appear and return it.
+
+    Module screens mount asynchronously on first visit (`LazyScreenManager`), so a
+    single `pilot.pause()` after the hotkey reads the DOM before the mount worker
+    finishes (`NoMatches: No nodes match 'RepeaterScreen'`).
+    """
+    for _ in range(frames):
+        await pilot.pause()
+        hits = pilot.app.query(cls)
+        if hits:
+            return hits.first()
+    raise AssertionError(f"{cls.__name__} did not mount in {frames} frames")
+
+
+async def _wait_tab_body(pilot, screen, probe, frames: int = 80):
+    """Wait until the screen's active tab body has mounted (per-tab widgets exist)."""
+    for _ in range(frames):
+        await pilot.pause()
+        if screen._active_tab is not None and probe(screen._active_tab.tab_id):
+            return screen._active_tab.tab_id
+    raise AssertionError("tab body did not mount")
+
+
 @pytest.fixture(autouse=True)
 def isolated_config(tmp_path):
     cfg = Config(
@@ -148,17 +172,17 @@ class TestRepeaterFlow:
         from pentool.utils.parser import build_http_request
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             await pilot.press("R")
-            await pilot.pause()
+            screen = await _wait_screen(pilot, RepeaterScreen)
 
             req = ParsedRequest(
                 method="GET",
                 url="http://example.com/test",
                 headers={"Host": "example.com"},
             )
-            screen = app.query_one(RepeaterScreen)
             screen.load_request(build_http_request(req))
             await pilot.pause()
 
@@ -172,14 +196,16 @@ class TestRepeaterFlow:
         from pentool.tui.screens.repeater.screen import RepeaterScreen
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             await pilot.press("R")
-            await pilot.pause()
-            screen = app.query_one(RepeaterScreen)
+            screen = await _wait_screen(pilot, RepeaterScreen)
+            before = len(screen._tabs)
             screen.action_new_tab()
             await pilot.pause()
-            # No exception = OK
+            assert len(screen._tabs) == before + 1, "a new tab was not added"
+            assert app._exception is None
 
 
 @pytest.mark.integration
@@ -193,10 +219,12 @@ class TestIntruderFlow:
         from pentool.utils.parser import build_http_request
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 30)) as pilot:
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
             await pilot.press("I")
-            await pilot.pause()
+            screen = await _wait_screen(pilot, IntruderScreen)
+            await _wait_tab_body(pilot, screen, lambda _tid: True)
 
             req = ParsedRequest(
                 method="POST",
@@ -204,7 +232,6 @@ class TestIntruderFlow:
                 headers={"Host": "example.com"},
                 body="user=§admin§&pass=§secret§",
             )
-            screen = app.query_one(IntruderScreen)
             screen.load_request(build_http_request(req))
             await pilot.pause()
 
@@ -213,14 +240,38 @@ class TestIntruderFlow:
 
     @pytest.mark.asyncio
     async def test_start_without_markers_shows_error(self) -> None:
-        """Start attack without markers — notify about error."""
+        """Start attack without markers — a warning is shown, nothing crashes.
+
+        The attack button is per tab (`#btn-tab-start-<tab_id>`); Start with an empty
+        template must notify the user ("Template is empty") and leave the screen healthy.
+        """
         from pentool.tui.app import PentoolApp
+        from pentool.tui.screens.intruder.screen import IntruderScreen
+        from pentool.tui.widgets.toolbar_button import ToolbarButton
 
         app = PentoolApp()
-        async with app.run_test(size=(120, 30)) as pilot:
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
             await pilot.press("I")
+            screen = await _wait_screen(pilot, IntruderScreen)
+            tab_id = await _wait_tab_body(
+                pilot, screen, lambda tid: bool(screen.query(f"#btn-tab-start-{tid}"))
+            )
+            btn = screen.query_one(f"#btn-tab-start-{tab_id}", ToolbarButton)
+            assert btn.display is True, "the Start button of the active tab is hidden"
+
+            notes: list[str] = []
+            original_notify = screen.notify_user
+
+            def _capture(message, *args, **kwargs):  # noqa: ANN001
+                notes.append(str(message))
+                return original_notify(message, *args, **kwargs)
+
+            screen.notify_user = _capture  # type: ignore[method-assign]
+            await pilot.click(f"#btn-tab-start-{tab_id}")
             await pilot.pause()
-            await pilot.click("#btn-start")
-            await pilot.pause()
-            # No crash — error notification shown
+            assert app._exception is None
+            assert any(
+                "template" in note.lower() or "marker" in note.lower() for note in notes
+            ), f"starting with an empty template gave no explanation; got {notes}"
