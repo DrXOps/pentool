@@ -174,6 +174,20 @@ class FileSelectorDialog(BaseDialog[None]):
 
     def on_key(self, event) -> None:
         if event.key == "enter":
+            # A typed (or focused) filename field owns Enter: confirm the name
+            # instead of descending into the highlighted directory row.
+            filename_field: Input | None = None
+            try:
+                filename_field = self.query_one("#filename-input", Input)
+            except NoMatches as exc:
+                # The name field is not in the DOM — Enter falls back to the
+                # table-navigation behaviour below.
+                logger.debug("file dialog: filename field not resolved: %s", exc)
+            if filename_field is not None and (filename_field.value.strip() or filename_field.has_focus):
+                self.action_confirm()
+                event.prevent_default()
+                event.stop()
+                return
             # If a directory is selected — enter it
             try:
                 table = self.query_one("#file-table", DataTable)
