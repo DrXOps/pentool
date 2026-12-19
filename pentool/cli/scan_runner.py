@@ -17,6 +17,10 @@ from typing import Callable
 
 import click
 
+from pentool.core.logging import get_logger
+
+logger = get_logger(__name__)
+
 _SCANNER_UNAVAILABLE_MSG = (
     "Scanner is a PRO feature and isn't installed.\n"
     "Have a key? Open Pentool → Settings → License, paste it and press Activate.\n"
@@ -82,6 +86,18 @@ class ScanRunner:
         Uses ``ScanService`` for the full lifecycle:
         crawl → fingerprint → AIWorker → active scan → save.
         """
+        from pentool.core.license import get_session_license
+
+        try:
+            licensed = get_session_license().has_feature("scanner_pro")
+        except Exception:
+            logger.warning("scan: license check failed — scanner disabled", exc_info=True)
+            licensed = False
+        if not licensed:
+            click.echo(_SCANNER_UNAVAILABLE_MSG, err=True)
+            click.echo("From the terminal:  pentool license activate <KEY>   or   pentool license trial", err=True)
+            return 1
+
         scanner_api = _import_scanner_api()
         from pentool.api.spider_api import SpiderAPI
         from pentool.core.config import get_config

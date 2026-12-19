@@ -22,6 +22,26 @@ _HEADER_RE = re.compile(
 )
 
 
+_PRO_FEATURES: dict[str, str] = {
+    "scan_status": "scanner_pro",
+    "findings_list": "scanner_pro",
+}
+
+
+def _license_allows(tool_name: str) -> bool:
+    """Whether the current licence grants the PRO feature behind *tool_name*."""
+    feature = _PRO_FEATURES.get(tool_name)
+    if feature is None:
+        return True
+    try:
+        from pentool.core.license import get_session_license
+
+        return bool(get_session_license().has_feature(feature))
+    except Exception:
+        logger.warning("mcp: license check failed for %s", tool_name, exc_info=True)
+        return False
+
+
 def _mask(text: str) -> str:
     """Mask values of header-like fields (Cookie/Authorization/Set-Cookie)."""
     return _HEADER_RE.sub(r"\1***", text)
@@ -247,6 +267,8 @@ def call_tool(
     handler = _HANDLERS.get(name)
     if handler is None:
         return {"error": f"unknown_tool: {name}"}
+    if not _license_allows(name):
+        return {"error": f"license_required: {name} needs PRO (scanner_pro)"}
     if not db_path:
         return _not_configured()
     args = arguments if isinstance(arguments, dict) else {}

@@ -6,8 +6,20 @@ import io
 import json
 import sqlite3
 
+import pytest
+
+from pentool.core.license import LicenseInfo
 from pentool.mcp.server import serve
 from pentool.mcp.tools import TOOLS, call_tool
+
+_PRO = LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
+
+
+@pytest.fixture(autouse=True)
+def _pro_license(monkeypatch):
+    import pentool.core.license as lic
+
+    monkeypatch.setattr(lic, "get_session_license", lambda: _PRO)
 
 
 def _run(*messages: dict) -> list[dict]:
