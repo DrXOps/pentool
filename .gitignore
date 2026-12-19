@@ -155,3 +155,19 @@ awesome-catalogs.md
 # Internal working notes (plans, audits, DONE, wiki) — local only, never in the public repo.
 /develop/
 /wiki/
+
+# Test/agent scratch dirs
+.qa-tmp/
+.qatmp/
+.pytest-home/
+.pytest-tmp/
+.basetemp-*/
+.tmp-home*/
+.tmp-pytest-*/
+.coord-run/
+pentool-test-home/
+pytest-of-DocX/
+qa-probe-*/
+tests/.qa-live/
+tests/.qa-tmp/
+tests/e2e_ui_last.txt
