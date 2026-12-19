@@ -104,6 +104,38 @@ class TestUiOpacity:
             assert at_60["panel"] != at_85["panel"]
             assert at_60["background"] == at_85["background"]
 
+    async def test_the_shell_actually_paints_the_blended_surface(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The window frame must paint `$surface`, not be transparent.
+
+        Regression guard: the blend in `get_css_variables` was already right, but
+        with `#app-shell { background: transparent }` no blended pixel ever reached
+        the terminal, so the setting did nothing by eye (probe:
+        `test_probe_opacity_visible.py`).
+        """
+        from textual.color import Color
+
+        cfg = get_config()
+        monkeypatch.setattr(cfg, "ui_opacity", 0.5)
+        app = PentoolApp()
+        app._skip_project_guard = True
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            shell_bg = app.query_one("#app-shell").styles.background
+            assert shell_bg is not None and getattr(shell_bg, "a", 0) != 0, (
+                f"#app-shell must paint a background, got {shell_bg!r}"
+            )
+            variables = app.get_css_variables()
+            assert shell_bg == Color.parse(
+                variables["surface"]
+            ), "the shell must paint the blended surface variable"
+            assert shell_bg != Color.parse(
+                super(PentoolApp, app).get_css_variables()["surface"]
+            ), "at 0.5 the shell must not paint the raw, unblended surface"
+
     async def test_settings_control_exists_prefills_and_saves(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = get_config()
         monkeypatch.setattr(cfg, "ui_opacity", 0.7)
