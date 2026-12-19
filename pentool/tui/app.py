@@ -247,6 +247,11 @@ class PentoolApp(
         self._project_path: str | None = None
         self._project_loaded: bool = False  # Flag: project created or opened
         self._skip_project_guard: bool = False  # True in tests to bypass the guard
+        #: `--no-browser` path (set explicitly, or implied by `_pending_start_browser`
+        #: being False with `--url`): seed the target and make ONE plain HTTP request
+        #: through the proxy. Without this the seed skipped the fetch entirely and
+        #: opened the project with an empty HTTP History.
+        self._pending_start_plain_http: bool = False
         # Protection against message storm: set of pending req_ids for deduplication.
         # Guarded by a Lock because it is read/written from both the TUI event
         # loop thread and the proxy's reader thread (via EventBus callbacks).
@@ -904,6 +909,11 @@ class PentoolApp(
                 logger.exception("seed: url %s not seeded", url)
 
         real = bool(getattr(self, "_pending_start_browser", False))
+        # `--no-browser` (or the missing-browser fallback, which the CLI reports as
+        # `_pending_start_browser = False`): one plain HTTP request through the proxy.
+        # `real` stays False, so the browser fetch is skipped — but the request must
+        # still happen, or the seeded project opens with an empty HTTP History.
+        plain_http = bool(getattr(self, "_pending_start_plain_http", False)) or not real
         use_ai = bool(getattr(self, "_pending_start_ai", False))
 
         # If --ai flag was passed, start the MCP server and enable AI
@@ -964,29 +974,53 @@ class PentoolApp(
                 # history as out-of-scope, and tech detection does not run at all.
                 logger.exception("seed: force-scope failed for %s", target_url)
 
-        if real:
+        if real or plain_http:
             # A row per target right away: the browser takes ~1 s to start, and an empty
             # history in that window reads as "nothing works".
             pending_rows = await self._store_pending_history_rows(urls)
-            # Actually fetch the target(s) through the proxy so real requests
-            # show up in the project (not just a dry seed entry).
             try:
-                logger.info("--url: calling _do_real_fetch for %s", urls)
-                # Run the WHOLE browser fetch in an executor thread (time.sleep,
-                # subprocess.run) — Textual's loop doesn't pump `await
-                # asyncio.sleep()` inside this worker, which hung the old async
-                # wait-loop and produced zero logs/children.
-                loop = asyncio.get_running_loop()
-                ok = await asyncio.wait_for(loop.run_in_executor(None, self._do_browser_fetch_sync, urls), timeout=140)
-                logger.info("--url: fetch done ok=%s", ok)
-                if ok:
-                    self.call_after_refresh(self._refresh_target_tree)
-                else:
-                    self.notify(
-                        "--url: browser fetch didn't capture traffic",
-                        severity="warning",
-                        timeout=6,
+                if real:
+                    # Actually fetch the target(s) through the proxy so real requests
+                    # show up in the project (not just a dry seed entry).
+                    logger.info("--url: calling _do_real_fetch for %s", urls)
+                    # Run the WHOLE browser fetch in an executor thread (time.sleep,
+                    # subprocess.run) — Textual's loop doesn't pump `await
+                    # asyncio.sleep()` inside this worker, which hung the old async
+                    # wait-loop and produced zero logs/children.
+                    loop = asyncio.get_running_loop()
+                    ok = await asyncio.wait_for(
+                        loop.run_in_executor(None, self._do_browser_fetch_sync, urls), timeout=140
                     )
+                    logger.info("--url: fetch done ok=%s", ok)
+                    if ok:
+                        self.call_after_refresh(self._refresh_target_tree)
+                    else:
+                        self.notify(
+                            "--url: browser fetch didn't capture traffic",
+                            severity="warning",
+                            timeout=6,
+                        )
+                else:
+                    # --no-browser (or the missing-browser fallback): one plain HTTP
+                    # request per target through the proxy, no JS. `real` is False here,
+                    # so this is the only path that produces the promised request.
+                    proxy_host = (self._proxy.host if self._proxy else None) or "127.0.0.1"
+                    proxy_port = (self._proxy.port if self._proxy else None) or 8080
+                    proxy_url = f"http://{proxy_host}:{proxy_port}"
+                    ca_path = os.path.join(self._cfg.cert_dir, "ca.crt")
+                    logger.info("--url: --no-browser: plain HTTP fetch for %s via %s", urls, proxy_url)
+                    # Blocking urllib I/O: executor thread, so the TUI keeps painting.
+                    loop = asyncio.get_running_loop()
+                    ok = await loop.run_in_executor(None, self._do_http_fallback_fetch, urls, proxy_url, ca_path)
+                    logger.info("--url: plain HTTP fetch done ok=%s", ok)
+                    if ok:
+                        self.call_after_refresh(self._refresh_target_tree)
+                    else:
+                        self.notify(
+                            "--url: plain HTTP request didn't capture traffic",
+                            severity="warning",
+                            timeout=6,
+                        )
             except Exception as exc:
                 from pentool.core.error_guard import err
 
