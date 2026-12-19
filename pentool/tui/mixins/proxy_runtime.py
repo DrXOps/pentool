@@ -107,6 +107,33 @@ class ProxyRuntimeMixin:
         finally:
             self._proxy_transition_lock.release()
 
+    def _proxy_bind_error_text(self, exc: Exception) -> str:
+        """User-facing proxy start failure text: always names the port.
+
+        "address already in use" (errno 98 on POSIX / 10048 on Windows) is by far
+        the most common start failure — the user needs to know *which* port is
+        taken and what to do about it, not a bare traceback.
+        """
+        port = getattr(self._proxy, "port", "?")  # type: ignore[attr-defined]
+        haystack = f"{exc} {getattr(exc, 'errno', '') or ''}".lower()
+        in_use = (
+            "address already in use" in haystack
+            or "eaddrinuse" in haystack
+            or "errno 98" in haystack
+            or "errno 10048" in haystack
+            or " 98 " in haystack
+            or getattr(exc, "errno", None) in (98, 10048)
+        )
+        if in_use:
+            return (
+                f"Proxy failed to start on port {port}: address already in use. "
+                "Change the port in Settings → Proxy or free the port."
+            )
+        return (
+            f"Proxy failed to start on port {port}: {exc}. "
+            "Check the port in Settings → Proxy."
+        )
+
     def _start_proxy_daemon(self, *, notify: bool = True) -> None:
         """Start daemon proxy (synchronous, events re-emitted to EventBus)."""
         try:
@@ -122,7 +149,7 @@ class ProxyRuntimeMixin:
                 )
             logger.info("Proxy started on port %s (daemon engine)", self._proxy.port)  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001
-            self.err(exc, "Proxy (daemon) failed to start")
+            self.err(exc, self._proxy_bind_error_text(exc))
 
     def _start_proxy_memory(self, *, notify: bool = True) -> None:
         """Start the legacy in-memory ProxyServer on a daemon thread."""
@@ -162,7 +189,7 @@ class ProxyRuntimeMixin:
                 await self._proxy._server.serve_forever()  # type: ignore[attr-defined]
         except Exception as exc:
             logger.error("Proxy error: %s", exc)
-            self.err(exc, "Proxy failed to start")
+            self.err(exc, self._proxy_bind_error_text(exc))
         finally:
             self.call_from_thread(self._update_status)  # type: ignore[attr-defined]
             self.call_from_thread(self._update_proxy_screen_labels)  # type: ignore[attr-defined]
