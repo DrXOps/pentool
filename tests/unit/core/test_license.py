@@ -316,6 +316,169 @@ class TestGetLicense:
             info = get_license()
         assert info.valid is True
 
+    # ── expiry (the `expires` field itself) ──────────────────────────────────
+    #
+    # The signature age (7 days) and the licence's own end date are two
+    # different things: an expired trial key used to keep working offline for
+    # the full grace window because `expires` was signed but never compared to
+    # the clock.
+
+    def test_expired_license_rejected(self, tmp_path):
+        """A cached licence whose `expires` is in the past is not valid."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires="2020-01-01")
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.valid is False, "an expired licence must not unlock PRO"
+        assert info.plan == "free"
+        assert info.features == [] or "scanner_pro" not in info.features
+        assert "expired" in info.error.lower()
+
+    def test_expired_license_denies_every_feature(self, tmp_path):
+        """The gate callers actually use: has_feature() must say no."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires="2020-01-01")
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.has_feature("scanner_pro") is False
+
+    def test_expired_timestamp_rejected(self, tmp_path):
+        """ISO timestamp form (what the server writes via toISOString)."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires="2020-01-01T12:00:00.000Z")
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.valid is False
+        assert "expired" in info.error.lower()
+
+    def test_lifetime_license_still_valid(self, tmp_path):
+        """expires=None is a lifetime key — offline grace still applies."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires=None)
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.valid is True
+        assert "scanner_pro" in info.features
+
+    def test_future_expiry_still_valid(self, tmp_path):
+        """Control: a licence that has not expired keeps working."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires="2099-01-01")
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.valid is True
+
+    def test_unreadable_expiry_fails_closed(self, tmp_path):
+        """A signed but unparsable expiry must not be trusted as current."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        data = _signed_cache_entry(machine_id=get_machine_id(), expires="not-a-date")
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text(json.dumps(data), encoding="utf-8")
+        with (
+            patch("pentool.core.license._LICENSE_FILE", lic_file),
+            patch("pentool.core.license._LICENSE_SIGNING_PUBLIC_KEY_B64", _TEST_PUBLIC_KEY_B64),
+        ):
+            info = get_license()
+        assert info.valid is False, "an expiry we cannot read is not an expiry we can trust"
+        assert info.error
+
+    def test_cache_file_that_is_not_a_json_object_is_ignored(self, tmp_path):
+        """`license.dat` containing `[]` used to raise out of get_license()."""
+        lic_file = tmp_path / ".pentool" / "license.dat"
+        lic_file.parent.mkdir(parents=True)
+        lic_file.write_text("[1, 2, 3]", encoding="utf-8")
+        with patch("pentool.core.license._LICENSE_FILE", lic_file):
+            info = get_license()
+        assert info.valid is False
+        assert info.plan == "free"
+
+
+class TestExpiryHelper:
+    """Semantics of the pure `_is_expired` helper, with an explicit `now`."""
+
+    @staticmethod
+    def _now():
+        from datetime import datetime, timezone
+
+        return datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+
+    def test_lifetime_never_expires(self):
+        from pentool.core.license import _is_expired
+
+        expired, reason = _is_expired(None, self._now())
+        assert expired is False
+        assert reason == ""
+
+    def test_past_date_is_expired(self):
+        from pentool.core.license import _is_expired
+
+        expired, reason = _is_expired("2026-06-14", self._now())
+        assert expired is True
+        assert "2026-06-14" in reason
+
+    def test_same_day_date_only_is_not_expired_until_the_day_ends(self):
+        from pentool.core.license import _is_expired
+
+        expired, _ = _is_expired("2026-06-15", self._now())
+        assert expired is False, "a bare ISO date covers the whole day"
+
+    def test_future_date_is_not_expired(self):
+        from pentool.core.license import _is_expired
+
+        expired, _ = _is_expired("2026-06-16", self._now())
+        assert expired is False
+
+    def test_timestamp_before_now_is_expired(self):
+        from pentool.core.license import _is_expired
+
+        expired, _ = _is_expired("2026-06-15T11:59:59.000Z", self._now())
+        assert expired is True
+
+    def test_timestamp_after_now_is_not_expired(self):
+        from pentool.core.license import _is_expired
+
+        expired, _ = _is_expired("2026-06-15T12:00:01.000Z", self._now())
+        assert expired is False
+
+    def test_naive_timestamp_is_read_as_utc(self):
+        from pentool.core.license import _is_expired
+
+        # 12:00:01 has no offset — read as UTC it is one second AFTER `now`.
+        expired, _ = _is_expired("2026-06-15T12:00:01", self._now())
+        assert expired is False
+
+    def test_unparsable_expiry_is_treated_as_expired(self):
+        from pentool.core.license import _is_expired
+
+        expired, reason = _is_expired("31/12/2026", self._now())
+        assert expired is True
+        assert reason
+
 
 # ── activate_license ───────────────────────────────────────────────────────────
 

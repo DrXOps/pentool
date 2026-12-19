@@ -9,6 +9,7 @@ import platform
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 # PRO-package verify/extract/platform helpers now live in
@@ -141,6 +142,17 @@ def _load_cached() -> dict | None:
     try:
         if _LICENSE_FILE.exists():
             data = json.loads(_LICENSE_FILE.read_text(encoding="utf-8"))
+            # A cache holding valid JSON that is not an object (`[]`, `"x"`,
+            # `null`) used to reach get_license() and raise AttributeError on
+            # `.get(...)` — an unhandled path out of the license check, which
+            # is exactly the shape that turns into a free pass upstream. Treat
+            # it like an unreadable file: no cached verdict.
+            if not isinstance(data, dict):
+                logger.warning(
+                    "license: cached state is not a JSON object (%s) — ignored",
+                    type(data).__name__,
+                )
+                return None
             return data
     except Exception:
         # Licence cache not read: the state will be fetched again, and without a
@@ -213,8 +225,49 @@ def _verify_license_signature(
         return False
 
 
+def _parse_expires(expires: str) -> datetime:
+    """Parse the signed ``expires`` field into an aware UTC datetime.
+
+    The server writes ``expires_at`` with ``Date#toISOString()`` (``...Z``) and
+    older verdicts carry a bare ISO date (``2027-01-01``). A bare date means
+    "valid through that day", so it is read as the END of the day (23:59:59.999999
+    UTC) — treating it as 00:00 would cut the last day of a paid key. Raises
+    ValueError on anything else; the caller fails closed.
+    """
+    raw = expires.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+        day = datetime.fromisoformat(raw).replace(tzinfo=timezone.utc)
+        return day.replace(hour=23, minute=59, second=59, microsecond=999999)
+    parsed = datetime.fromisoformat(raw)
+    if parsed.tzinfo is None:
+        # A naive timestamp from the server is UTC — never local time.
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_expired(expires: str | None, now: datetime | None = None) -> tuple[bool, str]:
+    """Is a signed ``expires`` in the past?
+
+    Returns ``(expired, reason)``. ``expires=None`` is a lifetime license and
+    never expires. An unparsable value is treated as expired: a verdict whose
+    expiry cannot be read must not be trusted as still current.
+    """
+    if not expires:
+        return False, ""
+    try:
+        moment = _parse_expires(expires)
+    except ValueError:
+        return True, f"License expiry date could not be read ({expires!r}). Please re-activate."
+    current = now or datetime.now(timezone.utc)
+    if moment <= current:
+        return True, f"License expired on {moment.date().isoformat()}. Please renew or activate a new key."
+    return False, ""
+
+
 def get_license() -> LicenseInfo:
-    """Load and verify cached license verdict (signature, machine_id, age checks)."""
+    """Load and verify cached license verdict (signature, machine_id, age, expiry checks)."""
     cached = _load_cached()
     my_machine_id = get_machine_id()
 
@@ -265,6 +318,21 @@ def get_license() -> LicenseInfo:
             machine_id=my_machine_id,
             license_key=cached.get("license_key", ""),
             error="Grace period expired. Please reconnect to validate license.",
+        )
+
+    # The signature covers `expires`, so the value below is the server's own —
+    # but until now nothing compared it to the clock: an expired trial kept
+    # working offline for the whole 7-day signature grace window, because only
+    # the *verdict age* was checked, never the licence's own end date.
+    expired, expiry_error = _is_expired(expires)
+    if expired:
+        return LicenseInfo(
+            valid=False,
+            plan="free",
+            machine_id=my_machine_id,
+            license_key=cached.get("license_key", ""),
+            expires=expires,
+            error=expiry_error,
         )
 
     return LicenseInfo(
