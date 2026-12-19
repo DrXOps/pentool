@@ -217,6 +217,6 @@ Recent fixes and their real-entry coverage:
 
 ## 6. Findings
 
-See `tests/qa/findings-2026-12-18.md` for the numbered defects found in this round
+See `tests/qa/findings.md` for the numbered defects found in this round
 (QA-BUG-1..QA-BUG-8), each with the exact user path, expected vs actual, repro
 command, and the suspect `file:line`.
