@@ -142,7 +142,7 @@ def cli(
             from pentool.cli.headless import run_headless_scan
 
             names = [c.strip() for c in cli_checks.split(",")] if cli_checks else None
-            run_headless_scan(
+            exit_code = run_headless_scan(
                 urls,
                 output=cli_output,
                 check_names=names,
@@ -155,6 +155,10 @@ def cli(
                 max_pages=cli_max_pages,
                 report_format=cli_format,
             )
+            # The exit code IS the CI verdict: a refused licence gate or a failed
+            # scan must turn the pipeline red instead of exiting 0.
+            if isinstance(exit_code, int) and exit_code != 0:
+                raise SystemExit(exit_code)
         else:
             from pentool.tui.app import PentoolApp
 

@@ -207,9 +207,9 @@ class ScanRunner:
 
             click.echo(f"\nDone. Found {len(findings)} finding(s).")
 
-            # Save the findings (ScanService already saved them, but a duplicate is safe)
-            if findings:
-                await api.save_findings(findings)
+            # ScanService already persisted these findings. Saving them a second time
+            # duplicated every row in `vulnerabilities`, and the report (read back from
+            # the DB) listed each finding twice.
 
             # Generate the report
             if self.output:
