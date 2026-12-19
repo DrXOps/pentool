@@ -37,6 +37,10 @@ CODE_ROOTS = (ROOT / "pentool", ROOT / "pro" / "pentool")
 #: checked somewhere" rule is only decidable with both trees present.
 PRO_TREE = ROOT / "pro" / "pentool"
 
+#: The licence worker is a sibling checkout (`pentool-backend`). A checkout of the app
+#: alone does not have it, so the worker parity rule below is skipped there.
+WORKER_INDEX = ROOT.parent / "pentool-backend" / "worker" / "src" / "index.ts"
+
 GATE_PATTERN = re.compile(r"""(?:has_feature|require_feature)\(\s*["']([a-z0-9_]+)["']""")
 
 
@@ -127,3 +131,45 @@ def test_plan_info_is_consistent() -> None:
     assert pro["features_count"] == len(FEATURES)
     assert set(pro["limits"]) == set(LIMITS)
     assert len(get_features_for_plan("enterprise")) == len(FEATURES)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# WORKER PARITY — the licence worker is the other half of every PRO gate
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def _worker_string_array(source: str, name: str) -> set[str]:
+    """Read a string array literal (`const NAME = [...]` or `NAME: [...]`) out of the worker."""
+    match = re.search(rf"\b{re.escape(name)}\b[^=]*?=\s*\[(.*?)\]", source, re.DOTALL)
+    assert match, f"{name} not found in {WORKER_INDEX}"
+    return set(re.findall(r"""["']([a-z0-9_]+)["']""", match.group(1)))
+
+
+def test_worker_pro_features_cover_the_catalogue() -> None:
+    """Every feature the Python catalogue sells must ride on a PRO key at the worker.
+
+    A PRO key only unlocks what the worker puts into its `features` list; a feature
+    that exists in `FEATURES` but is missing there is paid for and never delivered
+    (`team_collab` was exactly that: a PRO key got 403 `collab_not_enabled`).
+    """
+    if not WORKER_INDEX.is_file():
+        pytest.skip("pentool-backend is not a sibling checkout; worker parity is undecidable here")
+    source = WORKER_INDEX.read_text(encoding="utf-8")
+
+    pro_features = _worker_string_array(source, "PRO_FEATURES")
+    missing = sorted(set(FEATURES) - pro_features)
+    assert not missing, f"PRO_FEATURES in the worker is missing catalogue features: {missing}"
+
+    # The `pro` plan (admin-issued PRO keys) must grant them too, not just purchases.
+    plans = re.search(r"const PLANS\b.*?=\s*\{(.*?)\n\};", source, re.DOTALL)
+    assert plans, f"PLANS not found in {WORKER_INDEX}"
+    pro_block = re.search(r"\bpro:\s*\[(.*?)\]", plans.group(1), re.DOTALL)
+    assert pro_block, f"PLANS.pro not found in {WORKER_INDEX}"
+    pro_plan = set(re.findall(r"""["']([a-z0-9_]+)["']""", pro_block.group(1)))
+    missing_plan = sorted(set(FEATURES) - pro_plan)
+    assert not missing_plan, f"PLANS.pro in the worker is missing catalogue features: {missing_plan}"
+
+    # A trial is a PRO key: it carries what a paid PRO key carries.
+    trial = _worker_string_array(source, "TRIAL_FEATURES")
+    missing_trial = sorted(set(FEATURES) - trial)
+    assert not missing_trial, f"TRIAL_FEATURES in the worker is missing catalogue features: {missing_trial}"

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_ENDPOINT = "https://collab.pentool.pro"
 ORIGIN = "https://collab.pentool.pro"
@@ -36,6 +39,22 @@ class CollabError(Exception):
         super().__init__(message or f"HTTP {status}: {code}")
 
 
+def collab_enabled() -> bool:
+    """Whether the current licence grants the Collaborator (PRO feature `team_collab`).
+
+    The worker enforces the same feature on every /api/collab route; this is the
+    local gate so a FREE key is told so before any request leaves the machine.
+    Fails closed: a licence that cannot be read grants nothing.
+    """
+    try:
+        from pentool.core.license import get_session_license
+
+        return bool(get_session_license().has_feature("team_collab"))
+    except Exception:
+        logger.exception("collab: license check failed — collaborator disabled")
+        return False
+
+
 class CollabClient:
     """Synchronous client for the team collaboration API (PRO feature `team_collab`)."""
 
@@ -50,6 +69,15 @@ class CollabClient:
         self.machine_id = machine_id
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
+
+    def _require_collab(self) -> None:
+        """Refuse create/join unless the current licence carries `team_collab`."""
+        if not collab_enabled():
+            raise CollabError(
+                403,
+                "collab_not_enabled",
+                "Collaborator requires a PRO licence (feature team_collab)",
+            )
 
     def _request(
         self,
@@ -96,6 +124,7 @@ class CollabClient:
         return json.loads(raw.decode("utf-8"))
 
     def create_room(self, name: str = "") -> dict[str, Any]:
+        self._require_collab()
         body: dict[str, Any] = {"name": name}
         if self.machine_id:
             body["machine_id"] = self.machine_id
@@ -108,6 +137,7 @@ class CollabClient:
         return self._request("POST", f"/api/collab/rooms/{room_id}/invite/revoke", body={"token": token})
 
     def join(self, token: str) -> dict[str, Any]:
+        self._require_collab()
         body: dict[str, Any] = {"token": token}
         if self.machine_id:
             body["machine_id"] = self.machine_id

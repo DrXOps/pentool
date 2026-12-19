@@ -9,13 +9,30 @@ import urllib.request
 
 import pytest
 
+from pentool.core.license import LicenseInfo
 from pentool.services.collab import (
     DEFAULT_ENDPOINT,
     CollabClient,
     CollabError,
+    collab_enabled,
     event_id_for,
     mask_payload_for_share,
 )
+
+
+def _pro_collab_license() -> LicenseInfo:
+    """A PRO licence carrying the Collaborator feature (what a PRO key grants)."""
+    return LicenseInfo(valid=True, plan="pro", features=["team_collab"])
+
+
+def _free_license() -> LicenseInfo:
+    return LicenseInfo(valid=False, plan="free", features=[])
+
+
+@pytest.fixture
+def pro_collab(monkeypatch):
+    """Pin the session licence to PRO + team_collab for create/join tests."""
+    monkeypatch.setattr("pentool.core.license.get_session_license", _pro_collab_license)
 
 
 class _FakeResponse(io.BytesIO):
@@ -74,7 +91,7 @@ def test_event_id_for_is_stable_and_distinct():
     int(a, 16)
 
 
-def test_create_room_builds_request(monkeypatch):
+def test_create_room_builds_request(monkeypatch, pro_collab):
     captured = {}
 
     def fake_urlopen(request, timeout=None):
@@ -93,6 +110,65 @@ def test_create_room_builds_request(monkeypatch):
     assert req.get_header("Content-type") == "application/json"
     assert req.get_header("Origin") == "https://collab.pentool.pro"
     assert json.loads(req.data) == {"name": "team", "machine_id": "m-1"}
+
+
+def test_join_builds_request(monkeypatch, pro_collab):
+    captured = {}
+
+    def fake_urlopen(request, timeout=None):
+        captured["request"] = request
+        return _FakeResponse(json.dumps({"room_id": "r1", "member_id": "m1"}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    client = CollabClient("lic-123")
+    assert client.join("invite-token") == {"room_id": "r1", "member_id": "m1"}
+    req = captured["request"]
+    assert req.get_method() == "POST"
+    assert req.full_url == f"{DEFAULT_ENDPOINT}/api/collab/join"
+    assert json.loads(req.data) == {"token": "invite-token"}
+
+
+def test_collab_enabled_follows_the_pro_feature(monkeypatch):
+    monkeypatch.setattr("pentool.core.license.get_session_license", _pro_collab_license)
+    assert collab_enabled() is True
+    monkeypatch.setattr("pentool.core.license.get_session_license", _free_license)
+    assert collab_enabled() is False
+    # A valid PRO licence that does not carry team_collab still gets nothing.
+    monkeypatch.setattr(
+        "pentool.core.license.get_session_license",
+        lambda: LicenseInfo(valid=True, plan="pro", features=["scanner_pro"]),
+    )
+    assert collab_enabled() is False
+
+
+def test_collab_enabled_fails_closed_when_licence_cannot_be_read(monkeypatch):
+    def boom():
+        raise RuntimeError("licence store exploded")
+
+    monkeypatch.setattr("pentool.core.license.get_session_license", boom)
+    assert collab_enabled() is False
+
+
+@pytest.mark.parametrize("action", ["create_room", "join"])
+def test_free_key_cannot_create_or_join_before_any_request(monkeypatch, action):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request)
+        return _FakeResponse(b"{}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr("pentool.core.license.get_session_license", _free_license)
+    client = CollabClient("lic-free")
+    with pytest.raises(CollabError) as excinfo:
+        if action == "create_room":
+            client.create_room("team")
+        else:
+            client.join("invite-token")
+    err = excinfo.value
+    assert err.status == 403
+    assert err.code == "collab_not_enabled"
+    assert calls == [], "an unlicensed create/join must not hit the network"
 
 
 def test_post_event_masks_payload_and_uses_event_id(monkeypatch):
@@ -119,7 +195,7 @@ def test_post_event_masks_payload_and_uses_event_id(monkeypatch):
     assert "cookie" not in body["payload"] and "junk" not in body["payload"]
 
 
-def test_http_error_raises_collab_error(monkeypatch):
+def test_http_error_raises_collab_error(monkeypatch, pro_collab):
     def fake_urlopen(request, timeout=None):
         raise urllib.error.HTTPError(
             request.full_url,
