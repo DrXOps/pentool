@@ -87,17 +87,23 @@ def module_id_hint(screen: Any) -> str:
     return str(getattr(screen, "id", "") or type(screen).__name__)
 
 
-def _with_alpha(color: str, alpha: float) -> str:
-    """`#rrggbb` → `rgba(r,g,b,alpha)`; returns *color* unchanged if unparseable."""
-    c = color.strip()
-    if c.startswith("#") and len(c) == 7:
-        try:
-            r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
-        except ValueError:
-            logger.debug("with_alpha: unparseable theme colour %r", color)
-            return color
-        return f"rgba({r},{g},{b},{alpha:.2f})"
-    return color
+def _blend_hex(hex_color: str, base_hex: str, opacity: float) -> str:
+    """Opaque blend of *hex_color* over *base_hex* at *opacity* (terminal has no alpha)."""
+    from textual.color import Color, ColorParseError
+
+    try:
+        top = Color.parse(hex_color)
+        base = Color.parse(base_hex)
+    except ColorParseError:
+        logger.debug("blend_hex: unparseable colour %r / %r", hex_color, base_hex)
+        return hex_color
+    tr, tg, tb = top.rgb
+    br, bg, bb = base.rgb
+    a = min(1.0, max(0.0, opacity))
+    r = round(tr * a + br * (1 - a))
+    g = round(tg * a + bg * (1 - a))
+    b = round(tb * a + bb * (1 - a))
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 # Nicer checkbox glyph applied project-wide — Checkbox is a subclass of
@@ -324,7 +330,11 @@ class PentoolApp(
         self._fatal_crash_reported: bool = False
 
     def get_css_variables(self) -> dict[str, str]:
-        """Translucent theme surfaces when `ui_opacity` < 1 (Settings → Interface)."""
+        """Opaque-blended theme surfaces when `ui_opacity` < 1 (Settings → Interface).
+
+        Terminals drop alpha, so translucency is simulated: `background` becomes an
+        opaque backdrop and `surface`/`panel`/`boost` are mixed toward it.
+        """
         variables = super().get_css_variables()
         try:
             from pentool.core.config import get_config
@@ -337,10 +347,22 @@ class PentoolApp(
         opacity = min(1.0, max(0.5, opacity))
         if opacity < 0.999:
             variables = dict(variables)
-            for key in ("background", "surface", "panel", "boost"):
+            dark = True
+            raw_bg = variables.get("background")
+            if isinstance(raw_bg, str):
+                try:
+                    from textual.color import Color, ColorParseError
+
+                    br, bg_, bb = Color.parse(raw_bg).rgb
+                    dark = (br + bg_ + bb) < 300
+                except ColorParseError:
+                    logger.debug("get_css_variables: unparseable background %r", raw_bg)
+            backdrop = "#0a0a0a" if dark else "#f5f5f5"
+            variables["background"] = backdrop
+            for key in ("surface", "panel", "boost"):
                 raw = variables.get(key)
                 if isinstance(raw, str):
-                    variables[key] = _with_alpha(raw, opacity)
+                    variables[key] = _blend_hex(raw, backdrop, opacity)
         return variables
 
     def apply_ui_opacity(self) -> None:
