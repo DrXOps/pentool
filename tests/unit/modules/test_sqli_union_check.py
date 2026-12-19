@@ -9,12 +9,13 @@ bug pattern already fixed for NoSQLInjection/PrototypePollution. By
 inheriting BaseActiveCheck it now runs the real `mutate -> send -> analyze`
 cycle per injection point and can actually detect union-based SQLi.
 
-Note on licensing: SQLiUnionCheck sets `required_feature = "scanner_sqli_union"`,
-a separate PRO feature beyond the base "scanner_pro" trial — so it is filtered
-out of `run_active_on_requests()` by `is_available()` under the default dev
-license (matches real runtime, see tests/perf/scanner_engine_leak.py). The
-engine-integration test below therefore explicitly injects a license carrying
-this feature so it exercises the check itself, not the license gate.
+Note on licensing: SQLiUnionCheck is gated by the base PRO feature
+`scanner_pro` — the same as every other scanner check (`BaseCheck.required_feature`
+default). It used to name a separate "scanner_sqli_union" feature that is not in
+the feature catalogue (`pentool/core/features.py`), so `LicenseInfo.has_feature`
+was always False and `is_available()` filtered the check out of every real scan.
+The directory-scope `conftest.py` grants the `scanner_pro` trial license for
+these tests, which is exactly what a real trial key carries.
 """
 
 from __future__ import annotations
@@ -56,8 +57,20 @@ class TestMeta:
         assert SQLiUnionCheck.uses_scan_pipeline is True
 
     def test_required_feature(self):
-        # Separate PRO feature beyond base scanner_pro trial.
-        assert SQLiUnionCheck.required_feature == "scanner_sqli_union"
+        # Base PRO feature — the same gate as every other scanner check.
+        assert SQLiUnionCheck.required_feature == "scanner_pro"
+
+    def test_feature_is_in_catalogue(self):
+        # Regression: a feature name missing from FEATURES made has_feature()
+        # return False forever and silently disabled the check.
+        from pentool.core.features import FEATURES
+
+        assert SQLiUnionCheck.required_feature in FEATURES
+
+    def test_available_under_scanner_pro_trial(self):
+        # The directory-scope license fixture carries only ["scanner_pro"],
+        # exactly like a real trial key; the check must be available.
+        assert SQLiUnionCheck().is_available() is True
 
 
 class TestPayloads:
@@ -92,22 +105,6 @@ class TestAnalyze:
 class TestEngineIntegration:
     """End-to-end through ScanEngine — the inherited scan() must actually
     drive analyze() against each injection point and surface a finding."""
-
-    @pytest.fixture(autouse=True)
-    def _grant_sqli_union_feature(self):
-        # SQLiUnionCheck needs "scanner_sqli_union", which the default dev
-        # license (["scanner_pro"]) does not carry — without this the engine
-        # filters the check out via is_available() and the test would test
-        # the license gate, not the check. Save/restore the global cache so
-        # suite order doesn't leak state into other tests.
-        import pentool.core.license as lic_mod
-
-        saved = lic_mod._session_license
-        lic_mod._session_license = lic_mod.LicenseInfo(
-            valid=True, plan="pro", features=["scanner_pro", "scanner_sqli_union"]
-        )
-        yield
-        lic_mod._session_license = saved
 
     @pytest.mark.asyncio
     async def test_engine_detects_sqli_union(self):

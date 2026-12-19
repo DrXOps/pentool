@@ -87,6 +87,19 @@ def module_id_hint(screen: Any) -> str:
     return str(getattr(screen, "id", "") or type(screen).__name__)
 
 
+def _with_alpha(color: str, alpha: float) -> str:
+    """`#rrggbb` → `rgba(r,g,b,alpha)`; returns *color* unchanged if unparseable."""
+    c = color.strip()
+    if c.startswith("#") and len(c) == 7:
+        try:
+            r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+        except ValueError:
+            logger.debug("with_alpha: unparseable theme colour %r", color)
+            return color
+        return f"rgba({r},{g},{b},{alpha:.2f})"
+    return color
+
+
 # Nicer checkbox glyph applied project-wide — Checkbox is a subclass of
 # ToggleButton, whose BUTTON_LEFT/INNER/RIGHT class attributes control the
 # rendered glyph. Overriding them here (once, at import time) changes every
@@ -304,6 +317,30 @@ class PentoolApp(
         #: inside a handler can repeat on every message pump iteration; the
         #: report must leave once per process, not once per loop tick.
         self._fatal_crash_reported: bool = False
+
+    def get_css_variables(self) -> dict[str, str]:
+        """Translucent theme surfaces when `ui_opacity` < 1 (Settings → Interface)."""
+        variables = super().get_css_variables()
+        try:
+            from pentool.core.config import get_config
+
+            opacity = float(getattr(get_config(), "ui_opacity", 0.85))
+        except Exception:
+            # An unreadable config means the default look, not a crash on startup.
+            logger.debug("get_css_variables: ui_opacity not read, using default", exc_info=True)
+            opacity = 0.85
+        opacity = min(1.0, max(0.5, opacity))
+        if opacity < 0.999:
+            variables = dict(variables)
+            for key in ("background", "surface", "panel", "boost"):
+                raw = variables.get(key)
+                if isinstance(raw, str):
+                    variables[key] = _with_alpha(raw, opacity)
+        return variables
+
+    def apply_ui_opacity(self) -> None:
+        """Re-render CSS after ui_opacity changed (Settings → Interface)."""
+        self.refresh_css(animate=False)
 
     def spider_crawl_started(self) -> None:
         """Call when any crawl begins — keeps ActivityIndicator's Spider
@@ -2967,6 +3004,10 @@ class PentoolApp(
                 # The user has just saved a theme and expects it to be applied;
                 # otherwise Textual's refusal of the theme name goes unnoticed.
                 logger.debug("config: theme %r not applied: %s", fields.get("theme"), exc)
+        # Opacity is a CSS-variable input, not a theme: re-run the stylesheet
+        # variable pass so the translucent surfaces take effect immediately.
+        if "ui_opacity" in fields:
+            self.apply_ui_opacity()
         # Restart the auto-save timer if the relevant fields have changed.
         # Use call_after_refresh so the current message-dispatch cycle finishes
         # before we touch the timer (avoids a race where stop() is called on a

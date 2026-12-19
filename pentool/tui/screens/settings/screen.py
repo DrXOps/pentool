@@ -85,6 +85,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     _MODES = [("Advanced", "advanced"), ("Basic", "basic")]
     # Panel icon set: font coverage differs (see ContentPanel.ICON_SETS)
     _PANEL_ICONS = [("Unicode", "unicode"), ("ASCII", "ascii"), ("Emoji", "emoji")]
+    # Surface opacity: label is the percentage the user reads, value is the
+    # config float (`ui_opacity`, clamped 0.5–1.0 by Config.load).
+    _OPACITIES = [(f"{p}%", f"{p / 100:.2f}") for p in range(50, 105, 5)]
 
     def compose(self) -> ComposeResult:
         from pentool.core.config import get_config
@@ -104,6 +107,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     with Horizontal(classes="row"):
                         yield Static("UI Mode:", classes="row-label")
                         yield OptionCycler(self._MODES, initial="advanced", id="set-ui-mode")
+                    with Horizontal(classes="row"):
+                        yield Static("Opacity:", classes="row-label")
+                        yield OptionCycler(self._OPACITIES, initial="0.85", id="set-ui-opacity")
                     yield from render_rows(INTERFACE.fields, settings_cfg)
                     yield ToolbarButton("Save", "settings-save")
 
@@ -465,6 +471,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                 if val == icons_val:
                     icons_cycler.set_value(val)
                     break
+            # Opacity: the config float (0.85) is the cycler's value, the label is "85%".
+            opacity_val = f"{float(getattr(cfg, 'ui_opacity', 0.85)):.2f}"
+            self.query_one("#set-ui-opacity", OptionCycler).set_value(opacity_val)
         except Exception:
             # The cycler stays on the first theme in the list while the saved theme
             # is a different one; without this log it looks like the setting reset itself.
@@ -697,7 +706,18 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
 
         # The pane's own collectable fields (tooltips, icon set) go through the shared save
         # path; theme/UI mode were applied above (the theme is persisted by `_apply_theme`).
-        self._save_settings(collect_changes(self, INTERFACE), "Interface settings applied")
+        changes = collect_changes(self, INTERFACE)
+        # Opacity is not a FieldSpec (it is a cycler whose value is a float string);
+        # read it here so the save still carries it. The live app redraws through
+        # ConfigChanged → PentoolApp.on_config_changed → apply_ui_opacity().
+        try:
+            val: float | None = float(self.query_one("#set-ui-opacity", OptionCycler).value)
+        except Exception:
+            logger.warning("settings: opacity not read on save", exc_info=True)
+            val = None
+        if val is not None:
+            changes["ui_opacity"] = val
+        self._save_settings(changes, "Interface settings applied")
 
     def _apply_ui_mode(self, mode: UIMode) -> None:
         """Show/hide tabs depending on the complexity mode."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -84,6 +85,9 @@ class Config:
     # differs between terminals, so the set is chosen in Settings → Interface.
     tooltips_enabled: bool = True
     panel_icons: str = "unicode"
+    # Panel transparency for the translucent UI: 1.0 = opaque, 0.5 = half-transparent.
+    # Config.load() clamps it to this range and falls back to the default on junk.
+    ui_opacity: float = 0.85
     # Resize handle thickness in cells — the same for both orientations,
     # otherwise the vertical and horizontal ones look different.
     resize_handle_thickness: int = 1
@@ -225,6 +229,13 @@ class Config:
         # Normalize proxy backend — tolerate junk/legacy values in config.yaml
         if cfg.proxy_engine not in ("daemon", "memory"):
             cfg.proxy_engine = "daemon"
+        # Normalize UI opacity — 0.5…1.0, junk (not a finite number) falls back to the default.
+        # A bad value here must not break the load: clamp it instead.
+        opacity = cfg.ui_opacity
+        if isinstance(opacity, bool) or not isinstance(opacity, (int, float)) or not math.isfinite(opacity):
+            cfg.ui_opacity = 0.85
+        else:
+            cfg.ui_opacity = min(1.0, max(0.5, float(opacity)))
         # Remove non-existent paths from recent_projects on load
         before = len(cfg.recent_projects)
         cfg.recent_projects = [p for p in cfg.recent_projects if os.path.exists(p)]
