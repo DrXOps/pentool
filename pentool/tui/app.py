@@ -1985,7 +1985,30 @@ class PentoolApp(
         It used to call `activate()`, which also *shows* the screen — that is why
         at startup the Target module appeared on top of the Dashboard (T-031).
         Switching modules is `_switch_to()`'s job, not this helper's.
+
+        The same licence gate as `_switch_to()` runs here: the mount paths that
+        never reach `_switch_to()` (Send to Scanner, open_recon, background
+        pre-fill) would otherwise open a paid screen for a free user. On a
+        refusal this returns None and logs — the callers already tell the user
+        (their "unavailable" toast, or `_switch_to`'s own notice), so no second
+        toast is raised from here.
         """
+        feature = module_catalog.license_feature(module_id)
+        if feature:
+            try:
+                from pentool.core.license import get_session_license
+
+                licence = get_session_license()
+                allowed = bool(licence.valid and licence.has_feature(feature))
+            except Exception:
+                # Fail closed: an unverifiable licence must not become a free pass.
+                logger.warning(
+                    "ensure_module_screen: license check failed for %r, access denied", module_id, exc_info=True
+                )
+                return None
+            if not allowed:
+                logger.warning("ensure_module_screen: %r needs %r, access denied", module_id, feature)
+                return None
         screen = self.module_screen(module_id, expect)
         if screen is not None:
             return screen
