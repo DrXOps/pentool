@@ -26,6 +26,8 @@ class CollabMixin:
     collab_last_seq: int = 0
     #: events received from other members (kept for the UI / tests)
     collab_events: list[dict[str, Any]] | None = None
+    #: active poll timer when a room is joined, None otherwise
+    _collab_timer: Any = None
 
     def _collab_client(self):  # type: ignore[no-untyped-def]
         from pentool.core.config import get_config
@@ -60,9 +62,20 @@ class CollabMixin:
                 self.collab_last_seq = seq
 
     def _collab_set_state(self, state: str) -> None:
+        from pentool.tui.mixins.safe_query import safe_query_one
+        from pentool.tui.widgets.statusbar import StatusBar
+
         self.collab_state = state
-        bar = self.query_one("#statusbar")  # type: ignore[attr-defined]
-        bar.collab = state
+        bar = safe_query_one(self, "#statusbar", StatusBar, context="collab: statusbar")
+        if bar is not None:
+            bar.collab = state
+
+    def _collab_stop_polling(self) -> None:
+        """Cancel the active poll timer, if any, so only one runs at a time."""
+        timer = self._collab_timer
+        if timer is not None:
+            timer.stop()
+        self._collab_timer = None
 
     def collab_create_room(self, name: str = "") -> bool:
         """Create a room for the current project; returns True on success."""
@@ -77,6 +90,11 @@ class CollabMixin:
             self.notify(f"Collaborator: {exc.code}", severity="error", timeout=6)  # type: ignore[attr-defined]
             self._collab_set_state("error")
             return False
+        except (OSError, ValueError) as exc:
+            log.warning("collab: transport error: %s", type(exc).__name__)
+            self.notify("Collaborator: connection error", severity="warning", timeout=4)  # type: ignore[attr-defined]
+            self._collab_set_state("error")
+            return False
         room = str(data.get("room_id") or "")
         if not room:
             self._collab_set_state("error")
@@ -85,7 +103,8 @@ class CollabMixin:
         self.collab_last_seq = 0
         self.collab_events = []
         self._collab_set_state("online")
-        self.set_interval(POLL_INTERVAL_SECONDS, self.collab_poll_once)
+        self._collab_stop_polling()
+        self._collab_timer = self.set_interval(POLL_INTERVAL_SECONDS, self.collab_poll_once)
         return True
 
     def collab_join(self, token: str) -> bool:
@@ -101,6 +120,11 @@ class CollabMixin:
             self.notify(f"Collaborator: {exc.code}", severity="error", timeout=6)  # type: ignore[attr-defined]
             self._collab_set_state("error")
             return False
+        except (OSError, ValueError) as exc:
+            log.warning("collab: transport error: %s", type(exc).__name__)
+            self.notify("Collaborator: connection error", severity="warning", timeout=4)  # type: ignore[attr-defined]
+            self._collab_set_state("error")
+            return False
         room = str(data.get("room_id") or "")
         if not room:
             self._collab_set_state("error")
@@ -109,7 +133,8 @@ class CollabMixin:
         self.collab_last_seq = 0
         self.collab_events = []
         self._collab_set_state("online")
-        self.set_interval(POLL_INTERVAL_SECONDS, self.collab_poll_once)
+        self._collab_stop_polling()
+        self._collab_timer = self.set_interval(POLL_INTERVAL_SECONDS, self.collab_poll_once)
         return True
 
     def collab_publish(self, event_type: str, payload: dict[str, Any]) -> None:
@@ -121,8 +146,11 @@ class CollabMixin:
         try:
             self._collab_client().post_event(self.collab_room_id, event_type, payload)
         except CollabError as exc:
-            log.warning("collab: publish failed: %s", exc)
+            log.warning("collab: publish failed: HTTP %s %s", exc.status, exc.code)
             self.notify(f"Collaborator: {exc.code}", severity="warning", timeout=4)  # type: ignore[attr-defined]
+        except (OSError, ValueError) as exc:
+            log.warning("collab: transport error: %s", type(exc).__name__)
+            self.notify("Collaborator: connection error", severity="warning", timeout=4)  # type: ignore[attr-defined]
 
     def collab_poll_once(self) -> None:
         """Fetch events since last_seq and apply them; never raises."""
@@ -133,10 +161,19 @@ class CollabMixin:
         try:
             data = self._collab_client().fetch_events(self.collab_room_id, since=self.collab_last_seq)
         except CollabError as exc:
-            log.warning("collab: poll failed: %s", exc)
+            log.warning("collab: poll failed: HTTP %s %s", exc.status, exc.code)
             self._collab_set_state("error")
             return
-        events = data.get("events") or []
+        except (OSError, ValueError) as exc:
+            log.warning("collab: transport error: %s", type(exc).__name__)
+            self.notify("Collaborator: connection error", severity="warning", timeout=4)  # type: ignore[attr-defined]
+            self._collab_set_state("error")
+            return
+        data = data if isinstance(data, dict) else {}
+        events = data.get("events")
         if isinstance(events, list) and events:
-            self._collab_apply_events([e for e in events if isinstance(e, dict)])
+            try:
+                self._collab_apply_events([e for e in events if isinstance(e, dict)])
+            except (KeyError, TypeError, ValueError):
+                log.warning("collab: bad event payload")
         self._collab_set_state("online")
