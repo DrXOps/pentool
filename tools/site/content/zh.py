@@ -1,4 +1,4 @@
-"""Chinese content — mirrors ru.py key for key."""
+"""Chinese content: mirrors ru.py key for key."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ FOOTER = {
 
 PAGES = {
     "index": {
-        "title": "Pentool — 终端里的 Web 渗透测试",
+        "title": "Pentool: 终端里的 Web 渗透测试",
         "description": (
             "Pentool 是终端里的 Web 渗透测试工具：代理、请求重放、Intruder、漏洞扫描、侦察和报告。核心开源。"
         ),
@@ -90,7 +90,7 @@ PAGES = {
                 {"label": "购买 PRO", "href": "@pricing", "style": "primary"},
                 {"label": "免费下载", "href": "#install", "style": "ghost"},
             ],
-            "note": "测试版：核心稳定，较新的模块仍在变化 — ",
+            "note": "测试版：核心稳定，较新的模块仍在变化, ",
             "note_link": "哪些可用，哪些还不稳定",
             "meta": ["Linux · macOS · Windows (WSL)", "Python 3.10+", "核心采用 AGPL-3.0"],
         },
@@ -118,7 +118,7 @@ PAGES = {
                                 "title": "通过 SSH 使用",
                                 "text": (
                                     "终端、tmux、没有图形界面的服务器。键盘和鼠标、深色和浅色"
-                                    "主题——客户端不需要额外配置。"
+                                    "主题：客户端不需要额外配置。"
                                 ),
                             },
                             {
@@ -252,7 +252,7 @@ PAGES = {
                             {
                                 "title": "什么不会外发",
                                 "text": (
-                                    "请求、响应和发现都留在项目里。Pentool 没有云端服务商——流量根本没有地方可发。"
+                                    "请求、响应和发现都留在项目里。Pentool 没有云端服务商：流量根本没有地方可发。"
                                 ),
                             },
                             {
@@ -275,7 +275,7 @@ PAGES = {
                 "eyebrow": "自动化",
                 "title": "在流水线里扫描",
                 "lead": (
-                    "同一个扫描器可以不带界面运行——用 <code>--headless</code> 标志。"
+                    "同一个扫描器可以不带界面运行：用 <code>--headless</code> 标志。"
                     "适用于 GitHub Actions、GitLab CI 和任何 shell。"
                 ),
                 "blocks": [
@@ -286,7 +286,7 @@ PAGES = {
                             {"k": "cmd", "text": "$ pentool --url https://example.com --headless \\"},
                             {"k": "cmd", "text": "    --check xss,sqli --threads 20 --delay 0.2 \\"},
                             {"k": "cmd", "text": "    --format html --output report.html"},
-                            {"k": "dim", "text": "# 退出码：0 — 成功，1 — 扫描失败，2 — 参数错误"},
+                            {"k": "dim", "text": "# 退出码：0, 成功，1, 扫描失败，2, 参数错误"},
                         ],
                         "copy": (
                             "还有其他标志：<code>--crawl --depth</code>、<code>--ai</code>、"
@@ -354,7 +354,7 @@ PAGES = {
         ],
     },
     "pricing": {
-        "title": "Pentool — 价格与 PRO 许可证",
+        "title": "Pentool: 价格与 PRO 许可证",
         "description": (
             "Pentool 免费核心与 PRO 许可证：漏洞扫描器、侦察、本地 AI 和报告。一个密钥，机器数量由你选择。"
         ),
@@ -400,7 +400,7 @@ PAGES = {
                                 "slots_picker": True,
                                 "features": [
                                     {"ok": True, "text": "免费版的全部功能"},
-                                    {"ok": True, "text": "<strong>扫描器：21 项检查</strong> —— 主动和被动"},
+                                    {"ok": True, "text": "<strong>扫描器：21 项检查</strong> -- 主动和被动"},
                                     {
                                         "ok": True,
                                         "text": "<strong>侦察：</strong> 子域名、端点、CDN 背后的真实 IP",
@@ -437,13 +437,13 @@ PAGES = {
                             ["代理：拦截、历史、WebSocket", "✓", "✓"],
                             ["Repeater：标签页、重放、对比", "✓", "✓"],
                             ["Intruder：Sniper、Battering Ram、Pitchfork、Cluster Bomb", "✓", "✓"],
-                            ["Intruder：最多 200 个线程并带自适应限速", "—", "✓"],
+                            ["Intruder：最多 200 个线程并带自适应限速", "无", "✓"],
                             ["Utils：Decoder、Comparer、Sequencer", "✓", "✓"],
                             ["Spider、Target、scope、Match &amp; Replace", "✓", "✓"],
-                            ["漏洞扫描器：21 项检查，主动和被动", "—", "✓"],
-                            ["侦察：子域名、端点、真实 IP、模糊测试", "—", "✓"],
-                            ["本地 AI：生成 payload、WAF 绕过、发现分析", "—", "✓"],
-                            ["报告与导出：HTML、JSON、CSV、HackerOne、Bugcrowd、DefectDojo", "—", "✓"],
+                            ["漏洞扫描器：21 项检查，主动和被动", "无", "✓"],
+                            ["侦察：子域名、端点、真实 IP、模糊测试", "无", "✓"],
+                            ["本地 AI：生成 payload、WAF 绕过、发现分析", "无", "✓"],
+                            ["报告与导出：HTML、JSON、CSV、HackerOne、Bugcrowd、DefectDojo", "无", "✓"],
                             ["在 CI/CD 中无界面扫描", "✓", "✓"],
                         ],
                     },
@@ -454,7 +454,7 @@ PAGES = {
                 "eyebrow": "付款",
                 "title": "购买流程",
                 "lead": (
-                    "你选择机器数量并留下 e-mail。随后会打开 Coinso 的支付页面——加密货币，不用银行卡，也不用银行转账。"
+                    "你选择机器数量并留下 e-mail。随后会打开 Coinso 的支付页面：加密货币，不用银行卡，也不用银行转账。"
                 ),
                 "blocks": [
                     {
@@ -483,7 +483,7 @@ PAGES = {
                         "text": (
                             "半小时内还没收到密钥？请写信到 "
                             '<a href="mailto:support@pentool.pro">support@pentool.pro</a>，注明订单号'
-                            "和 e-mail——我们会手动发放密钥。"
+                            "和 e-mail：我们会手动发放密钥。"
                         ),
                     },
                 ],
@@ -500,7 +500,7 @@ PAGES = {
                             "<strong>迁移。</strong> 在旧机器上反激活密钥，或请支持迁移绑定。",
                             "<strong>离线。</strong> 密钥在启动时校验并缓存。没有网络时 PRO 最多可用 7 天，之后会要求联网。",
                             "<strong>到期。</strong> PRO 模块不再打开，免费部分照常工作。密钥和槽位都会保留，以便续费。",
-                            "<strong>命令行。</strong> 同样的操作在 CLI 里也有：<code>pentool license activate KEY</code>、<code>pentool license status</code>、<code>pentool license trial</code> —— 适合服务器和 CI。",
+                            "<strong>命令行。</strong> 同样的操作在 CLI 里也有：<code>pentool license activate KEY</code>、<code>pentool license status</code>、<code>pentool license trial</code> -- 适合服务器和 CI。",
                         ],
                     },
                 ],
@@ -515,7 +515,7 @@ PAGES = {
                         "items": [
                             {
                                 "q": "免费版需要注册吗？",
-                                "a": "不需要。<code>uv tool install pentool</code>——然后就开始工作。没有邮箱、没有账号、没有有效期。",
+                                "a": "不需要。<code>uv tool install pentool</code>：然后就开始工作。没有邮箱、没有账号、没有有效期。",
                             },
                             {
                                 "q": "PRO 密钥解锁什么？",
@@ -531,7 +531,7 @@ PAGES = {
                             },
                             {
                                 "q": "一年到期后会发生什么？",
-                                "a": "PRO 模块关闭，其余部分继续工作。密钥和槽位都保留——续费即恢复访问。",
+                                "a": "PRO 模块关闭，其余部分继续工作。密钥和槽位都保留：续费即恢复访问。",
                             },
                             {
                                 "q": "Pentool 会把数据发送到服务器吗？",
@@ -544,7 +544,7 @@ PAGES = {
                             {
                                 "q": "怎么退款？",
                                 "a": (
-                                    "购买后 14 天内——请用购买时的 e-mail 和密钥写信到 "
+                                    "购买后 14 天内：请用购买时的 e-mail 和密钥写信到 "
                                     '<a href="mailto:support@pentool.pro">support@pentool.pro</a>。'
                                     "密钥会被停用，槽位会被释放。"
                                 ),
@@ -560,7 +560,7 @@ PAGES = {
         ],
     },
     "beta": {
-        "title": "Pentool — 测试版：哪些功能稳定",
+        "title": "Pentool: 测试版：哪些功能稳定",
         "description": (
             "Pentool 仍在快速变化中发布：核心稳定，较新的 PRO 模块在版本之间会变化。本页说明哪些是稳定的，以及如何反馈问题。"
         ),
@@ -614,7 +614,7 @@ PAGES = {
         ],
     },
     "privacy": {
-        "title": "Pentool — 隐私政策",
+        "title": "Pentool: 隐私政策",
         "description": (
             "Pentool 会把什么发送到服务器、什么留在你的机器上：许可证校验、安装遥测、崩溃报告、本地 AI 和密钥购买。"
         ),
@@ -666,19 +666,19 @@ PAGES = {
                                 "许可证校验",
                                 "带 PRO 密钥启动时，之后从缓存读取",
                                 "密钥字符串、机器标识符的哈希、应用版本",
-                                "使用 PRO 期间——不能",
+                                "使用 PRO 期间：不能",
                             ],
                             [
                                 "安装 ping",
                                 "每次安装一次",
-                                "随机的安装标识符、操作系统和版本——不含流量和个人数据",
+                                "随机的安装标识符、操作系统和版本：不含流量和个人数据",
                                 "可以，在设置里",
                             ],
                             [
                                 "崩溃报告",
                                 "仅在异常结束时",
                                 "traceback、错误类型、版本、操作系统与架构、来源（tui 或 cli）",
-                                "可以——<code>send_crash_reports: false</code>",
+                                "可以：<code>send_crash_reports: false</code>",
                             ],
                         ],
                     },
@@ -731,9 +731,9 @@ PAGES = {
                     {
                         "t": "list",
                         "items": [
-                            "<strong>e-mail</strong> —— 密钥发到这里，它同时作为许可证名称用于支持和续费；",
-                            "<strong>槽位数、金额和付款日期</strong> —— 用于账务和续费；",
-                            "<strong>支付数据</strong> —— 由服务商 Coinso 和支付网络处理；我们看不到钱包私钥和银行卡数据。",
+                            "<strong>e-mail</strong> -- 密钥发到这里，它同时作为许可证名称用于支持和续费；",
+                            "<strong>槽位数、金额和付款日期</strong> -- 用于账务和续费；",
+                            "<strong>支付数据</strong> -- 由服务商 Coinso 和支付网络处理；我们看不到钱包私钥和银行卡数据。",
                         ],
                     },
                     {
@@ -749,7 +749,7 @@ PAGES = {
                     {
                         "t": "p",
                         "text": (
-                            "每次激活都会在许可证服务上保存密钥和机器标识符的哈希——"
+                            "每次激活都会在许可证服务上保存密钥和机器标识符的哈希："
                             "用于统计已占用的槽位并支持许可证迁移。"
                             "机器标识符是系统标识符的哈希，不用于识别个人。"
                         ),
@@ -793,7 +793,7 @@ PAGES = {
                         "text": (
                             "视你所在的司法辖区而定（GDPR、152-FZ 等），你可以要求访问自己的"
                             "数据、更正、删除或导出它们，反对处理，并向监管机构申诉。请写信到 "
-                            '<a href="mailto:support@pentool.pro">support@pentool.pro</a>——'
+                            '<a href="mailto:support@pentool.pro">support@pentool.pro</a>：'
                             "我们会在 30 天内答复。"
                         ),
                     }
@@ -806,9 +806,9 @@ PAGES = {
                     {
                         "t": "list",
                         "items": [
-                            "崩溃报告 —— 最多 12 个月；",
-                            "购买和许可证记录 —— 许可证有效期加上税法要求的期限；",
-                            "安装计数 —— 只有聚合数值，没有按用户的记录。",
+                            "崩溃报告 -- 最多 12 个月；",
+                            "购买和许可证记录 -- 许可证有效期加上税法要求的期限；",
+                            "安装计数 -- 只有聚合数值，没有按用户的记录。",
                         ],
                     }
                 ],
@@ -848,7 +848,7 @@ PAGES = {
         ],
     },
     "terms": {
-        "title": "Pentool — 用户协议",
+        "title": "Pentool: 用户协议",
         "description": ("使用 Pentool 与购买 PRO 许可证的条款：允许做什么、密钥如何工作、加密货币付款、退款与责任。"),
         "intro": {
             "title": "用户协议",
@@ -863,7 +863,7 @@ PAGES = {
                         "t": "note",
                         "text": (
                             "Pentool 的免费核心按 GNU Affero General "
-                            "Public License v3.0 发布——其条款位于 "
+                            "Public License v3.0 发布：其条款位于 "
                             '<a href="@link:license">LICENSE</a> 文件，适用于代码的开源部分。'
                             "本协议涉及的是付费功能、密钥和购买。"
                         ),
@@ -892,7 +892,7 @@ PAGES = {
                         "t": "p",
                         "text": (
                             "PRO 密钥授予非独占的使用权：在随密钥一起购买的那些机器"
-                            "（“槽位”）上，于已付费的期限内使用付费功能——默认一年。"
+                            "（“槽位”）上，于已付费的期限内使用付费功能：默认一年。"
                         ),
                     },
                     {
@@ -981,7 +981,7 @@ PAGES = {
                         "text": (
                             "PRO 功能在启动时通过许可证服务校验密钥。外发的只有密钥和"
                             "机器标识符的哈希；结果会被缓存，因此可以短时间离线工作。"
-                            "崩溃报告是可选的，可以关闭——详情见"
+                            "崩溃报告是可选的，可以关闭：详情见"
                             '<a href="@privacy">隐私政策</a>。'
                         ),
                     }
@@ -1080,7 +1080,7 @@ PAGES = {
         ],
     },
     "success": {
-        "title": "Pentool — 已收到付款",
+        "title": "Pentool: 已收到付款",
         "description": "付款成功：PRO 密钥会发送到填写的 e-mail。",
         "intro": {
             "title": "已收到付款",
@@ -1103,7 +1103,7 @@ PAGES = {
                             },
                             {
                                 "title": "如果没收到邮件",
-                                "text": "写信到 support@pentool.pro，注明订单号和付款用的 e-mail——我们会手动发放密钥。",
+                                "text": "写信到 support@pentool.pro，注明订单号和付款用的 e-mail：我们会手动发放密钥。",
                             },
                         ],
                     },
@@ -1119,13 +1119,13 @@ PAGES = {
         ],
     },
     "fail": {
-        "title": "Pentool — 付款未完成",
+        "title": "Pentool: 付款未完成",
         "description": "支付未成功：没有扣款，也没有发放密钥。",
         "intro": {
             "title": "付款未完成",
             "lead": (
                 "没有扣款，也没有发放密钥：账单已过期，或者付款在完成前被取消。"
-                "可以重新开始——槽位数量和付款方式在价格页选择。"
+                "可以重新开始：槽位数量和付款方式在价格页选择。"
             ),
         },
         "sections": [
@@ -1135,7 +1135,7 @@ PAGES = {
                     {
                         "t": "p",
                         "text": (
-                            "如果银行仍显示有扣款，通常是金额的临时冻结——它会自动解除。"
+                            "如果银行仍显示有扣款，通常是金额的临时冻结：它会自动解除。"
                             "如果一直存在，请写信到 "
                             '<a href="mailto:support@pentool.pro">support@pentool.pro</a>，注明'
                             "支付编号和日期。"

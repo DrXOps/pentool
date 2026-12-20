@@ -69,7 +69,7 @@ def build() -> int:
     """Render every page of every language plus the legacy redirects."""
     problems = check_parity()
     if problems:
-        print("build: content parity failed — the pages would differ between languages:", file=sys.stderr)
+        print("build: content parity failed: the pages would differ between languages:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
@@ -96,11 +96,11 @@ def build() -> int:
             print(f"  removed {target.relative_to(ROOT).as_posix()}")
 
     labels = {
-        "pricing.ru.html": ("Страница переехала — Pentool PRO", "Перейти к ценам", "ru"),
-        "privacy.ru.html": ("Страница переехала — Pentool", "Перейти к политике", "ru"),
-        "terms.ru.html": ("Страница переехала — Pentool", "Перейти к соглашению", "ru"),
+        "pricing.ru.html": ("Страница переехала: Pentool PRO", "Перейти к ценам", "ru"),
+        "privacy.ru.html": ("Страница переехала: Pentool", "Перейти к политике", "ru"),
+        "terms.ru.html": ("Страница переехала: Pentool", "Перейти к соглашению", "ru"),
         "upgrade.html": ("Pentool PRO lives on the pricing page", "Continue to pricing", "en"),
-        "pricing/index.html": ("Pentool — pricing", "Continue to pricing", "en"),
+        "pricing/index.html": ("Pentool: pricing", "Continue to pricing", "en"),
     }
     for path, target in config.LEGACY_REDIRECTS.items():
         title, label, lang = labels[path]

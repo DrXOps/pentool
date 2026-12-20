@@ -2,13 +2,13 @@
 
 Two rules keep the site consistent:
 
-* one page shell (``layout``) for every page — head, navigation, footer, language
-  switcher — so a change of chrome happens in one place;
+* one page shell (``layout``) for every page: head, navigation, footer, language
+  switcher, so a change of chrome happens in one place;
 * pages are assembled from a small set of *blocks* (``BLOCKS`` below). Content
   modules describe blocks as data, never as raw page HTML, so the markup cannot
   drift between pages or between languages.
 
-Content strings may contain inline HTML (``<strong>``, ``<code>``, ``<a>``) —
+Content strings may contain inline HTML (``<strong>``, ``<code>``, ``<a>``):
 they are written by the project, not by visitors, and therefore are not escaped.
 Everything else (URLs, attributes) goes through ``esc``.
 """
@@ -34,7 +34,7 @@ def page_path(page: str, lang: str) -> str:
     """Site-absolute path of a page, e.g. ``/ru/pricing.html``.
 
     The home page of a language is a directory: ``/`` for the default language and
-    ``/ru/`` for the others — both are served by GitHub Pages without a redirect.
+    ``/ru/`` for the others: both are served by GitHub Pages without a redirect.
     """
     prefix = config.page_prefix(lang)
     if page == "index":
@@ -185,7 +185,7 @@ def _render_plans(block: dict[str, Any], lang: str) -> str:
         badge = f'<div class="plan-badge">{esc(plan["badge"])}</div>' if plan.get("badge") else ""
         features = "".join(
             f'<li class="plan-feature{" is-off" if not item["ok"] else ""}">'
-            f'<span class="mark" aria-hidden="true">{"✓" if item["ok"] else "—"}</span>'
+            f'<span class="mark" aria-hidden="true">{"✓" if item["ok"] else "·"}</span>'
             f"<span>{item['text']}</span></li>"
             for item in plan["features"]
         )
