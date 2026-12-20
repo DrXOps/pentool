@@ -429,7 +429,7 @@ PAGES = {
                                     {"ok": True, "text": "Local AI: payloads, WAF bypass, finding analysis"},
                                     {"ok": True, "text": "Reports in HTML, JSON, CSV plus a bulk Bug Bounty report"},
                                     {"ok": True, "text": "Exports for HackerOne, Bugcrowd, DefectDojo"},
-                                    {"ok": True, "text": "Intruder Turbo: connection pool and up to 200 threads"},
+                                    {"ok": True, "text": "Intruder: up to 200 threads with the adaptive limiter"},
                                     {"ok": True, "text": "Priority e-mail support"},
                                 ],
                                 "cta": {"label": "Buy PRO", "action": "buy", "style": "primary"},
@@ -460,7 +460,7 @@ PAGES = {
                             ["Proxy: interception, history, WebSocket", "✓", "✓"],
                             ["Repeater: tabs, replay, comparison", "✓", "✓"],
                             ["Intruder: Sniper, Battering Ram, Pitchfork, Cluster Bomb", "✓", "✓"],
-                            ["Intruder Turbo: connection pool, up to 200 threads", "—", "✓"],
+                            ["Intruder: up to 200 threads with the adaptive limiter", "—", "✓"],
                             ["Utils: Decoder, Comparer, Sequencer", "✓", "✓"],
                             ["Spider, Target, scope, Match &amp; Replace", "✓", "✓"],
                             ["Vulnerability scanner: 21 checks, active and passive", "—", "✓"],
@@ -543,7 +543,7 @@ PAGES = {
                             },
                             {
                                 "q": "What does a PRO key unlock?",
-                                "a": "The vulnerability scanner, reconnaissance, the local AI, reports with exports and Intruder Turbo. The table above is the complete list.",
+                                "a": "The vulnerability scanner, reconnaissance, the local AI, reports with exports and the Intruder adaptive limiter. The table above is the complete list.",
                             },
                             {
                                 "q": "Can I try PRO before buying?",

@@ -408,7 +408,7 @@ PAGES = {
                                     {"ok": True, "text": "本地 AI：payload、WAF 绕过、发现分析"},
                                     {"ok": True, "text": "HTML、JSON、CSV 报告 + Bug Bounty 模板汇总报告"},
                                     {"ok": True, "text": "导出到 HackerOne、Bugcrowd、DefectDojo"},
-                                    {"ok": True, "text": "Intruder Turbo：连接池，最多 200 个线程"},
+                                    {"ok": True, "text": "Intruder：最多 200 个线程并带自适应限速"},
                                     {"ok": True, "text": "优先邮件支持"},
                                 ],
                                 "cta": {"label": "购买 PRO", "action": "buy", "style": "primary"},
@@ -437,7 +437,7 @@ PAGES = {
                             ["代理：拦截、历史、WebSocket", "✓", "✓"],
                             ["Repeater：标签页、重放、对比", "✓", "✓"],
                             ["Intruder：Sniper、Battering Ram、Pitchfork、Cluster Bomb", "✓", "✓"],
-                            ["Intruder Turbo：连接池，最多 200 个线程", "—", "✓"],
+                            ["Intruder：最多 200 个线程并带自适应限速", "—", "✓"],
                             ["Utils：Decoder、Comparer、Sequencer", "✓", "✓"],
                             ["Spider、Target、scope、Match &amp; Replace", "✓", "✓"],
                             ["漏洞扫描器：21 项检查，主动和被动", "—", "✓"],
@@ -519,7 +519,7 @@ PAGES = {
                             },
                             {
                                 "q": "PRO 密钥解锁什么？",
-                                "a": "漏洞扫描器、侦察、本地 AI、带导出的报告，以及 Intruder 的 Turbo 模式。上面的表格是完整清单。",
+                                "a": "漏洞扫描器、侦察、本地 AI、带导出的报告，以及 Intruder 的自适应限速。上面的表格是完整清单。",
                             },
                             {
                                 "q": "购买前可以先看看 PRO 吗？",

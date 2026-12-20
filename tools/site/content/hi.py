@@ -425,7 +425,7 @@ PAGES = {
                                     {"ok": True, "text": "लोकल AI: payload, WAF-bypass, फ़ाइंडिंग्स का विश्लेषण"},
                                     {"ok": True, "text": "HTML, JSON, CSV रिपोर्ट + Bug Bounty टेम्पलेट में सारांश"},
                                     {"ok": True, "text": "HackerOne, Bugcrowd, DefectDojo में एक्सपोर्ट"},
-                                    {"ok": True, "text": "Intruder Turbo: कनेक्शन पूल और 200 थ्रेड तक"},
+                                    {"ok": True, "text": "Intruder: 200 थ्रेड तक और अनुकूली लिमिट"},
                                     {"ok": True, "text": "ईमेल सपोर्ट प्राथमिकता पर"},
                                 ],
                                 "cta": {"label": "PRO खरीदें", "action": "buy", "style": "primary"},
@@ -454,7 +454,7 @@ PAGES = {
                             ["प्रॉक्सी: इंटरसेप्शन, हिस्ट्री, WebSocket", "✓", "✓"],
                             ["Repeater: टैब, रीप्ले, तुलना", "✓", "✓"],
                             ["Intruder: Sniper, Battering Ram, Pitchfork, Cluster Bomb", "✓", "✓"],
-                            ["Intruder Turbo: कनेक्शन पूल, 200 थ्रेड तक", "—", "✓"],
+                            ["Intruder: 200 थ्रेड तक और अनुकूली लिमिट", "—", "✓"],
                             ["Utils: Decoder, Comparer, Sequencer", "✓", "✓"],
                             ["Spider, Target, scope, Match &amp; Replace", "✓", "✓"],
                             ["वल्नरेबिलिटी स्कैनर: 21 चेक, एक्टिव और पैसिव", "—", "✓"],
@@ -537,7 +537,7 @@ PAGES = {
                             },
                             {
                                 "q": "PRO की क्या खोलती है?",
-                                "a": "वल्नरेबिलिटी स्कैनर, रेकॉन, लोकल AI, एक्सपोर्ट के साथ रिपोर्ट और इंट्रूडर का Turbo मोड। ऊपर की टेबल पूरी सूची है।",
+                                "a": "वल्नरेबिलिटी स्कैनर, रेकॉन, लोकल AI, एक्सपोर्ट के साथ रिपोर्ट और Intruder का अनुकूली लिमिट। ऊपर की टेबल पूरी सूची है।",
                             },
                             {
                                 "q": "खरीदने से पहले PRO देख सकते हैं?",
