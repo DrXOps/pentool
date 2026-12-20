@@ -55,6 +55,7 @@ class Config:
     request_timeout: int = 15  # seconds
     connect_timeout: int = 10  # seconds
     collaborator_url: str = ""  # Burp Collaborator / interactsh URL
+    oast_enabled: bool = False  # enable path-based OAST interaction polling
     max_redirects: int = 10
     verify_ssl: bool = False  # verify SSL certificates in scanner
     # ── Scanner request marking ─────────────────────────────────────────────────
@@ -228,6 +229,12 @@ class Config:
                 if hasattr(cfg, key) and not key.startswith("_"):
                     setattr(cfg, key, value)
         cfg._source_path = target
+        # Normalize oast_enabled — tolerate "true"/"1"/"yes" strings in config.yaml
+        _oast = cfg.oast_enabled
+        if isinstance(_oast, str):
+            cfg.oast_enabled = _oast.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            cfg.oast_enabled = bool(_oast)
         # Normalize proxy backend — tolerate junk/legacy values in config.yaml
         if cfg.proxy_engine not in ("daemon", "memory"):
             cfg.proxy_engine = "daemon"

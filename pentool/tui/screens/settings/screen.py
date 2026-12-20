@@ -146,6 +146,16 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     # but are composed by the Interface pane.
                     yield from render_rows(NETWORK.fields[:5], settings_cfg)
                     yield from render_rows(NETWORK.fields[5:6], settings_cfg)
+                    # The OAST collaborator switch sits next to the manual URL override
+                    # it replaces; the issued capture URL is read-only and shown on the
+                    # Collab tab, not typed here.
+                    yield from render_rows(NETWORK.fields[11:12], settings_cfg)
+                    yield Static(
+                        "When enabled, Pentool issues a capture URL for your licence and\n"
+                        "the Scanner uses it in SSRF/RCE payloads. The URL and the\n"
+                        "interactions table are on the Collab tab (L).",
+                        classes="settings-hint",
+                    )
                     yield Static("─" * 40, classes="license-sep")
                     yield from render_rows(NETWORK.fields[6:9], settings_cfg)
                     yield Static("─" * 40, classes="license-sep")

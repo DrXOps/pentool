@@ -86,7 +86,6 @@ _GLOBAL_ENTRIES = [
     # that reveals the global list is discoverable from the module list.
     _e("f2", "hints_toggle_scope", "Hints: Global/Module", show=True, priority=True),
     _e("f3", "cycle_terminal_opacity", "Window opacity", show=False, priority=True),
-    _e("f4", "open_collab", "Collaborator", show=False, priority=True),
     *_MODULE_ENTRIES,
 ]
 
@@ -150,6 +149,11 @@ _TARGET_ENTRIES = [
     _e("m", "context_menu", "Context Menu", show=True, priority=True),
 ]
 
+_COLLAB_ENTRIES = [
+    # The interactions table polls every 10 s on its own; this is "right now".
+    _e("r", "refresh", "Refresh", show=True, priority=True),
+]
+
 _DASHBOARD_ENTRIES = [
     _e("r", "refresh_dash", "Refresh", show=True, priority=True),
 ]
@@ -180,6 +184,7 @@ REPEATER_BINDINGS: list[Binding] = _entries_to_bindings(_REPEATER_ENTRIES)
 INTRUDER_BINDINGS: list[Binding] = _entries_to_bindings(_INTRUDER_ENTRIES)
 SCANNER_BINDINGS: list[Binding] = _entries_to_bindings(_SCANNER_ENTRIES)
 TARGET_BINDINGS: list[Binding] = _entries_to_bindings(_TARGET_ENTRIES)
+COLLAB_BINDINGS: list[Binding] = _entries_to_bindings(_COLLAB_ENTRIES)
 DASHBOARD_BINDINGS: list[Binding] = _entries_to_bindings(_DASHBOARD_ENTRIES)
 DECODER_BINDINGS: list[Binding] = _entries_to_bindings(_DECODER_ENTRIES)
 COMPARER_BINDINGS: list[Binding] = _entries_to_bindings(_COMPARER_ENTRIES)
@@ -192,6 +197,7 @@ registry.register("repeater", _REPEATER_ENTRIES)
 registry.register("intruder", _INTRUDER_ENTRIES)
 registry.register("scanner", _SCANNER_ENTRIES)
 registry.register("target", _TARGET_ENTRIES)
+registry.register("collab", _COLLAB_ENTRIES)
 registry.register("dashboard", _DASHBOARD_ENTRIES)
 registry.register("decoder", _DECODER_ENTRIES)
 registry.register("comparer", _COMPARER_ENTRIES)

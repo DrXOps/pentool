@@ -318,6 +318,16 @@ NETWORK = SectionSpec(
             label="Use payload prefix",
             widget_label="Prepend the prefix to the injected payload",
         ),
+        # The one switch of the OAST collaborator (design §5): on → the app shows the
+        # capture URL and the scanner uses it in SSRF/RCE payloads. The URL itself is
+        # read-only and lives on the Collab tab, not in this pane.
+        FieldSpec(
+            "oast_enabled",
+            "set-oast-enabled",
+            "bool",
+            label="OAST collaborator",
+            widget_label="Use the Pentool OAST collaborator",
+        ),
         # The per-host request limit is a project-scoped setting (stored in
         # `project_settings`, see services/host_limit.py), not a config.yaml key:
         # its two widgets are composed by hand in the Network pane, like the
