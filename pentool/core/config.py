@@ -88,6 +88,8 @@ class Config:
     # Panel transparency for the translucent UI: 1.0 = opaque, 0.5 = half-transparent.
     # Config.load() clamps it to this range and falls back to the default on junk.
     ui_opacity: float = 0.85
+    terminal_opacity: float = 1.0  # terminal WINDOW transparency (1.0 = opaque)
+    terminal_opacity_autostart: bool = True
     # Resize handle thickness in cells — the same for both orientations,
     # otherwise the vertical and horizontal ones look different.
     resize_handle_thickness: int = 1
@@ -236,6 +238,12 @@ class Config:
             cfg.ui_opacity = 0.85
         else:
             cfg.ui_opacity = min(1.0, max(0.5, float(opacity)))
+        # Normalize terminal window opacity — 0.3…1.0, junk (not a finite number) falls back to 1.0.
+        _top = cfg.terminal_opacity
+        if isinstance(_top, bool) or not isinstance(_top, (int, float)) or not math.isfinite(_top):
+            cfg.terminal_opacity = 1.0
+        else:
+            cfg.terminal_opacity = min(1.0, max(0.3, float(_top)))
         # Remove non-existent paths from recent_projects on load
         before = len(cfg.recent_projects)
         cfg.recent_projects = [p for p in cfg.recent_projects if os.path.exists(p)]

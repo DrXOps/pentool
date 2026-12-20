@@ -85,6 +85,7 @@ _GLOBAL_ENTRIES = [
     # keys (the switch is also clickable). Shown in the global list so the key
     # that reveals the global list is discoverable from the module list.
     _e("f2", "hints_toggle_scope", "Hints: Global/Module", show=True, priority=True),
+    _e("f3", "cycle_terminal_opacity", "Window opacity", show=False, priority=True),
     *_MODULE_ENTRIES,
 ]
 

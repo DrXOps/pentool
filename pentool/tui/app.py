@@ -64,6 +64,7 @@ from pentool.tui.mixins.notifications import NotificationsMixin
 from pentool.tui.mixins.notify import NotifyMixin
 from pentool.tui.mixins.project_autosave import ProjectAutoSaveMixin
 from pentool.tui.mixins.proxy_runtime import ProxyRuntimeMixin
+from pentool.tui.mixins.terminal_opacity_mixin import TerminalOpacityMixin
 from pentool.tui.screen_lifecycle import SCREEN_ID_PREFIX, LazyScreenManager, ScreenNotMounted
 from pentool.tui.screen_registry import get_screen_class
 from pentool.tui.screens import DashboardScreen
@@ -176,6 +177,7 @@ def _release_pyarrow_thread() -> None:
 
 
 class PentoolApp(
+    TerminalOpacityMixin,
     NotificationsMixin,
     ProxyRuntimeMixin,
     ProxyEventHandlersMixin,
@@ -734,6 +736,8 @@ class PentoolApp(
         warning = get_terminal_warning()
         if warning:
             self.notify(warning, severity="warning", timeout=6)
+
+        self.apply_terminal_opacity_on_start()
 
         # Handle SIGTERM — graceful shutdown on kill/systemd stop (10.2)
         self._setup_signal_handlers()
@@ -3064,6 +3068,10 @@ class PentoolApp(
         # variable pass so the translucent surfaces take effect immediately.
         if "ui_opacity" in fields:
             self.apply_ui_opacity()
+        if "terminal_opacity" in fields:
+            from pentool.utils import terminal_opacity
+
+            terminal_opacity.apply_on_start()
         # Restart the auto-save timer if the relevant fields have changed.
         # Use call_after_refresh so the current message-dispatch cycle finishes
         # before we touch the timer (avoids a race where stop() is called on a

@@ -88,6 +88,10 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     # Surface opacity: label is the percentage the user reads, value is the
     # config float (`ui_opacity`, clamped 0.5–1.0 by Config.load).
     _OPACITIES = [(f"{p}%", f"{p / 100:.2f}") for p in range(50, 105, 5)]
+    # Terminal WINDOW transparency (terminal_opacity, clamped 0.3-1.0). Separate from
+    # the surface blend above: this one asks the terminal emulator to make its window
+    # translucent and says so when the terminal has no such API.
+    _TERMINAL_OPACITIES = [(f"{p}%", f"{p / 100:.2f}") for p in range(40, 105, 10)]
 
     def compose(self) -> ComposeResult:
         from pentool.core.config import get_config
@@ -110,6 +114,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     with Horizontal(classes="row"):
                         yield Static("Opacity:", classes="row-label")
                         yield OptionCycler(self._OPACITIES, initial="0.85", id="set-ui-opacity")
+                    with Horizontal(classes="row"):
+                        yield Static("Window transparency:", classes="row-label")
+                        yield OptionCycler(self._TERMINAL_OPACITIES, initial="1.00", id="set-terminal-opacity")
                     yield from render_rows(INTERFACE.fields, settings_cfg)
                     yield ToolbarButton("Save", "settings-save")
 
@@ -474,6 +481,7 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
             # Opacity: the config float (0.85) is the cycler's value, the label is "85%".
             opacity_val = f"{float(getattr(cfg, 'ui_opacity', 0.85)):.2f}"
             self.query_one("#set-ui-opacity", OptionCycler).set_value(opacity_val)
+            self.query_one("#set-terminal-opacity", OptionCycler).set_value(f"{float(getattr(cfg, 'terminal_opacity', 1.0)):.2f}")
         except Exception:
             # The cycler stays on the first theme in the list while the saved theme
             # is a different one; without this log it looks like the setting reset itself.
@@ -717,6 +725,13 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
             val = None
         if val is not None:
             changes["ui_opacity"] = val
+        try:
+            tval: float | None = float(self.query_one("#set-terminal-opacity", OptionCycler).value)
+        except Exception:
+            logger.warning("settings: terminal opacity not read on save", exc_info=True)
+            tval = None
+        if tval is not None:
+            changes["terminal_opacity"] = tval
         self._save_settings(changes, "Interface settings applied")
 
     def _apply_ui_mode(self, mode: UIMode) -> None:
