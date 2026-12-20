@@ -14,7 +14,7 @@ from pentool.mcp.tools import TOOLS, call_tool
 
 logger = logging.getLogger(__name__)
 
-SERVER_INFO = {"name": "pentool", "version": "0.6.2"}
+SERVER_INFO = {"name": "pentool", "version": "0.6.3"}
 MODERN_PROTOCOL = "2026-07-28"
 LEGACY_PROTOCOL = "2024-11-05"
 MAX_TEXT = 8000

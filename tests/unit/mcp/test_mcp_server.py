@@ -35,7 +35,7 @@ def test_server_discover():
     result = resp["result"]
     assert result["resultType"] == "complete"
     assert result["protocolVersion"] == "2026-07-28"
-    assert result["serverInfo"] == {"name": "pentool", "version": "0.6.2"}
+    assert result["serverInfo"] == {"name": "pentool", "version": "0.6.3"}
     assert result["capabilities"] == {"tools": {}}
 
 
