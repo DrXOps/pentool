@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,14 @@ APPLIED = "applied"
 UNSUPPORTED = "unsupported"
 NOT_ENABLED = "not_enabled"
 ERROR = "error"
+CONFIGURED = "configured"
+
+#: Kitty reads its config only at startup: these two lines enable remote control
+#: and runtime background opacity. Pentool appends them once to the user's kitty.conf.
+KITTY_REMOTE_LINES = (
+    "allow_remote_control socket-only",
+    "dynamic_background_opacity yes",
+)
 
 _cached: "TerminalInfo | None" = None
 
@@ -152,10 +161,56 @@ def set_window_opacity(value: float) -> OpacityResult:
     return OpacityResult(status, info.kind, False, info.reason)
 
 
-def apply_on_start(value: float = 1.0, autostart: bool = True) -> OpacityResult:
+def kitty_conf_path() -> Path:
+    """Path to the user's kitty.conf: $XDG_CONFIG_HOME/kitty/kitty.conf or ~/.config/kitty/kitty.conf."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "kitty" / "kitty.conf"
+
+
+def ensure_kitty_remote_control(conf_path: Path | None = None) -> bool:
+    """Add the two kitty.conf lines that enable runtime transparency. Never raises.
+
+    Appends `allow_remote_control socket-only` and `dynamic_background_opacity yes`
+    only when the exact line is absent, so existing settings are never touched.
+    A one-time backup `kitty.conf.pentool.bak` is written before the first change.
+    Kitty reads its config at startup, so the change applies on the next kitty launch.
+
+    Returns True when the file was changed, False when it was already fine or on OSError.
+    """
+    target = Path(conf_path) if conf_path is not None else kitty_conf_path()
+    try:
+        existing = target.read_text(encoding="utf-8") if target.exists() else ""
+        present = {line.strip() for line in existing.splitlines()}
+        missing = [line for line in KITTY_REMOTE_LINES if line not in present]
+        if not missing:
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        backup = target.with_name(target.name + ".pentool.bak")
+        if target.exists() and not backup.exists():
+            backup.write_text(existing, encoding="utf-8")
+        prefix = existing
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        addition = "".join(line + "\n" for line in missing)
+        target.write_text(prefix + addition, encoding="utf-8")
+        logger.info(
+            "terminal_opacity: added %s to %s — restart kitty to apply",
+            ", ".join(missing),
+            target,
+        )
+        return True
+    except OSError as exc:
+        logger.debug("terminal_opacity: could not update %s: %s", target, exc)
+        return False
+
+
+def apply_on_start(value: float = 1.0, autostart: bool = True, kitty_conf_path: Path | None = None) -> OpacityResult:
     """Apply the saved terminal_opacity at startup when autostart is on. Never raises.
 
     The caller passes the config values in: `utils` must not import `core` (layer rule).
+    On kitty without remote control, the required kitty.conf lines are added automatically
+    and the result is `configured` (takes effect on the next kitty start).
     """
     try:
         opacity = float(value)
@@ -165,4 +220,13 @@ def apply_on_start(value: float = 1.0, autostart: bool = True) -> OpacityResult:
         return OpacityResult(ERROR, detect_terminal().kind, False, "")
     if not enabled or opacity >= 0.999:
         return OpacityResult(APPLIED, detect_terminal().kind, False, "")
+    info = detect_terminal()
+    if info.kind == "kitty" and not info.remote_enabled:
+        if ensure_kitty_remote_control(kitty_conf_path):
+            return OpacityResult(
+                CONFIGURED,
+                "kitty",
+                False,
+                "Kitty transparency enabled in kitty.conf — restart kitty to apply.",
+            )
     return set_window_opacity(opacity)

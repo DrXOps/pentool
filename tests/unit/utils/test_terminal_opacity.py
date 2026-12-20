@@ -142,3 +142,123 @@ def test_apply_on_start_applies_saved_value(monkeypatch: pytest.MonkeyPatch) -> 
     result = to.apply_on_start(0.8, True)
     assert result.applied is True
     assert len(calls) == 1
+
+
+def _no_remote_kitty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """kitty without remote control: no KITTY_LISTEN_ON."""
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("KITTY_WINDOW_ID", "1")
+    to.detect_terminal(force=True)
+
+
+def test_ensure_kitty_remote_control_creates_missing_file(tmp_path) -> None:
+    conf = tmp_path / "kitty" / "kitty.conf"
+    assert to.ensure_kitty_remote_control(conf) is True
+    assert conf.exists()
+    text = conf.read_text(encoding="utf-8")
+    assert "allow_remote_control socket-only" in text
+    assert "dynamic_background_opacity yes" in text
+
+
+def test_ensure_kitty_remote_control_is_idempotent(tmp_path) -> None:
+    conf = tmp_path / "kitty" / "kitty.conf"
+    assert to.ensure_kitty_remote_control(conf) is True
+    first = conf.read_text(encoding="utf-8")
+    assert to.ensure_kitty_remote_control(conf) is False
+    assert conf.read_text(encoding="utf-8") == first
+
+
+def test_ensure_kitty_remote_control_keeps_existing_settings(tmp_path) -> None:
+    conf = tmp_path / "kitty.conf"
+    conf.write_text("font_size 12\nbackground_opacity 0.8\n", encoding="utf-8")
+    assert to.ensure_kitty_remote_control(conf) is True
+    text = conf.read_text(encoding="utf-8")
+    assert "font_size 12" in text
+    assert "background_opacity 0.8" in text
+    assert "allow_remote_control socket-only" in text
+    assert "dynamic_background_opacity yes" in text
+    assert text.startswith("font_size 12\nbackground_opacity 0.8\n")
+
+
+def test_ensure_kitty_remote_control_appends_only_missing_line(tmp_path) -> None:
+    conf = tmp_path / "kitty.conf"
+    conf.write_text("allow_remote_control socket-only\n", encoding="utf-8")
+    assert to.ensure_kitty_remote_control(conf) is True
+    text = conf.read_text(encoding="utf-8")
+    assert text.count("allow_remote_control socket-only") == 1
+    assert "dynamic_background_opacity yes" in text
+
+
+def test_ensure_kitty_remote_control_creates_backup(tmp_path) -> None:
+    conf = tmp_path / "kitty.conf"
+    original = "font_size 12\n"
+    conf.write_text(original, encoding="utf-8")
+    assert to.ensure_kitty_remote_control(conf) is True
+    backup = tmp_path / "kitty.conf.pentool.bak"
+    assert backup.exists()
+    assert backup.read_text(encoding="utf-8") == original
+
+
+def test_ensure_kitty_remote_control_never_raises_on_oserror(tmp_path, monkeypatch) -> None:
+    conf = tmp_path / "kitty.conf"
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(to.Path, "write_text", boom)
+    assert to.ensure_kitty_remote_control(conf) is False
+
+
+def test_apply_on_start_kitty_without_remote_configures_and_skips_kitten(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    _no_remote_kitty(monkeypatch)
+    conf = tmp_path / "kitty.conf"
+
+    def fail(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
+        raise AssertionError("kitten must not be called when enabling kitty.conf")
+
+    monkeypatch.setattr(to, "_run", fail)
+    result = to.apply_on_start(0.9, True, kitty_conf_path=conf)
+    assert result.status == "configured"
+    assert result.terminal == "kitty"
+    assert result.applied is False
+    assert result.message == "Kitty transparency enabled in kitty.conf — restart kitty to apply."
+    assert conf.exists()
+
+
+def test_apply_on_start_kitty_already_configured_is_idempotent(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    _no_remote_kitty(monkeypatch)
+    conf = tmp_path / "kitty.conf"
+    conf.write_text("allow_remote_control socket-only\ndynamic_background_opacity yes\n", encoding="utf-8")
+    before = conf.read_text(encoding="utf-8")
+
+    def fail(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
+        raise AssertionError("kitten must not be called when remote control is still off")
+
+    monkeypatch.setattr(to, "_run", fail)
+    result = to.apply_on_start(0.9, True, kitty_conf_path=conf)
+    assert result.status == "not_enabled"
+    assert conf.read_text(encoding="utf-8") == before
+
+
+def test_apply_on_start_kitty_with_remote_applies(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    _kitty_env(monkeypatch)
+    conf = tmp_path / "kitty.conf"
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 0, "", ""
+
+    monkeypatch.setattr(to, "_run", fake_run)
+    result = to.apply_on_start(0.9, True, kitty_conf_path=conf)
+    assert result.status == "applied"
+    assert result.applied is True
+    assert len(calls) == 1
+    assert not conf.exists()
+
+
+def test_kitty_conf_path_respects_xdg(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert to.kitty_conf_path() == tmp_path / "kitty" / "kitty.conf"

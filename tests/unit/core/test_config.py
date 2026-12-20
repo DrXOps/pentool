@@ -92,7 +92,7 @@ class TestConfigTerminalOpacity:
 
     def test_default(self) -> None:
         cfg = Config()
-        assert cfg.terminal_opacity == 1.0
+        assert cfg.terminal_opacity == 0.9
         assert cfg.terminal_opacity_autostart is True
 
     def test_round_trip(self, tmp_path: Path) -> None:
@@ -103,7 +103,7 @@ class TestConfigTerminalOpacity:
     def test_load_missing_uses_default(self, tmp_path: Path) -> None:
         path = tmp_path / "config.yaml"
         path.write_text("proxy_port: 8080\n", encoding="utf-8")
-        assert Config.load(path).terminal_opacity == 1.0
+        assert Config.load(path).terminal_opacity == 0.9
 
     @pytest.mark.parametrize("raw", ["abc", None, [], {}, True, float("nan")])
     def test_load_invalid_falls_back_to_default(self, tmp_path: Path, raw) -> None:
@@ -111,7 +111,7 @@ class TestConfigTerminalOpacity:
 
         path = tmp_path / "config.yaml"
         path.write_text(yaml.dump({"terminal_opacity": raw}), encoding="utf-8")
-        assert Config.load(path).terminal_opacity == 1.0
+        assert Config.load(path).terminal_opacity == 0.9
 
     @pytest.mark.parametrize(("raw", "expected"), [(0.1, 0.3), (-3, 0.3), (2.0, 1.0), (99, 1.0)])
     def test_load_out_of_range_is_clamped(self, tmp_path: Path, raw, expected) -> None:
