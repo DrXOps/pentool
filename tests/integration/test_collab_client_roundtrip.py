@@ -32,7 +32,7 @@ RAW_PAYLOAD: dict[str, Any] = {
     "method": "POST", "host": "example.com", "path": "/api/login?token=1",
     "status": 200, "size": 512, "duration_ms": 12, "source": "proxy",
     "cookie": "session=abc", "authorization": "Bearer nope", "x-api-key": "leak",
-    "password": "hunter2", "request_body": "password=hunter2", "unknown": "dropped",
+    "password": "hunter2", "request_body": "password=hunter2", "unknown": "dropped",  # pragma: allowlist secret
 }
 
 
