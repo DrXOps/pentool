@@ -152,17 +152,17 @@ def set_window_opacity(value: float) -> OpacityResult:
     return OpacityResult(status, info.kind, False, info.reason)
 
 
-def apply_on_start() -> OpacityResult:
-    """Apply the saved terminal_opacity at startup when autostart is on. Never raises."""
-    try:
-        from pentool.core.config import get_config
+def apply_on_start(value: float = 1.0, autostart: bool = True) -> OpacityResult:
+    """Apply the saved terminal_opacity at startup when autostart is on. Never raises.
 
-        cfg = get_config()
-        value = float(getattr(cfg, "terminal_opacity", 1.0))
-        autostart = bool(getattr(cfg, "terminal_opacity_autostart", True))
-    except (ImportError, OSError, ValueError, TypeError) as exc:
-        logger.debug("terminal_opacity: config not readable: %s", exc)
+    The caller passes the config values in: `utils` must not import `core` (layer rule).
+    """
+    try:
+        opacity = float(value)
+        enabled = bool(autostart)
+    except (TypeError, ValueError) as exc:
+        logger.debug("terminal_opacity: bad value %r: %s", value, exc)
         return OpacityResult(ERROR, detect_terminal().kind, False, "")
-    if not autostart or value >= 0.999:
+    if not enabled or opacity >= 0.999:
         return OpacityResult(APPLIED, detect_terminal().kind, False, "")
-    return set_window_opacity(value)
+    return set_window_opacity(opacity)

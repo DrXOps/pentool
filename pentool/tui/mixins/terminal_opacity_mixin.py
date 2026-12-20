@@ -50,9 +50,13 @@ class TerminalOpacityMixin:
 
     def apply_terminal_opacity_on_start(self) -> None:
         """Apply the saved terminal_opacity at startup; log the outcome."""
+        from pentool.core.config import get_config
         from pentool.utils import terminal_opacity
 
-        result = terminal_opacity.apply_on_start()
+        cfg = get_config()
+        value = float(getattr(cfg, "terminal_opacity", 1.0))
+        autostart = bool(getattr(cfg, "terminal_opacity_autostart", True))
+        result = terminal_opacity.apply_on_start(value, autostart)
         if result.applied:
             log.info("terminal_opacity: applied on %s", result.terminal)
             return

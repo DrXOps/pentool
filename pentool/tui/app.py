@@ -3071,9 +3071,7 @@ class PentoolApp(
         if "ui_opacity" in fields:
             self.apply_ui_opacity()
         if "terminal_opacity" in fields:
-            from pentool.utils import terminal_opacity
-
-            terminal_opacity.apply_on_start()
+            self.apply_terminal_opacity_on_start()
         # Restart the auto-save timer if the relevant fields have changed.
         # Use call_after_refresh so the current message-dispatch cycle finishes
         # before we touch the timer (avoids a race where stop() is called on a

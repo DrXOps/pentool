@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from pentool.utils import terminal_opacity as to
@@ -124,20 +122,16 @@ def test_set_window_opacity_clamps(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_apply_on_start_noop_at_full_opacity(monkeypatch: pytest.MonkeyPatch) -> None:
     _kitty_env(monkeypatch)
-    cfg = SimpleNamespace(terminal_opacity=1.0, terminal_opacity_autostart=True)
-    monkeypatch.setattr("pentool.core.config.get_config", lambda: cfg)
 
     def fail(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
         raise AssertionError("kitten must not be called at full opacity")
 
     monkeypatch.setattr(to, "_run", fail)
-    assert to.apply_on_start().applied is False
+    assert to.apply_on_start(1.0, True).applied is False
 
 
 def test_apply_on_start_applies_saved_value(monkeypatch: pytest.MonkeyPatch) -> None:
     _kitty_env(monkeypatch)
-    cfg = SimpleNamespace(terminal_opacity=0.8, terminal_opacity_autostart=True)
-    monkeypatch.setattr("pentool.core.config.get_config", lambda: cfg)
     calls: list[list[str]] = []
 
     def fake_run(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
@@ -145,6 +139,6 @@ def test_apply_on_start_applies_saved_value(monkeypatch: pytest.MonkeyPatch) -> 
         return 0, "", ""
 
     monkeypatch.setattr(to, "_run", fake_run)
-    result = to.apply_on_start()
+    result = to.apply_on_start(0.8, True)
     assert result.applied is True
     assert len(calls) == 1
