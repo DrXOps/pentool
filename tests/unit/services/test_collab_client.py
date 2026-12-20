@@ -80,7 +80,8 @@ def test_mask_payload_for_share_masks_secret_like_keys():
             "pattern": "*.example.com",
             "host": "example.com",
         }
-    assert mask_payload_for_share("presence", {"state": "online", "extra": 1}) == {"state": "online"}
+    # Canonical presence vocabulary (server: join | leave | heartbeat).
+    assert mask_payload_for_share("presence", {"state": "join", "extra": 1}) == {"state": "join"}
 
 
 def test_event_id_for_is_stable_and_distinct():
