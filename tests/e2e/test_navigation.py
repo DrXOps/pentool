@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import pytest
-from pentool.tui.screens.scanner.screen import ScannerScreen  # noqa: F401
 from textual.widgets import ContentSwitcher
 
 from pentool.tui.app import PentoolApp
+
+# Scanner is PRO: the core CI job has no `pro/` checkout (same guard as the other Scanner tests).
+try:
+    from pentool.tui.screens.scanner.screen import ScannerScreen  # noqa: F401
+except ModuleNotFoundError:  # pragma: no cover - core CI only
+    pytest.skip("PRO tree not checked out", allow_module_level=True)
 
 
 @pytest.mark.e2e
