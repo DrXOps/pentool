@@ -156,6 +156,10 @@ awesome-catalogs.md
 /develop/
 /wiki/
 
+# Agent instruction files (per-machine harness config, never part of the product)
+/AGENTS.md
+/CLAUDE.md
+
 # Test/agent scratch dirs
 .qa-tmp/
 .qatmp/
