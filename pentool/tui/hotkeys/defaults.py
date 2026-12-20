@@ -86,6 +86,7 @@ _GLOBAL_ENTRIES = [
     # that reveals the global list is discoverable from the module list.
     _e("f2", "hints_toggle_scope", "Hints: Global/Module", show=True, priority=True),
     _e("f3", "cycle_terminal_opacity", "Window opacity", show=False, priority=True),
+    _e("f4", "open_collab", "Collaborator", show=False, priority=True),
     *_MODULE_ENTRIES,
 ]
 

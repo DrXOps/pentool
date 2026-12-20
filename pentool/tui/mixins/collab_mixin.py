@@ -77,6 +77,24 @@ class CollabMixin:
             timer.stop()
         self._collab_timer = None
 
+    async def action_open_collab(self) -> None:
+        """Open the collaborator dialog: create a room or join by invite token."""
+        from pentool.tui.dialogs.collab_dialog import CollabDialog
+
+        await self.push_screen(CollabDialog(), self._on_collab_result)  # type: ignore[attr-defined]
+
+    def _on_collab_result(self, result: tuple[str, str] | None) -> None:
+        if not result:
+            return
+        action, token = result
+        if action == "create":
+            self.collab_create_room()
+        elif action == "join":
+            if token:
+                self.collab_join(token)
+            else:
+                self.notify("Enter an invite token to join", severity="warning", timeout=4)  # type: ignore[attr-defined]
+
     def collab_create_room(self, name: str = "") -> bool:
         """Create a room for the current project; returns True on success."""
         from pentool.services.collab.client import CollabError, collab_enabled
