@@ -262,3 +262,131 @@ def test_apply_on_start_kitty_with_remote_applies(monkeypatch: pytest.MonkeyPatc
 def test_kitty_conf_path_respects_xdg(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert to.kitty_conf_path() == tmp_path / "kitty" / "kitty.conf"
+
+
+class _FakeWinDll:
+    """Stand-in for a ctypes windll DLL: only the named functions exist."""
+
+    def __init__(self, name: str, functions: dict[str, object]) -> None:
+        self.name = name
+        self._functions = functions
+        self.accessed: list[str] = []
+
+    def __getattr__(self, attr: str) -> object:
+        self.accessed.append(attr)
+        if attr not in self._functions:
+            raise AttributeError(f"function '{attr}' not found")
+        return self._functions[attr]
+
+
+def _win32_console_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clean_env(monkeypatch)
+    monkeypatch.setattr(to.sys, "platform", "win32")
+    to.detect_terminal(force=True)
+
+
+def test_win32_zero_handle_errors_without_layered_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    layered: list[tuple[object, ...]] = []
+    kernel32 = _FakeWinDll("kernel32", {"GetConsoleWindow": lambda: 0})
+    user32 = _FakeWinDll(
+        "user32",
+        {
+            "GetWindowLongW": lambda *a: 0,
+            "SetWindowLongW": lambda *a: 1,
+            "SetLayeredWindowAttributes": lambda *a: layered.append(a) or 1,
+        },
+    )
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32, "user32": user32})(), raising=False)
+    result = to._set_win32(0.8)
+    assert result.status == "error"
+    assert result.applied is False
+    assert result.terminal == "windows_conhost"
+    assert "GetConsoleWindow" in result.message
+    assert "GetConsoleWindow" in kernel32.accessed
+    assert "GetConsoleWindow" not in user32.accessed
+    assert layered == []
+
+
+def test_win32_valid_handle_sets_layered_style_and_applies(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    calls: list[tuple[str, tuple[object, ...]]] = []
+    kernel32 = _FakeWinDll("kernel32", {"GetConsoleWindow": lambda: 0x1234})
+    user32 = _FakeWinDll(
+        "user32",
+        {
+            "GetWindowLongW": lambda hwnd, idx: calls.append(("GetWindowLongW", (hwnd, idx))) or 0x100,
+            "SetWindowLongW": lambda hwnd, idx, val: calls.append(("SetWindowLongW", (hwnd, idx, val))) or 1,
+            "SetLayeredWindowAttributes": lambda hwnd, key, alpha, flags: (
+                calls.append(("SetLayeredWindowAttributes", (hwnd, key, alpha, flags))) or 1
+            ),
+        },
+    )
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32, "user32": user32})(), raising=False)
+    result = to._set_win32(0.8)
+    assert result.status == "applied"
+    assert result.applied is True
+    assert result.terminal == "windows_conhost"
+    assert "GetConsoleWindow" in kernel32.accessed
+    assert "GetConsoleWindow" not in user32.accessed
+    assert calls == [
+        ("GetWindowLongW", (0x1234, -20)),
+        ("SetWindowLongW", (0x1234, -20, 0x100 | 0x80000)),
+        ("SetLayeredWindowAttributes", (0x1234, 0, int(0.8 * 255), 0x2)),
+    ]
+
+
+def test_win32_style_failure_reports_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    layered: list[tuple[object, ...]] = []
+    kernel32 = _FakeWinDll("kernel32", {"GetConsoleWindow": lambda: 0x1234})
+    user32 = _FakeWinDll(
+        "user32",
+        {
+            "GetWindowLongW": lambda hwnd, idx: 0,
+            "SetWindowLongW": lambda hwnd, idx, val: 0,
+            "SetLayeredWindowAttributes": lambda *a: layered.append(a) or 1,
+        },
+    )
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32, "user32": user32})(), raising=False)
+    result = to._set_win32(0.8)
+    assert result.status == "error"
+    assert result.applied is False
+    assert result.message != ""
+    assert layered == []
+
+
+def test_win32_missing_kernel32_export_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    kernel32 = _FakeWinDll("kernel32", {})
+    user32 = _FakeWinDll("user32", {})
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32, "user32": user32})(), raising=False)
+    result = to._set_win32(0.8)
+    assert result.status == "error"
+    assert result.applied is False
+    assert "GetConsoleWindow" in result.message
+
+
+def test_win32_console_dispatch_uses_kernel32(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    kernel32 = _FakeWinDll("kernel32", {"GetConsoleWindow": lambda: 0x1234})
+    user32 = _FakeWinDll(
+        "user32",
+        {
+            "GetWindowLongW": lambda hwnd, idx: 0,
+            "SetWindowLongW": lambda hwnd, idx, val: 1,
+            "SetLayeredWindowAttributes": lambda *a: 1,
+        },
+    )
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"kernel32": kernel32, "user32": user32})(), raising=False)
+    _win32_console_env(monkeypatch)
+    result = to.set_window_opacity(0.5)
+    assert result.status == "applied"
+    assert result.applied is True
+    assert result.terminal == "windows_conhost"
+    assert "GetConsoleWindow" not in user32.accessed

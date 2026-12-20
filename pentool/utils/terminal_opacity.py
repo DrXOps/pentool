@@ -119,14 +119,25 @@ def _run(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
         return 1, "", str(exc)
 
 
+#: Win32 constants for the layered-window path.
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x80000
+LWA_ALPHA = 0x2
+
+
 def _set_win32(value: float) -> OpacityResult:
     import ctypes
 
     try:
-        hwnd = ctypes.windll.user32.GetConsoleWindow()
+        # GetConsoleWindow lives in kernel32.dll; the layered-window calls live in user32.dll.
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
         if not hwnd:
             return OpacityResult(ERROR, "windows_conhost", False, "GetConsoleWindow returned no window")
-        ok = ctypes.windll.user32.SetLayeredWindowAttributes(hwnd, 0, int(value * 255), 0x2)
+        user32 = ctypes.windll.user32
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if not user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED):
+            return OpacityResult(ERROR, "windows_conhost", False, "SetWindowLongW(WS_EX_LAYERED) failed")
+        ok = user32.SetLayeredWindowAttributes(hwnd, 0, int(value * 255), LWA_ALPHA)
         if ok:
             return OpacityResult(APPLIED, "windows_conhost", True, "")
         return OpacityResult(ERROR, "windows_conhost", False, "SetLayeredWindowAttributes failed")
