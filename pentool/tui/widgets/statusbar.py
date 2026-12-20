@@ -36,6 +36,7 @@ class StatusBar(Widget):
     project_name: reactive[str] = reactive("no project")
     project_path: reactive[str] = reactive("")
     project_saved: reactive[bool] = reactive(True)
+    collab: reactive[str] = reactive("off")
     current_time: reactive[str] = reactive("")
 
     def __init__(
@@ -69,6 +70,7 @@ class StatusBar(Widget):
         with _Left():
             yield Static("", id="proxy-status", classes="status-proxy stopped")
             yield Static("", id="project-name", classes="status-project")
+            yield Static("", id="collab-status", classes="status-collab")
         with _Right():
             yield Static("", id="right-spacer", classes="right-spacer")
             yield ActivityIndicator(self.app, id="activity-indicator")
@@ -110,6 +112,17 @@ class StatusBar(Widget):
         widget = safe_query_one(self, "#project-name", Static, context="statusbar: project name")
         if widget is not None:
             widget.update(markup)
+
+    def watch_collab(self, state: str) -> None:
+        widget = safe_query_one(self, "#collab-status", Static, context="statusbar: collab")
+        if widget is None:
+            return
+        if state == "online":
+            widget.update("[green]● collab[/green]")
+        elif state == "error":
+            widget.update("[red]● collab[/red]")
+        else:
+            widget.update("")
 
     def _update_saved(self) -> None:
         widget = safe_query_one(self, "#saved-status", Static, context="statusbar: saved status")

@@ -65,6 +65,7 @@ from pentool.tui.mixins.notify import NotifyMixin
 from pentool.tui.mixins.project_autosave import ProjectAutoSaveMixin
 from pentool.tui.mixins.proxy_runtime import ProxyRuntimeMixin
 from pentool.tui.mixins.terminal_opacity_mixin import TerminalOpacityMixin
+from pentool.tui.mixins.collab_mixin import CollabMixin
 from pentool.tui.screen_lifecycle import SCREEN_ID_PREFIX, LazyScreenManager, ScreenNotMounted
 from pentool.tui.screen_registry import get_screen_class
 from pentool.tui.screens import DashboardScreen
@@ -178,6 +179,7 @@ def _release_pyarrow_thread() -> None:
 
 class PentoolApp(
     TerminalOpacityMixin,
+    CollabMixin,
     NotificationsMixin,
     ProxyRuntimeMixin,
     ProxyEventHandlersMixin,
