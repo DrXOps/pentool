@@ -136,8 +136,13 @@ def test_live_active_mode_license_and_scope_denies(live_env):
     audit_text = live_env["audit"].read_text(encoding="utf-8")
     records = [json.loads(ln) for ln in audit_text.splitlines() if ln.strip()]
     tools_logged = [r["tool"] for r in records]
-    assert tools_logged == ["proxy_status", "repeater_send"]
-    send_rec = records[1]
+    assert tools_logged == ["scan_start", "proxy_status", "repeater_send"]
+    by_tool = {r["tool"]: r for r in records}
+    scan_rec = by_tool["scan_start"]
+    assert scan_rec["ok"] is False and scan_rec["error"] == "license_required"
+    status_rec = by_tool["proxy_status"]
+    assert status_rec["ok"] is True
+    send_rec = by_tool["repeater_send"]
     assert send_rec["ok"] is False and send_rec["error"] == "scope_denied"
     assert send_rec["read_only"] is False and send_rec["unsafe_any_host"] is False
     # Masking: the audit line keeps the arguments but never the header values.

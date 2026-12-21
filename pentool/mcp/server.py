@@ -19,6 +19,7 @@ SERVER_INFO = {"name": "pentool", "version": "0.6.3"}
 MODERN_PROTOCOL = "2026-07-28"
 LEGACY_PROTOCOL = "2024-11-05"
 MAX_TEXT = 8000
+MAX_STRUCTURED = 100_000
 
 
 def _write(out: TextIO, payload: dict[str, Any]) -> None:
@@ -38,10 +39,9 @@ def _text_result(result: dict[str, Any]) -> dict[str, Any]:
     payload = json.dumps(result, default=str)
     if len(payload) <= MAX_TEXT:
         text = payload
-        structured = result
     else:
         text = payload[:MAX_TEXT]
-        structured = {"truncated": True, "text": text}
+    structured = result if len(payload) <= MAX_STRUCTURED else {"truncated": True, "preview": payload[:MAX_TEXT]}
     return {
         "content": [{"type": "text", "text": text}],
         "structuredContent": structured,

@@ -152,14 +152,26 @@ def test_legacy_descriptions_have_untrusted_sentence():
 # --- B9: structuredContent bound ------------------------------------------
 
 
-def test_text_result_truncates_structured_content():
-    huge = {"items": [{"text": "x" * 200} for _ in range(100)]}
+def test_text_result_keeps_structured_content_under_larger_bound():
+    medium = {"items": [{"text": "x" * 200} for _ in range(100)]}
+    payload = json.dumps(medium, default=str)
+    assert server.MAX_TEXT < len(payload) <= server.MAX_STRUCTURED
+    result = server._text_result(medium)
+    assert result["structuredContent"] == medium
+    assert result["structuredContent"]["items"]
+    assert len(result["content"][0]["text"]) <= server.MAX_TEXT
+
+
+def test_text_result_truncates_structured_content_over_bound():
+    huge = {"items": [{"text": "x" * 200} for _ in range(600)]}
+    payload = json.dumps(huge, default=str)
+    assert len(payload) > server.MAX_STRUCTURED
     result = server._text_result(huge)
     structured = result["structuredContent"]
     assert structured["truncated"] is True
     assert len(result["content"][0]["text"]) <= server.MAX_TEXT
-    assert len(structured["text"]) <= server.MAX_TEXT
-    assert set(structured) == {"truncated", "text"}
+    assert len(structured["preview"]) <= server.MAX_TEXT
+    assert set(structured) == {"truncated", "preview"}
 
 
 def test_text_result_keeps_small_result_unwrapped():
