@@ -66,7 +66,10 @@ def test_scope_merges_cfg(runtime_factory):
     assert rt.scope() == ["example.com"]
 
 
-def test_check_target(runtime_factory):
+def test_check_target(runtime_factory, monkeypatch):
+    from pentool.mcp import guard
+
+    monkeypatch.setattr(guard, "resolve_ips", lambda host, resolver=None: ["93.184.216.34"])
     unsafe = runtime_factory(RuntimeConfig(unsafe_any_host=True), cfg=FakeCfg())
     assert unsafe.check_target("t", "evil.test") is None
 
@@ -74,6 +77,16 @@ def test_check_target(runtime_factory):
     deny = scoped.check_target("t", "evil.test")
     assert deny is not None
     assert deny["error"] == "scope_denied"
+
+
+def test_check_target_unsafe_any_host_still_checks_ips(runtime_factory, monkeypatch):
+    from pentool.mcp import guard
+
+    monkeypatch.setattr(guard, "resolve_ips", lambda host, resolver=None: ["127.0.0.1"])
+    unsafe = runtime_factory(RuntimeConfig(unsafe_any_host=True), cfg=FakeCfg())
+    deny = unsafe.check_target("t", "evil.test")
+    assert deny is not None
+    assert deny["error"] == "target_ip_denied"
 
 
 def test_submit_job_lifecycle(runtime_factory):

@@ -91,7 +91,12 @@ def write_audit(
         path = audit_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         rotate_if_needed(path)
-        with open(path, "a", encoding="utf-8") as fh:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            logger.debug("mcp audit chmod failed: %s", exc)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
     except OSError as exc:
         print(f"[mcp-audit] write failed: {exc}", file=sys.stderr)

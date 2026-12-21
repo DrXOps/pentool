@@ -240,7 +240,7 @@ def mcp_group() -> None:
     "--unsafe-any-host",
     is_flag=True,
     default=False,
-    help="Skip the scope host check for active tools (logged and stamped into every audit line).",
+    help="skip the host scope check; private/loopback/metadata IPs stay denied",
 )
 @click.option(
     "--tool",

@@ -35,12 +35,16 @@ def _error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
 
 
 def _text_result(result: dict[str, Any]) -> dict[str, Any]:
-    text = json.dumps(result, default=str)
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT]
+    payload = json.dumps(result, default=str)
+    if len(payload) <= MAX_TEXT:
+        text = payload
+        structured = result
+    else:
+        text = payload[:MAX_TEXT]
+        structured = {"truncated": True, "text": text}
     return {
         "content": [{"type": "text", "text": text}],
-        "structuredContent": result,
+        "structuredContent": structured,
         "isError": False,
     }
 
@@ -89,7 +93,7 @@ def _handle(msg: dict[str, Any], rt: Runtime) -> dict[str, Any] | None:
         if not isinstance(name, str):
             return _result(msg_id, _tool_error("missing_tool_name")) if has_id else None
         result = call_tool(name, arguments, rt=rt)
-        if isinstance(result, dict) and "error" in result and "items" not in result:
+        if isinstance(result, dict) and "error" in result:
             return _result(msg_id, _tool_error(str(result["error"]))) if has_id else None
         return _result(msg_id, _text_result(result)) if has_id else None
 

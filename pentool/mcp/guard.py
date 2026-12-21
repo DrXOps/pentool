@@ -161,6 +161,20 @@ def host_allowed(host: str, scope: list[str]) -> bool:
     return False
 
 
+def exact_scope_match(host: str, scope: list[str]) -> bool:
+    """Whether *host* is an exact (non-wildcard) rule in *scope*."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    for rule in scope or []:
+        r = (rule or "").strip().lower()
+        if not r or r.startswith("*."):
+            continue
+        if r == h:
+            return True
+    return False
+
+
 def check_scope(
     tool: str,
     host: str,

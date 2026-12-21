@@ -107,10 +107,10 @@ def test_tools_call_without_db_reports_not_configured():
         }
     )
     result = resp["result"]
-    assert result["isError"] is False
-    assert result["structuredContent"]["items"] == []
-    assert result["structuredContent"]["total"] == 0
-    assert "content" in result and result["content"][0]["type"] == "text"
+    # A result carrying an "error" key is an MCP tool error even when it has items.
+    assert result["isError"] is True
+    assert result["content"][0]["type"] == "text"
+    assert "error" in result["content"][0]["text"] or "not_configured" in result["content"][0]["text"]
 
 
 def test_unknown_method_returns_minus_32601():

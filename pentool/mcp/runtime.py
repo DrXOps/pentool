@@ -163,7 +163,9 @@ class Runtime:
         deny = guard.check_scope(tool, host, self.scope(), self.unsafe_any_host)
         if deny:
             return deny
-        if self.unsafe_any_host or not host:
+        if not host:
+            return None
+        if guard.exact_scope_match(host, self.scope()):
             return None
         return guard.check_target_ips(host)
 
