@@ -35,7 +35,7 @@ def test_mask_value_nested_dict_and_list():
         "api_key": "***",
         "nested": {"password": "***", "values": ["?token=***", "plain"]},
     }
-    assert value["api_key"] == "secret"
+    assert value["api_key"] == "secret"  # pragma: allowlist secret
 
 
 def test_truncate():
