@@ -44,6 +44,94 @@ class TestConfigDefaults:
         assert cfg.proxy_host == "0.0.0.0"
 
 
+class TestConfigUiOpacity:
+    """ui_opacity — translucent UI panel transparency, clamped to 0.5…1.0."""
+
+    def test_default(self) -> None:
+        assert Config().ui_opacity == 0.85
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        Config(ui_opacity=0.6).save(path)
+        assert Config.load(path).ui_opacity == 0.6
+
+    def test_load_missing_uses_default(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("proxy_port: 8080\n", encoding="utf-8")
+        assert Config.load(path).ui_opacity == 0.85
+
+    @pytest.mark.parametrize("raw", ["abc", None, [], {}, True])
+    def test_load_invalid_falls_back_to_default(self, tmp_path: Path, raw) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"ui_opacity": raw}), encoding="utf-8")
+        assert Config.load(path).ui_opacity == 0.85
+
+    @pytest.mark.parametrize(("raw", "expected"), [(0.1, 0.5), (-3, 0.5), (1.5, 1.0), (99, 1.0)])
+    def test_load_out_of_range_is_clamped(self, tmp_path: Path, raw, expected) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"ui_opacity": raw}), encoding="utf-8")
+        assert Config.load(path).ui_opacity == expected
+
+    @pytest.mark.parametrize(("raw", "expected"), [(0.5, 0.5), (0.75, 0.75), (1.0, 1.0), (1, 1.0)])
+    def test_load_in_range_is_kept_as_float(self, tmp_path: Path, raw, expected) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"ui_opacity": raw}), encoding="utf-8")
+        loaded = Config.load(path).ui_opacity
+        assert loaded == expected
+        assert isinstance(loaded, float)
+
+
+class TestConfigTerminalOpacity:
+    """terminal_opacity — terminal window transparency, clamped to 0.3…1.0."""
+
+    def test_default(self) -> None:
+        cfg = Config()
+        assert cfg.terminal_opacity == 0.9
+        assert cfg.terminal_opacity_autostart is True
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        Config(terminal_opacity=0.5).save(path)
+        assert Config.load(path).terminal_opacity == 0.5
+
+    def test_load_missing_uses_default(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("proxy_port: 8080\n", encoding="utf-8")
+        assert Config.load(path).terminal_opacity == 0.9
+
+    @pytest.mark.parametrize("raw", ["abc", None, [], {}, True, float("nan")])
+    def test_load_invalid_falls_back_to_default(self, tmp_path: Path, raw) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"terminal_opacity": raw}), encoding="utf-8")
+        assert Config.load(path).terminal_opacity == 0.9
+
+    @pytest.mark.parametrize(("raw", "expected"), [(0.1, 0.3), (-3, 0.3), (2.0, 1.0), (99, 1.0)])
+    def test_load_out_of_range_is_clamped(self, tmp_path: Path, raw, expected) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"terminal_opacity": raw}), encoding="utf-8")
+        assert Config.load(path).terminal_opacity == expected
+
+    @pytest.mark.parametrize(("raw", "expected"), [(0.5, 0.5), (0.75, 0.75), (1.0, 1.0), (1, 1.0)])
+    def test_load_in_range_is_kept_as_float(self, tmp_path: Path, raw, expected) -> None:
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.dump({"terminal_opacity": raw}), encoding="utf-8")
+        loaded = Config.load(path).terminal_opacity
+        assert loaded == expected
+        assert isinstance(loaded, float)
+
+
 class TestConfigSaveLoad:
     def test_save_creates_file(self, tmp_path: Path) -> None:
         cfg = Config(proxy_port=9999)

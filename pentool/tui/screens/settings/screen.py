@@ -85,6 +85,13 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     _MODES = [("Advanced", "advanced"), ("Basic", "basic")]
     # Panel icon set: font coverage differs (see ContentPanel.ICON_SETS)
     _PANEL_ICONS = [("Unicode", "unicode"), ("ASCII", "ascii"), ("Emoji", "emoji")]
+    # Surface opacity: label is the percentage the user reads, value is the
+    # config float (`ui_opacity`, clamped 0.5–1.0 by Config.load).
+    _OPACITIES = [(f"{p}%", f"{p / 100:.2f}") for p in range(50, 105, 5)]
+    # Terminal WINDOW transparency (terminal_opacity, clamped 0.3-1.0). Separate from
+    # the surface blend above: this one asks the terminal emulator to make its window
+    # translucent and says so when the terminal has no such API.
+    _TERMINAL_OPACITIES = [(f"{p}%", f"{p / 100:.2f}") for p in range(40, 105, 10)]
 
     def compose(self) -> ComposeResult:
         from pentool.core.config import get_config
@@ -104,6 +111,12 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     with Horizontal(classes="row"):
                         yield Static("UI Mode:", classes="row-label")
                         yield OptionCycler(self._MODES, initial="advanced", id="set-ui-mode")
+                    with Horizontal(classes="row"):
+                        yield Static("Opacity:", classes="row-label")
+                        yield OptionCycler(self._OPACITIES, initial="0.85", id="set-ui-opacity")
+                    with Horizontal(classes="row"):
+                        yield Static("Window transparency:", classes="row-label")
+                        yield OptionCycler(self._TERMINAL_OPACITIES, initial="1.00", id="set-terminal-opacity")
                     yield from render_rows(INTERFACE.fields, settings_cfg)
                     yield ToolbarButton("Save", "settings-save")
 
@@ -133,6 +146,16 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     # but are composed by the Interface pane.
                     yield from render_rows(NETWORK.fields[:5], settings_cfg)
                     yield from render_rows(NETWORK.fields[5:6], settings_cfg)
+                    # The OAST collaborator switch sits next to the manual URL override
+                    # it replaces; the issued capture URL is read-only and shown on the
+                    # Collab tab, not typed here.
+                    yield from render_rows(NETWORK.fields[11:12], settings_cfg)
+                    yield Static(
+                        "When enabled, Pentool issues a capture URL for your licence and\n"
+                        "the Scanner uses it in SSRF/RCE payloads. The URL and the\n"
+                        "interactions table are on the Collab tab (L).",
+                        classes="settings-hint",
+                    )
                     yield Static("─" * 40, classes="license-sep")
                     yield from render_rows(NETWORK.fields[6:9], settings_cfg)
                     yield Static("─" * 40, classes="license-sep")
@@ -465,6 +488,10 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                 if val == icons_val:
                     icons_cycler.set_value(val)
                     break
+            # Opacity: the config float (0.85) is the cycler's value, the label is "85%".
+            opacity_val = f"{float(getattr(cfg, 'ui_opacity', 0.85)):.2f}"
+            self.query_one("#set-ui-opacity", OptionCycler).set_value(opacity_val)
+            self.query_one("#set-terminal-opacity", OptionCycler).set_value(f"{float(getattr(cfg, 'terminal_opacity', 1.0)):.2f}")
         except Exception:
             # The cycler stays on the first theme in the list while the saved theme
             # is a different one; without this log it looks like the setting reset itself.
@@ -697,7 +724,25 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
 
         # The pane's own collectable fields (tooltips, icon set) go through the shared save
         # path; theme/UI mode were applied above (the theme is persisted by `_apply_theme`).
-        self._save_settings(collect_changes(self, INTERFACE), "Interface settings applied")
+        changes = collect_changes(self, INTERFACE)
+        # Opacity is not a FieldSpec (it is a cycler whose value is a float string);
+        # read it here so the save still carries it. The live app redraws through
+        # ConfigChanged → PentoolApp.on_config_changed → apply_ui_opacity().
+        try:
+            val: float | None = float(self.query_one("#set-ui-opacity", OptionCycler).value)
+        except Exception:
+            logger.warning("settings: opacity not read on save", exc_info=True)
+            val = None
+        if val is not None:
+            changes["ui_opacity"] = val
+        try:
+            tval: float | None = float(self.query_one("#set-terminal-opacity", OptionCycler).value)
+        except Exception:
+            logger.warning("settings: terminal opacity not read on save", exc_info=True)
+            tval = None
+        if tval is not None:
+            changes["terminal_opacity"] = tval
+        self._save_settings(changes, "Interface settings applied")
 
     def _apply_ui_mode(self, mode: UIMode) -> None:
         """Show/hide tabs depending on the complexity mode."""

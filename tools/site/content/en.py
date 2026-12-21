@@ -1,4 +1,4 @@
-"""English content — mirrors ``ru.py`` key for key (parity is enforced by the build)."""
+"""English content: mirrors ``ru.py`` key for key (parity is enforced by the build)."""
 
 from __future__ import annotations
 
@@ -18,14 +18,14 @@ UI = {
     "slots_hint": "One slot is one machine. You can move the licence to another machine at any time.",
     "buy_title": "Buy Pentool PRO",
     "buy_text": (
-        "Leave your e-mail — the key goes there. Next comes the Coinso payment page; payment is made in cryptocurrency."
+        "Leave your e-mail: the key goes there. Next comes the Coinso payment page; payment is made in cryptocurrency."
     ),
     "buy_email": "E-mail for the key",
     "buy_hint": "If the letter does not arrive, write to support with your order number.",
     "buy_confirm": "Continue to payment",
     "buy_slots": "Slots: {n}",
     "buy_waiting": "Creating the invoice…",
-    "err_email": "That address looks off — please check the e-mail.",
+    "err_email": "That address looks off. Please check the e-mail.",
     "err_checkout": "Could not create the invoice. Write to support: support@pentool.pro",
     "close": "Close",
 }
@@ -72,12 +72,12 @@ FOOTER = {
         },
     ],
     "legal": "© 2024–2026 Anatoly Kashtanov (DoctorX). Pentool is an independent project.",
-    "built": "This site is static HTML — no analytics, no trackers.",
+    "built": "This site is static HTML: no analytics, no trackers.",
 }
 
 PAGES = {
     "index": {
-        "title": "Pentool — web pentesting in your terminal",
+        "title": "Pentool: web pentesting in your terminal",
         "description": (
             "Pentool is a terminal tool for web pentesting: proxy, repeater, intruder, vulnerability "
             "scanner, reconnaissance and reports. Open-source core."
@@ -93,7 +93,7 @@ PAGES = {
                 {"label": "Buy PRO", "href": "@pricing", "style": "primary"},
                 {"label": "Download free", "href": "#install", "style": "ghost"},
             ],
-            "note": "Beta: the core is stable, newer modules may change — ",
+            "note": "Beta: the core is stable, newer modules may change, ",
             "note_link": "what works and what does not",
             "meta": ["Linux · macOS · Windows (WSL)", "Python 3.10+", "Core under AGPL-3.0"],
         },
@@ -121,7 +121,7 @@ PAGES = {
                                 "title": "Runs over SSH",
                                 "text": (
                                     "A terminal, tmux, a server with no desktop. Keyboard and mouse, dark "
-                                    "and light themes — nothing to configure on the client side."
+                                    "and light themes: nothing to configure on the client side."
                                 ),
                             },
                             {
@@ -227,7 +227,7 @@ PAGES = {
                         "t": "p",
                         "text": (
                             "Findings land in a table with severity, evidence and the request that produced "
-                            "them — ready to replay in Repeater. Reports export to HTML, JSON or CSV; the bulk "
+                            "them, ready to replay in Repeater. Reports export to HTML, JSON or CSV; the bulk "
                             "one follows the Bug Bounty template."
                         ),
                     },
@@ -260,14 +260,14 @@ PAGES = {
                                 "title": "Where it runs",
                                 "text": (
                                     "On your machine: a model of about 350 MB is downloaded once and runs on "
-                                    "the CPU — no graphics card needed."
+                                    "the CPU: no graphics card needed."
                                 ),
                             },
                             {
                                 "title": "What leaves",
                                 "text": (
                                     "Requests, responses and findings stay in the project. Pentool has no "
-                                    "cloud provider — there is nowhere for the traffic to go."
+                                    "cloud provider: there is nowhere for the traffic to go."
                                 ),
                             },
                             {
@@ -290,7 +290,7 @@ PAGES = {
                 "eyebrow": "Automation",
                 "title": "Scanning inside a pipeline",
                 "lead": (
-                    "The same scanner runs without the interface — <code>--headless</code>. Works in GitHub "
+                    "The same scanner runs without the interface: <code>--headless</code>. Works in GitHub "
                     "Actions, GitLab CI and any shell."
                 ),
                 "blocks": [
@@ -301,7 +301,7 @@ PAGES = {
                             {"k": "cmd", "text": "$ pentool --url https://example.com --headless \\"},
                             {"k": "cmd", "text": "    --check xss,sqli --threads 20 --delay 0.2 \\"},
                             {"k": "cmd", "text": "    --format html --output report.html"},
-                            {"k": "dim", "text": "# exit code: 0 — success, 1 — scan failed, 2 — bad arguments"},
+                            {"k": "dim", "text": "# exit code: 0 = success, 1 = scan failed, 2 = bad arguments"},
                         ],
                         "copy": (
                             "More flags: <code>--crawl --depth</code>, <code>--ai</code>, <code>--format json</code>."
@@ -371,7 +371,7 @@ PAGES = {
         ],
     },
     "pricing": {
-        "title": "Pentool — pricing and PRO licence",
+        "title": "Pentool: pricing and PRO licence",
         "description": (
             "Free Pentool core and the PRO licence: vulnerability scanner, reconnaissance, local AI and "
             "reports. One key with the number of machines you choose."
@@ -421,7 +421,7 @@ PAGES = {
                                 "slots_picker": True,
                                 "features": [
                                     {"ok": True, "text": "Everything in the free version"},
-                                    {"ok": True, "text": "<strong>Scanner: 21 checks</strong> — active and passive"},
+                                    {"ok": True, "text": "<strong>Scanner: 21 checks</strong>, active and passive"},
                                     {
                                         "ok": True,
                                         "text": "<strong>Reconnaissance:</strong> subdomains, endpoints, real IP behind a CDN",
@@ -429,7 +429,7 @@ PAGES = {
                                     {"ok": True, "text": "Local AI: payloads, WAF bypass, finding analysis"},
                                     {"ok": True, "text": "Reports in HTML, JSON, CSV plus a bulk Bug Bounty report"},
                                     {"ok": True, "text": "Exports for HackerOne, Bugcrowd, DefectDojo"},
-                                    {"ok": True, "text": "Intruder Turbo: connection pool and up to 200 threads"},
+                                    {"ok": True, "text": "Intruder: up to 200 threads with the adaptive limiter"},
                                     {"ok": True, "text": "Priority e-mail support"},
                                 ],
                                 "cta": {"label": "Buy PRO", "action": "buy", "style": "primary"},
@@ -460,13 +460,13 @@ PAGES = {
                             ["Proxy: interception, history, WebSocket", "✓", "✓"],
                             ["Repeater: tabs, replay, comparison", "✓", "✓"],
                             ["Intruder: Sniper, Battering Ram, Pitchfork, Cluster Bomb", "✓", "✓"],
-                            ["Intruder Turbo: connection pool, up to 200 threads", "—", "✓"],
+                            ["Intruder: up to 200 threads with the adaptive limiter", "no", "✓"],
                             ["Utils: Decoder, Comparer, Sequencer", "✓", "✓"],
                             ["Spider, Target, scope, Match &amp; Replace", "✓", "✓"],
-                            ["Vulnerability scanner: 21 checks, active and passive", "—", "✓"],
-                            ["Reconnaissance: subdomains, endpoints, real IP, fuzzing", "—", "✓"],
-                            ["Local AI: payload generation, WAF bypass, analysis", "—", "✓"],
-                            ["Reports and exports: HTML, JSON, CSV, HackerOne, Bugcrowd, DefectDojo", "—", "✓"],
+                            ["Vulnerability scanner: 21 checks, active and passive", "no", "✓"],
+                            ["Reconnaissance: subdomains, endpoints, real IP, fuzzing", "no", "✓"],
+                            ["Local AI: payload generation, WAF bypass, analysis", "no", "✓"],
+                            ["Reports and exports: HTML, JSON, CSV, HackerOne, Bugcrowd, DefectDojo", "no", "✓"],
                             ["Headless scanning in CI/CD", "✓", "✓"],
                         ],
                     },
@@ -478,7 +478,7 @@ PAGES = {
                 "title": "How buying works",
                 "lead": (
                     "You choose the number of machines and leave an e-mail. Then the Coinso payment page "
-                    "opens — cryptocurrency only, no cards or bank transfers."
+                    "opens: cryptocurrency only, no cards or bank transfers."
                 ),
                 "blocks": [
                     {
@@ -507,7 +507,7 @@ PAGES = {
                         "text": (
                             "No key within half an hour? Write to "
                             '<a href="mailto:support@pentool.pro">support@pentool.pro</a> with the order number '
-                            "and e-mail — we will issue it by hand."
+                            "and e-mail, and we will issue it by hand."
                         ),
                     },
                 ],
@@ -524,7 +524,7 @@ PAGES = {
                             "<strong>Moving.</strong> Deactivate the key on the old machine, or ask support to move the binding.",
                             "<strong>Offline.</strong> The key is validated at startup and cached. Without a network, PRO keeps working for up to 7 days.",
                             "<strong>Expiry.</strong> PRO modules stop opening, the free part keeps working. The key and its slots stay for renewal.",
-                            "<strong>From a terminal.</strong> The same actions exist in the CLI: <code>pentool license activate KEY</code>, <code>pentool license status</code>, <code>pentool license trial</code> — handy on a server and in CI.",
+                            "<strong>From a terminal.</strong> The same actions exist in the CLI: <code>pentool license activate KEY</code>, <code>pentool license status</code>, <code>pentool license trial</code>, handy on a server and in CI.",
                         ],
                     },
                 ],
@@ -543,7 +543,7 @@ PAGES = {
                             },
                             {
                                 "q": "What does a PRO key unlock?",
-                                "a": "The vulnerability scanner, reconnaissance, the local AI, reports with exports and Intruder Turbo. The table above is the complete list.",
+                                "a": "The vulnerability scanner, reconnaissance, the local AI, reports with exports and the Intruder adaptive limiter. The table above is the complete list.",
                             },
                             {
                                 "q": "Can I try PRO before buying?",
@@ -559,7 +559,7 @@ PAGES = {
                             },
                             {
                                 "q": "What happens after a year?",
-                                "a": "PRO modules close, everything else keeps working. The key and slots stay — renewal brings the access back.",
+                                "a": "PRO modules close, everything else keeps working. The key and slots stay, renewal brings the access back.",
                             },
                             {
                                 "q": "Does Pentool send data to a server?",
@@ -573,7 +573,7 @@ PAGES = {
                             {
                                 "q": "What is the refund policy?",
                                 "a": (
-                                    "Full refund within 14 days of purchase — write to "
+                                    "Full refund within 14 days of purchase, write to "
                                     '<a href="mailto:support@pentool.pro">support@pentool.pro</a> from the '
                                     "purchase e-mail with the key. The key is disabled and its slots released."
                                 ),
@@ -589,7 +589,7 @@ PAGES = {
         ],
     },
     "beta": {
-        "title": "Pentool — Beta: what is stable",
+        "title": "Pentool: Beta: what is stable",
         "description": (
             "Pentool ships while it is still moving: the core is stable, the newer PRO modules change between releases. This page says which is which and how to report a problem."
         ),
@@ -643,7 +643,7 @@ PAGES = {
         ],
     },
     "privacy": {
-        "title": "Pentool — Privacy Policy",
+        "title": "Pentool: Privacy Policy",
         "description": (
             "What Pentool sends to a server and what stays on your machine: licence validation, install "
             "telemetry, crash reports, the local AI and buying a key."
@@ -700,14 +700,14 @@ PAGES = {
                             [
                                 "Install ping",
                                 "Once per installation",
-                                "Random install id, OS and version — no traffic, no personal data",
+                                "Random install id, OS and version: no traffic, no personal data",
                                 "Yes, in the settings",
                             ],
                             [
                                 "Crash report",
                                 "Only on a fatal crash",
                                 "Traceback, error type, version, OS and architecture, source (tui or cli)",
-                                "Yes — <code>send_crash_reports: false</code>",
+                                "Yes: <code>send_crash_reports: false</code>",
                             ],
                         ],
                     },
@@ -761,9 +761,9 @@ PAGES = {
                     {
                         "t": "list",
                         "items": [
-                            "<strong>e-mail</strong> — the key goes there, and it names the licence for support and renewals;",
-                            "<strong>number of slots, amount and payment date</strong> — for accounting and renewals;",
-                            "<strong>payment data</strong> — handled by the provider Coinso and the payment networks; we never see wallet private keys or card numbers.",
+                            "<strong>e-mail</strong>, the key goes there, and it names the licence for support and renewals;",
+                            "<strong>number of slots, amount and payment date</strong>, for accounting and renewals;",
+                            "<strong>payment data</strong>, handled by the provider Coinso and the payment networks; we never see wallet private keys or card numbers.",
                         ],
                     },
                     {
@@ -828,7 +828,7 @@ PAGES = {
                             "Depending on your jurisdiction (GDPR, 152-FZ and others) you may request access "
                             "to your data, its correction, deletion or export, object to processing and "
                             "complain to a supervisory authority. Write to "
-                            '<a href="mailto:support@pentool.pro">support@pentool.pro</a> — we answer within '
+                            '<a href="mailto:support@pentool.pro">support@pentool.pro</a>, we answer within '
                             "30 days."
                         ),
                     }
@@ -841,9 +841,9 @@ PAGES = {
                     {
                         "t": "list",
                         "items": [
-                            "crash reports — up to 12 months;",
-                            "purchase and licence records — for the licence term plus the period required by tax law;",
-                            "install counter — aggregate only, no per-user records.",
+                            "crash reports: up to 12 months;",
+                            "purchase and licence records, for the licence term plus the period required by tax law;",
+                            "install counter: aggregate only, no per-user records.",
                         ],
                     }
                 ],
@@ -884,7 +884,7 @@ PAGES = {
         ],
     },
     "terms": {
-        "title": "Pentool — Terms of Service",
+        "title": "Pentool: Terms of Service",
         "description": (
             "Terms for using Pentool and buying a PRO licence: what is allowed, how the key works, payment "
             "in cryptocurrency, refunds and liability."
@@ -905,7 +905,7 @@ PAGES = {
                         "t": "note",
                         "text": (
                             "The free Pentool core is distributed under the GNU Affero General Public License "
-                            'v3.0 — its terms are in the <a href="@link:license">LICENSE</a> file and govern '
+                            'v3.0, its terms are in the <a href="@link:license">LICENSE</a> file and govern '
                             "the open part of the code. These Terms cover the paid features, keys and the "
                             "purchase."
                         ),
@@ -934,7 +934,7 @@ PAGES = {
                         "t": "p",
                         "text": (
                             "A PRO key grants a non-exclusive right to use the paid features on the number of "
-                            'machines ("slots") bought with that key, for the paid term — one year by default.'
+                            'machines (slots) bought with that key, for the paid term, one year by default.'
                         ),
                     },
                     {
@@ -1027,7 +1027,7 @@ PAGES = {
                         "text": (
                             "PRO features validate the key at startup through the licence service. Only the "
                             "key and a hashed machine identifier are sent; results are cached, so limited "
-                            "offline work is possible. Crash reports are optional and can be switched off — "
+                            "offline work is possible. Crash reports are optional and can be switched off, "
                             'see the <a href="@privacy">Privacy Policy</a>.'
                         ),
                     }
@@ -1132,12 +1132,12 @@ PAGES = {
         ],
     },
     "success": {
-        "title": "Pentool — payment received",
+        "title": "Pentool: payment received",
         "description": "Payment accepted: your PRO key is on its way to the e-mail you provided.",
         "intro": {
             "title": "Payment received",
             "lead": (
-                "Thank you. The key is sent to the e-mail given at checkout — usually within a few "
+                "Thank you. The key is sent to the e-mail given at checkout, usually within a few "
                 "minutes. If it is not there, check the spam folder."
             ),
         },
@@ -1158,7 +1158,7 @@ PAGES = {
                             },
                             {
                                 "title": "If the letter is missing",
-                                "text": "Write to support@pentool.pro with the order number and the e-mail used for payment — we will issue the key by hand.",
+                                "text": "Write to support@pentool.pro with the order number and the e-mail used for payment, we will issue the key by hand.",
                             },
                         ],
                     },
@@ -1174,13 +1174,13 @@ PAGES = {
         ],
     },
     "fail": {
-        "title": "Pentool — payment not completed",
+        "title": "Pentool: payment not completed",
         "description": "The payment did not go through: nothing was charged and no key was issued.",
         "intro": {
             "title": "Payment not completed",
             "lead": (
                 "Nothing was charged and no key was issued: the invoice expired or the payment was "
-                "cancelled before it went through. You can start again — slots and payment method are "
+                "cancelled before it went through. You can start again, slots and payment method are "
                 "chosen on the pricing page."
             ),
         },

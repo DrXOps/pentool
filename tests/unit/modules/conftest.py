@@ -29,9 +29,9 @@ def _scanner_pro_trial_license(_pin_clean_session_license):
     the ordering is guaranteed: the root fixture resets the cache to free
     first, then this one sets the trial on top of it.
 
-    `scanner_pro` is exactly what a real trial license carries. Checks that
-    need a narrower feature (e.g. `SQLiUnionCheck` → "scanner_sqli_union")
-    still grant it themselves — that gate is the behaviour under test there.
+    `scanner_pro` is exactly what a real trial license carries, and it is the
+    gate for every scanner check (`SQLiUnionCheck` included — it used to name
+    the non-existent "scanner_sqli_union" feature and never ran).
     """
     import pentool.core.license as lic_mod
 

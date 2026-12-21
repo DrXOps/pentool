@@ -54,6 +54,18 @@ def test_cli_url_headless_runs() -> None:
     run_scan.assert_called_once()
 
 
+def test_cli_url_headless_propagates_the_exit_code() -> None:
+    """The headless exit code must become the process exit code for CI/CD.
+
+    run_headless_scan returns 1 when the PRO licence gate refuses the run (and
+    when the scan itself fails). The root group used to drop that value, so a
+    refused scan still exited 0 and the pipeline stayed green.
+    """
+    with patch("pentool.cli.headless.run_headless_scan", return_value=1):
+        r = CliRunner().invoke(cli, ["--url", "https://example.com", "--headless"])
+    assert r.exit_code == 1
+
+
 def test_cli_verbose_flag() -> None:
     """--verbose sets up DEBUG logging."""
     from pentool.core.config import Config

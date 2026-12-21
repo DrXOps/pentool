@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -99,12 +100,14 @@ class ProxyServer:
         self._ca_cert_path, self._ca_key_path = load_or_create_ca(self.cert_dir)
         logger.info("CA certificate: %s", self._ca_cert_path)
 
+        # SO_REUSEPORT is not available on every platform (e.g. native Windows)
+        reuse_port = hasattr(socket, "SO_REUSEPORT")
         self._server = await asyncio.start_server(
             self._handle_client,
             host=self.host,
             port=self.port,
             reuse_address=True,
-            reuse_port=True,
+            reuse_port=reuse_port,
         )
         self._running = True
         addr = self._server.sockets[0].getsockname()

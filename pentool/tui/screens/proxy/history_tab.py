@@ -87,6 +87,10 @@ class HistoryTab:
         self.oldest_offset = 0
         #: The filter the user set on this table (`None` — no filter).
         self.filters: FilterSpec | None = None
+        #: The filter the cached rows were loaded under. The screen updates
+        #: `filters` *before* it starts the reload worker, so the filter a query
+        #: replaces can only be told apart from the one `reload` was handed here.
+        self._cache_filters: FilterSpec | None = None
         #: Arrow snapshot of the table as last painted; `None` after any append.
         self.arrow: Any = None
         self.loading_more = False
@@ -121,6 +125,24 @@ class HistoryTab:
 
     # ── newest page ────────────────────────────────────────────────────────────
 
+    def _cache_only_rows(self, db_rows: list[dict], filters: FilterSpec | None) -> list[dict]:
+        """Rows the cache holds that the newest DB page does not contain.
+
+        A row that arrived while the proxy daemon was down lives only in the cache:
+        it never reached SQLite, so `get_history` cannot return it. Replacing the
+        cache with the DB page alone dropped that visible row on every reload — the
+        user saw a row vanish just because they clicked a column header.
+
+        Rows already in the DB page are skipped (matched by `id`), so a reload never
+        duplicates a row. Kept only when the reload asks the question the cache
+        answered (same filters): a new filter is a legitimate reason to drop rows,
+        and re-appending rows that do not match it would make the filter look broken.
+        """
+        if not self.rows or self._cache_filters != filters:
+            return []
+        db_ids = {row.get("id") for row in db_rows}
+        return [row for row in self.rows if row.get("id") not in db_ids]
+
     async def reload(
         self,
         host: HistoryHost,
@@ -154,17 +176,31 @@ class HistoryTab:
                 desc=(order_dir == "desc"),
             )
             rows = list(reversed(newest_first_rows)) if self.view["reverse"] else list(newest_first_rows)
+            # A row that arrived while the daemon was down exists only in the cache
+            # and never reached SQLite. Replacing the cache with the DB page alone
+            # made that visible row vanish on the next reload (a header click sorts
+            # through SQL). Keep the cache-only rows: DB page first, then the rows
+            # the DB does not know about, in the order they were cached.
+            cache_only = self._cache_only_rows(rows, filters)
+            if cache_only:
+                rows = rows + cache_only
+            # The counter never claims fewer rows than are on screen: the DB total
+            # does not know about the cache-only rows, and a short DB answer must
+            # not make "Showing N of M" report M < N.
+            total = max(total, len(rows))
             logger.debug(
-                "PROXY SCREEN: %s loaded %d/%d rows (kind=%s)",
+                "PROXY SCREEN: %s loaded %d/%d rows (kind=%s, cache_only=%d)",
                 self.log_name,
                 len(rows),
                 total,
                 self.kind,
+                len(cache_only),
             )
             self.rows = rows
             self.total = total
             self.oldest_offset = max(total - len(rows), 0)
             self.filters = filters
+            self._cache_filters = filters
             # The caches were just replaced: whatever snapshot the table had
             # describes rows that are no longer loaded. Dropping it before painting
             # means an early return below leaves "no snapshot" (rebuild from cache)
@@ -356,6 +392,7 @@ class HistoryTab:
         """Empty the table (history cleared, or a project switch dropped it)."""
         self.rows = []
         self.filters = None
+        self._cache_filters = None
         self.total = 0
         self.oldest_offset = 0
         self.arrow = None

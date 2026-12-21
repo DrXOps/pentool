@@ -6,8 +6,24 @@ import io
 import json
 import sqlite3
 
+import pytest
+
+from pentool.core.license import LicenseInfo
+from pentool.mcp.runtime import Runtime
 from pentool.mcp.server import serve
 from pentool.mcp.tools import TOOLS, call_tool
+
+_PRO = LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
+
+
+@pytest.fixture(autouse=True)
+def _pro_license(monkeypatch):
+    import pentool.core.license as lic
+
+    monkeypatch.setattr(lic, "get_session_license", lambda: _PRO)
+    # Keep the server's default DB lookup independent of the runner's real config:
+    # an earlier test may have created ~/.config/pentool with a db_path.
+    monkeypatch.setattr(Runtime, "_load_cfg", staticmethod(lambda: None))
 
 
 def _run(*messages: dict) -> list[dict]:
@@ -23,7 +39,7 @@ def test_server_discover():
     result = resp["result"]
     assert result["resultType"] == "complete"
     assert result["protocolVersion"] == "2026-07-28"
-    assert result["serverInfo"] == {"name": "pentool", "version": "0.6.2"}
+    assert result["serverInfo"] == {"name": "pentool", "version": "0.6.3"}
     assert result["capabilities"] == {"tools": {}}
 
 
@@ -56,7 +72,10 @@ def test_tools_list_has_three_tools_with_schemas():
     (resp,) = _run({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tools = resp["result"]["tools"]
     names = [t["name"] for t in tools]
-    assert names == ["scan_status", "findings_list", "proxy_history"]
+    # The legacy three are still there; the registry grew the list, it did not replace them.
+    assert {"scan_status", "findings_list", "proxy_history"} <= set(names)
+    assert len(names) == len(set(names)), "tool names must be unique"
+    assert names == [t["name"] for t in TOOLS]
     for tool in tools:
         assert tool["description"]
         assert tool["inputSchema"]["type"] == "object"
@@ -92,10 +111,10 @@ def test_tools_call_without_db_reports_not_configured():
         }
     )
     result = resp["result"]
-    assert result["isError"] is False
-    assert result["structuredContent"]["items"] == []
-    assert result["structuredContent"]["total"] == 0
-    assert "content" in result and result["content"][0]["type"] == "text"
+    # A result carrying an "error" key is an MCP tool error even when it has items.
+    assert result["isError"] is True
+    assert result["content"][0]["type"] == "text"
+    assert "error" in result["content"][0]["text"] or "not_configured" in result["content"][0]["text"]
 
 
 def test_unknown_method_returns_minus_32601():

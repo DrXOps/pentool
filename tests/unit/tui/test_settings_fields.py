@@ -68,6 +68,7 @@ def _cfg(**kwargs) -> SimpleNamespace:
         "scan_marker_value": "pentool/1.0",
         "payload_prefix": "",
         "payload_prefix_enabled": False,
+        "oast_enabled": False,
         "send_crash_reports": True,
         "check_updates": True,
         "auto_scope": False,

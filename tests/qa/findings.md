@@ -1,4 +1,4 @@
-﻿# QA findings — 2026-12-18 (task QA-PROCESS-2026-12-18)
+# QA findings — 2026-12-18 (task QA-PROCESS-2026-12-18)
 
 Tested tree: `main` HEAD `dca772a`, then `f8f7ddb` after concurrent fixes; Windows venv
 `C:\Users\DocX\Projects\.venv-win\Scripts\python.exe` (pytest 9.1.1, Python 3.12.16,
@@ -374,4 +374,27 @@ test_xss_check 45, test_mixin_surface 6, test_qa_bug43_dialog_compact 1.
   переименован; Scanner-часть BUG-41 подтверждена кодом и тестом.
 - Во время прогона тесты печатают `Select height=1 width=28` / `Input height=1 width=8`
   (диагностический вывод теста BUG-43) — это не ошибка.
+
+---
+
+## 2026-12-20 — QA-регрессия релиза 0.6.3 (task QA-0.6.3-REGRESSION)
+
+Дерево: HEAD `4409a7e` (`release: bump MCP server version to 0.6.3`, поверх `b0cd0d1`,
+цикл 0.6.3: OAST collaborator, удаление rooms UI, opacity/translucent, bump 0.6.3).
+Окружение: `C:\Users\DocX\Projects\.venv-win\Scripts\python.exe`, workdir
+`C:\Users\DocX\Projects\pentool`, `PYTHONPATH=develop\devops`, `PYTHONIOENCODING=utf-8`,
+флаги `-q --no-header -p no:cacheprovider -p pytest_tmp_777 --basetemp=... -p no:logging`.
+Прогон ограничен целевыми наборами (весь suite не запускался).
+
+| # | Команда (файлы) | Результат |
+|---|---|---|
+| 1 | `tests/unit/tui/test_oast_collab_screen.py tests/unit/tui/test_settings_ai_save.py tests/unit/tui/test_settings_fields.py tests/unit/tui/test_settings_host_limit.py tests/unit/tui/test_module_catalog.py tests/unit/core/test_config.py tests/unit/modules/test_oob.py` (basetemp `qa063a`/`qa063c`, junit) | `148 passed, 0 failed, 0 skipped` — exit 0 |
+| 2 | `tests/integration/test_oast_worker_routes.py tests/integration/test_proxy_service.py tests/e2e/test_url_no_browser_makes_one_request.py tests/unit/tui/test_history_without_screen.py` (basetemp `qa063b`, junit) | `18 passed, 0 failed, 0 skipped` — exit 0 |
+| 3 | `tests/unit/tui/test_hotkey_settings_is_honest.py` (basetemp `qa063d`) | `6 passed` — exit 0 |
+| 4 | `tests/unit/tui/test_css_hygiene.py tests/unit/tui/test_check_tui_css.py` (basetemp `qa063e`) | `61 passed, 1 skipped` — exit 0; skip: `test_css_hygiene.py:170` `menu_bar.tcss is loaded dynamically or is dead` (существующий маркер, не регрессия) |
+
+Итого: 233 passed, 0 failed, 1 skipped (предсуществующий). Падений нет — все целевые
+наборы зелёные. Лимит в 6 вызовов pytest исчерпан (юнит-набор запускался дважды для
+сверки счётов через junit). Живая проверка TUI в этом цикле не выполнялась: задача
+ограничена регрессией целевых наборов.
 

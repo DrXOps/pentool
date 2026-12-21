@@ -106,6 +106,15 @@ CATALOG: tuple[Module, ...] = (
     Module(id="utils", label="Utils", short="Utils", hotkey="U"),
     Module(id="extensions", label="Extensions", short="Ext", hotkey="E"),
     Module(
+        id="collab",
+        label="Collab",
+        short="Collab",
+        hotkey="L",
+        license_feature="scanner_pro",
+        reloadable=True,
+        hints=("collab",),
+    ),
+    Module(
         id="recon",
         label="Recon",
         short="Recon",

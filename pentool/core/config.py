@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -17,7 +18,11 @@ logger = get_logger(__name__)
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "pentool"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.yaml"
 LOGS_DIR = DEFAULT_CONFIG_DIR / "logs"
-LOGS_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    # An unwritable home config dir must degrade, not kill the import.
+    logger.warning("Could not create logs directory %s: %s", LOGS_DIR, exc)
 
 # Callback type: called when config changes
 ConfigObserver = Callable[[dict], None]
@@ -54,6 +59,7 @@ class Config:
     request_timeout: int = 15  # seconds
     connect_timeout: int = 10  # seconds
     collaborator_url: str = ""  # Burp Collaborator / interactsh URL
+    oast_enabled: bool = False  # enable path-based OAST interaction polling
     max_redirects: int = 10
     verify_ssl: bool = False  # verify SSL certificates in scanner
     # ── Scanner request marking ─────────────────────────────────────────────────
@@ -84,6 +90,11 @@ class Config:
     # differs between terminals, so the set is chosen in Settings → Interface.
     tooltips_enabled: bool = True
     panel_icons: str = "unicode"
+    # Panel transparency for the translucent UI: 1.0 = opaque, 0.5 = half-transparent.
+    # Config.load() clamps it to this range and falls back to the default on junk.
+    ui_opacity: float = 0.85
+    terminal_opacity: float = 0.9  # terminal WINDOW transparency (1.0 = opaque)
+    terminal_opacity_autostart: bool = True
     # Resize handle thickness in cells — the same for both orientations,
     # otherwise the vertical and horizontal ones look different.
     resize_handle_thickness: int = 1
@@ -222,9 +233,28 @@ class Config:
                 if hasattr(cfg, key) and not key.startswith("_"):
                     setattr(cfg, key, value)
         cfg._source_path = target
+        # Normalize oast_enabled — tolerate "true"/"1"/"yes" strings in config.yaml
+        _oast = cfg.oast_enabled
+        if isinstance(_oast, str):
+            cfg.oast_enabled = _oast.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            cfg.oast_enabled = bool(_oast)
         # Normalize proxy backend — tolerate junk/legacy values in config.yaml
         if cfg.proxy_engine not in ("daemon", "memory"):
             cfg.proxy_engine = "daemon"
+        # Normalize UI opacity — 0.5…1.0, junk (not a finite number) falls back to the default.
+        # A bad value here must not break the load: clamp it instead.
+        opacity = cfg.ui_opacity
+        if isinstance(opacity, bool) or not isinstance(opacity, (int, float)) or not math.isfinite(opacity):
+            cfg.ui_opacity = 0.85
+        else:
+            cfg.ui_opacity = min(1.0, max(0.5, float(opacity)))
+        # Normalize terminal window opacity — 0.3…1.0, junk (not a finite number) falls back to 0.9.
+        _top = cfg.terminal_opacity
+        if isinstance(_top, bool) or not isinstance(_top, (int, float)) or not math.isfinite(_top):
+            cfg.terminal_opacity = 0.9
+        else:
+            cfg.terminal_opacity = min(1.0, max(0.3, float(_top)))
         # Remove non-existent paths from recent_projects on load
         before = len(cfg.recent_projects)
         cfg.recent_projects = [p for p in cfg.recent_projects if os.path.exists(p)]

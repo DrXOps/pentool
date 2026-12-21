@@ -64,6 +64,7 @@ from pentool.tui.mixins.notifications import NotificationsMixin
 from pentool.tui.mixins.notify import NotifyMixin
 from pentool.tui.mixins.project_autosave import ProjectAutoSaveMixin
 from pentool.tui.mixins.proxy_runtime import ProxyRuntimeMixin
+from pentool.tui.mixins.terminal_opacity_mixin import TerminalOpacityMixin
 from pentool.tui.screen_lifecycle import SCREEN_ID_PREFIX, LazyScreenManager, ScreenNotMounted
 from pentool.tui.screen_registry import get_screen_class
 from pentool.tui.screens import DashboardScreen
@@ -85,6 +86,25 @@ logger = get_logger(__name__)
 def module_id_hint(screen: Any) -> str:
     """The screen's id without the `screen-` prefix, for log lines."""
     return str(getattr(screen, "id", "") or type(screen).__name__)
+
+
+def _blend_hex(hex_color: str, base_hex: str, opacity: float) -> str:
+    """Opaque blend of *hex_color* over *base_hex* at *opacity* (terminal has no alpha)."""
+    from textual.color import Color, ColorParseError
+
+    try:
+        top = Color.parse(hex_color)
+        base = Color.parse(base_hex)
+    except ColorParseError:
+        logger.debug("blend_hex: unparseable colour %r / %r", hex_color, base_hex)
+        return hex_color
+    tr, tg, tb = top.rgb
+    br, bg, bb = base.rgb
+    a = min(1.0, max(0.0, opacity))
+    r = round(tr * a + br * (1 - a))
+    g = round(tg * a + bg * (1 - a))
+    b = round(tb * a + bb * (1 - a))
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 # Nicer checkbox glyph applied project-wide — Checkbox is a subclass of
@@ -157,6 +177,7 @@ def _release_pyarrow_thread() -> None:
 
 
 class PentoolApp(
+    TerminalOpacityMixin,
     NotificationsMixin,
     ProxyRuntimeMixin,
     ProxyEventHandlersMixin,
@@ -234,6 +255,11 @@ class PentoolApp(
         self._project_path: str | None = None
         self._project_loaded: bool = False  # Flag: project created or opened
         self._skip_project_guard: bool = False  # True in tests to bypass the guard
+        #: `--no-browser` path (set explicitly, or implied by `_pending_start_browser`
+        #: being False with `--url`): seed the target and make ONE plain HTTP request
+        #: through the proxy. Without this the seed skipped the fetch entirely and
+        #: opened the project with an empty HTTP History.
+        self._pending_start_plain_http: bool = False
         # Protection against message storm: set of pending req_ids for deduplication.
         # Guarded by a Lock because it is read/written from both the TUI event
         # loop thread and the proxy's reader thread (via EventBus callbacks).
@@ -304,6 +330,46 @@ class PentoolApp(
         #: inside a handler can repeat on every message pump iteration; the
         #: report must leave once per process, not once per loop tick.
         self._fatal_crash_reported: bool = False
+
+    def get_css_variables(self) -> dict[str, str]:
+        """Opaque-blended theme surfaces when `ui_opacity` < 1 (Settings → Interface).
+
+        Terminals drop alpha, so translucency is simulated: `background` becomes an
+        opaque backdrop and `surface`/`panel`/`boost` are mixed toward it.
+        """
+        variables = super().get_css_variables()
+        try:
+            from pentool.core.config import get_config
+
+            opacity = float(getattr(get_config(), "ui_opacity", 0.85))
+        except Exception:
+            # An unreadable config means the default look, not a crash on startup.
+            logger.debug("get_css_variables: ui_opacity not read, using default", exc_info=True)
+            opacity = 0.85
+        opacity = min(1.0, max(0.5, opacity))
+        if opacity < 0.999:
+            variables = dict(variables)
+            dark = True
+            raw_bg = variables.get("background")
+            if isinstance(raw_bg, str):
+                try:
+                    from textual.color import Color, ColorParseError
+
+                    br, bg_, bb = Color.parse(raw_bg).rgb
+                    dark = (br + bg_ + bb) < 300
+                except ColorParseError:
+                    logger.debug("get_css_variables: unparseable background %r", raw_bg)
+            backdrop = "#0a0a0a" if dark else "#f5f5f5"
+            variables["background"] = backdrop
+            for key in ("surface", "panel", "boost"):
+                raw = variables.get(key)
+                if isinstance(raw, str):
+                    variables[key] = _blend_hex(raw, backdrop, opacity)
+        return variables
+
+    def apply_ui_opacity(self) -> None:
+        """Re-render CSS after ui_opacity changed (Settings → Interface)."""
+        self.refresh_css(animate=False)
 
     def spider_crawl_started(self) -> None:
         """Call when any crawl begins — keeps ActivityIndicator's Spider
@@ -671,6 +737,8 @@ class PentoolApp(
         if warning:
             self.notify(warning, severity="warning", timeout=6)
 
+        self.apply_terminal_opacity_on_start()
+
         # Handle SIGTERM — graceful shutdown on kill/systemd stop (10.2)
         self._setup_signal_handlers()
 
@@ -867,6 +935,11 @@ class PentoolApp(
                 logger.exception("seed: url %s not seeded", url)
 
         real = bool(getattr(self, "_pending_start_browser", False))
+        # `--no-browser` (or the missing-browser fallback, which the CLI reports as
+        # `_pending_start_browser = False`): one plain HTTP request through the proxy.
+        # `real` stays False, so the browser fetch is skipped — but the request must
+        # still happen, or the seeded project opens with an empty HTTP History.
+        plain_http = bool(getattr(self, "_pending_start_plain_http", False)) or not real
         use_ai = bool(getattr(self, "_pending_start_ai", False))
 
         # If --ai flag was passed, start the MCP server and enable AI
@@ -927,29 +1000,53 @@ class PentoolApp(
                 # history as out-of-scope, and tech detection does not run at all.
                 logger.exception("seed: force-scope failed for %s", target_url)
 
-        if real:
+        if real or plain_http:
             # A row per target right away: the browser takes ~1 s to start, and an empty
             # history in that window reads as "nothing works".
             pending_rows = await self._store_pending_history_rows(urls)
-            # Actually fetch the target(s) through the proxy so real requests
-            # show up in the project (not just a dry seed entry).
             try:
-                logger.info("--url: calling _do_real_fetch for %s", urls)
-                # Run the WHOLE browser fetch in an executor thread (time.sleep,
-                # subprocess.run) — Textual's loop doesn't pump `await
-                # asyncio.sleep()` inside this worker, which hung the old async
-                # wait-loop and produced zero logs/children.
-                loop = asyncio.get_running_loop()
-                ok = await asyncio.wait_for(loop.run_in_executor(None, self._do_browser_fetch_sync, urls), timeout=140)
-                logger.info("--url: fetch done ok=%s", ok)
-                if ok:
-                    self.call_after_refresh(self._refresh_target_tree)
-                else:
-                    self.notify(
-                        "--url: browser fetch didn't capture traffic",
-                        severity="warning",
-                        timeout=6,
+                if real:
+                    # Actually fetch the target(s) through the proxy so real requests
+                    # show up in the project (not just a dry seed entry).
+                    logger.info("--url: calling _do_real_fetch for %s", urls)
+                    # Run the WHOLE browser fetch in an executor thread (time.sleep,
+                    # subprocess.run) — Textual's loop doesn't pump `await
+                    # asyncio.sleep()` inside this worker, which hung the old async
+                    # wait-loop and produced zero logs/children.
+                    loop = asyncio.get_running_loop()
+                    ok = await asyncio.wait_for(
+                        loop.run_in_executor(None, self._do_browser_fetch_sync, urls), timeout=140
                     )
+                    logger.info("--url: fetch done ok=%s", ok)
+                    if ok:
+                        self.call_after_refresh(self._refresh_target_tree)
+                    else:
+                        self.notify(
+                            "--url: browser fetch didn't capture traffic",
+                            severity="warning",
+                            timeout=6,
+                        )
+                else:
+                    # --no-browser (or the missing-browser fallback): one plain HTTP
+                    # request per target through the proxy, no JS. `real` is False here,
+                    # so this is the only path that produces the promised request.
+                    proxy_host = (self._proxy.host if self._proxy else None) or "127.0.0.1"
+                    proxy_port = (self._proxy.port if self._proxy else None) or 8080
+                    proxy_url = f"http://{proxy_host}:{proxy_port}"
+                    ca_path = os.path.join(self._cfg.cert_dir, "ca.crt")
+                    logger.info("--url: --no-browser: plain HTTP fetch for %s via %s", urls, proxy_url)
+                    # Blocking urllib I/O: executor thread, so the TUI keeps painting.
+                    loop = asyncio.get_running_loop()
+                    ok = await loop.run_in_executor(None, self._do_http_fallback_fetch, urls, proxy_url, ca_path)
+                    logger.info("--url: plain HTTP fetch done ok=%s", ok)
+                    if ok:
+                        self.call_after_refresh(self._refresh_target_tree)
+                    else:
+                        self.notify(
+                            "--url: plain HTTP request didn't capture traffic",
+                            severity="warning",
+                            timeout=6,
+                        )
             except Exception as exc:
                 from pentool.core.error_guard import err
 
@@ -2967,6 +3064,12 @@ class PentoolApp(
                 # The user has just saved a theme and expects it to be applied;
                 # otherwise Textual's refusal of the theme name goes unnoticed.
                 logger.debug("config: theme %r not applied: %s", fields.get("theme"), exc)
+        # Opacity is a CSS-variable input, not a theme: re-run the stylesheet
+        # variable pass so the translucent surfaces take effect immediately.
+        if "ui_opacity" in fields:
+            self.apply_ui_opacity()
+        if "terminal_opacity" in fields:
+            self.apply_terminal_opacity_on_start()
         # Restart the auto-save timer if the relevant fields have changed.
         # Use call_after_refresh so the current message-dispatch cycle finishes
         # before we touch the timer (avoids a race where stop() is called on a

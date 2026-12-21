@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -30,7 +31,7 @@ class TestFindBinary:
             patch.object(Path, "is_file", return_value=True),
             patch("os.access", return_value=True),
         ):
-            assert find_lightpanda_binary() == "/usr/local/bin/lightpanda"
+            assert find_lightpanda_binary() == os.path.normpath("/usr/local/bin/lightpanda")
 
     def test_prefers_env_bin(self):
         # env-override is checked first and beats PATH/HINTs (which we stub
@@ -42,7 +43,7 @@ class TestFindBinary:
             patch.object(Path, "is_file", return_value=True),
             patch("os.access", return_value=True),
         ):
-            assert find_lightpanda_binary() == "/custom/lightpanda"
+            assert find_lightpanda_binary() == os.path.normpath("/custom/lightpanda")
 
     def test_home_hint(self, tmp_path: Path):
         # Create an actual executable file under a hint location.

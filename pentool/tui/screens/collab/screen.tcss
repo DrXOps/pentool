@@ -1,0 +1,30 @@
+CollabScreen {
+    layout: vertical;
+    width: 1fr;
+    height: 1fr;
+    padding: 0 1;
+}
+CollabScreen #collab-status {
+    height: 1;
+    color: $accent;
+}
+CollabScreen #collab-url {
+    height: 1;
+    color: $text-muted;
+}
+CollabScreen #collab-counters {
+    height: 1;
+    layout: horizontal;
+}
+CollabScreen #collab-sent {
+    width: 1fr;
+    color: $success;
+}
+CollabScreen #collab-received {
+    width: 1fr;
+    color: $primary;
+}
+CollabScreen #collab-table {
+    height: 1fr;
+    border: round $foreground;
+}

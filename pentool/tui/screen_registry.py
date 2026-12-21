@@ -43,6 +43,7 @@ _SCREENS: dict[str, tuple[str, str, bool]] = {
     # Decoder / Comparer / Sequencer are sub-tabs of one module now.
     "utils": ("pentool.tui.screens.utils.screen", "UtilsScreen", False),
     "extensions": ("pentool.tui.screens.extensions.screen", "ExtensionsScreen", False),
+    "collab": ("pentool.tui.screens.collab.screen", "CollabScreen", False),
     "settings": ("pentool.tui.screens.settings.screen", "SettingsScreen", False),
     # PRO submodule — present only after 'pentool license activate/trial'.
     "recon": ("pentool.tui.screens.recon.screen", "ReconScreen", True),

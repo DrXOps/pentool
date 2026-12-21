@@ -20,7 +20,12 @@ import pytest
 from pentool.core.event_bus import EventBus
 from pentool.core.events import UrlCrawled
 from pentool.modules.spider import SpiderResult
-from pentool.services.scan_service import ScanConfig, ScanService
+
+# Scanner is PRO: the core CI job has no `pro/` checkout (same guard as the other Scanner tests).
+try:
+    from pentool.services.scan_service import ScanConfig, ScanService
+except ModuleNotFoundError:  # pragma: no cover - core CI only
+    pytest.skip("PRO tree not checked out", allow_module_level=True)
 
 
 def _service(spider=None):
