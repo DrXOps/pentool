@@ -18,7 +18,11 @@ logger = get_logger(__name__)
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "pentool"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.yaml"
 LOGS_DIR = DEFAULT_CONFIG_DIR / "logs"
-LOGS_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    # An unwritable home config dir must degrade, not kill the import.
+    logger.warning("Could not create logs directory %s: %s", LOGS_DIR, exc)
 
 # Callback type: called when config changes
 ConfigObserver = Callable[[dict], None]
