@@ -1,0 +1,1360 @@
+{
+  "schema_version": 1,
+  "corpus_version": "0.1.0",
+  "source_dir": "C:\\Users\\DocX\\Projects\\pentool\\docs",
+  "generated_at": "2026-12-21T07:11:26Z",
+  "pages": [
+    {
+      "id": "installation",
+      "source": "INSTALLATION.md",
+      "title": "Pentool Installation Guide",
+      "bytes": 6186,
+      "sha256": "77c9c641da3f4eb9ce5ecc51abd9cec7fdc1af72473f70caddcf0b5e746eb319",
+      "headings": [
+        {
+          "level": 1,
+          "text": "📦 Pentool Installation Guide",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "System Requirements",
+          "line": 7
+        },
+        {
+          "level": 3,
+          "text": "Minimum",
+          "line": 9
+        },
+        {
+          "level": 3,
+          "text": "Recommended",
+          "line": 15
+        },
+        {
+          "level": 2,
+          "text": "Installation Methods",
+          "line": 23
+        },
+        {
+          "level": 3,
+          "text": "Method 1: uv tool (Recommended)",
+          "line": 25
+        },
+        {
+          "level": 3,
+          "text": "Method 2: pip (Alternative)",
+          "line": 42
+        },
+        {
+          "level": 3,
+          "text": "Method 3: From Source (Development)",
+          "line": 58
+        },
+        {
+          "level": 2,
+          "text": "Optional: AI Assistant (`pentool[ai]`)",
+          "line": 77
+        },
+        {
+          "level": 2,
+          "text": "Platform-Specific Instructions",
+          "line": 107
+        },
+        {
+          "level": 3,
+          "text": "Linux (Ubuntu/Debian)",
+          "line": 109
+        },
+        {
+          "level": 3,
+          "text": "macOS",
+          "line": 126
+        },
+        {
+          "level": 3,
+          "text": "Windows",
+          "line": 144
+        },
+        {
+          "level": 2,
+          "text": "Development Installation",
+          "line": 161
+        },
+        {
+          "level": 2,
+          "text": "Dependencies",
+          "line": 188
+        },
+        {
+          "level": 3,
+          "text": "Core Dependencies",
+          "line": 192
+        },
+        {
+          "level": 3,
+          "text": "Optional Dependencies",
+          "line": 200
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "line": 207
+        },
+        {
+          "level": 3,
+          "text": "ImportError: No module named 'textual'",
+          "line": 209
+        },
+        {
+          "level": 3,
+          "text": "Permission denied",
+          "line": 217
+        },
+        {
+          "level": 3,
+          "text": "Command not found: pentool",
+          "line": 229
+        },
+        {
+          "level": 3,
+          "text": "SSL certificate verify failed",
+          "line": 241
+        },
+        {
+          "level": 3,
+          "text": "Performance issues",
+          "line": 251
+        },
+        {
+          "level": 2,
+          "text": "Updating",
+          "line": 260
+        },
+        {
+          "level": 3,
+          "text": "uv install",
+          "line": 262
+        },
+        {
+          "level": 3,
+          "text": "pip install",
+          "line": 268
+        },
+        {
+          "level": 3,
+          "text": "Source install",
+          "line": 274
+        },
+        {
+          "level": 2,
+          "text": "Uninstallation",
+          "line": 284
+        },
+        {
+          "level": 3,
+          "text": "uv tool",
+          "line": 286
+        },
+        {
+          "level": 3,
+          "text": "pip",
+          "line": 292
+        },
+        {
+          "level": 3,
+          "text": "Remove all data",
+          "line": 298
+        },
+        {
+          "level": 2,
+          "text": "Docker",
+          "line": 307
+        },
+        {
+          "level": 2,
+          "text": "Next Steps",
+          "line": 330
+        }
+      ]
+    },
+    {
+      "id": "quickstart",
+      "source": "QUICKSTART.md",
+      "title": "Pentool Quick Start Guide",
+      "bytes": 4243,
+      "sha256": "cde9da7c7ca84ae06f417998387c4224b9b06b327427bb0ce16f36bc65425300",
+      "headings": [
+        {
+          "level": 1,
+          "text": "🚀 Pentool Quick Start Guide",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "Installation",
+          "line": 7
+        },
+        {
+          "level": 2,
+          "text": "First Launch",
+          "line": 24
+        },
+        {
+          "level": 2,
+          "text": "1. Configure Browser Proxy",
+          "line": 39
+        },
+        {
+          "level": 2,
+          "text": "2. Intercept Your First Request",
+          "line": 63
+        },
+        {
+          "level": 2,
+          "text": "3. Use Repeater",
+          "line": 78
+        },
+        {
+          "level": 2,
+          "text": "4. Run Intruder Attack",
+          "line": 94
+        },
+        {
+          "level": 2,
+          "text": "5. Decode/Encode Data",
+          "line": 120
+        },
+        {
+          "level": 2,
+          "text": "6. Compare Responses",
+          "line": 130
+        },
+        {
+          "level": 2,
+          "text": "Common Use Cases",
+          "line": 140
+        },
+        {
+          "level": 3,
+          "text": "Testing Authentication",
+          "line": 142
+        },
+        {
+          "level": 3,
+          "text": "Finding SQLi",
+          "line": 148
+        },
+        {
+          "level": 3,
+          "text": "Brute Force",
+          "line": 154
+        },
+        {
+          "level": 2,
+          "text": "Keyboard Shortcuts",
+          "line": 163
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "line": 178
+        },
+        {
+          "level": 3,
+          "text": "Proxy not starting",
+          "line": 180
+        },
+        {
+          "level": 3,
+          "text": "HTTPS errors",
+          "line": 184
+        },
+        {
+          "level": 3,
+          "text": "Slow performance",
+          "line": 188
+        },
+        {
+          "level": 2,
+          "text": "Next Steps",
+          "line": 195
+        }
+      ]
+    },
+    {
+      "id": "user-guide",
+      "source": "USER_GUIDE.md",
+      "title": "Pentool User Guide",
+      "bytes": 14721,
+      "sha256": "79e6fa832514d49335c5154041016bc191b0c6a65e1203351476bd6824086b62",
+      "headings": [
+        {
+          "level": 1,
+          "text": "📖 Pentool User Guide",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "Table of Contents",
+          "line": 7
+        },
+        {
+          "level": 2,
+          "text": "Getting Started",
+          "line": 24
+        },
+        {
+          "level": 3,
+          "text": "First Launch",
+          "line": 26
+        },
+        {
+          "level": 3,
+          "text": "Navigation",
+          "line": 37
+        },
+        {
+          "level": 2,
+          "text": "Proxy Module",
+          "line": 46
+        },
+        {
+          "level": 3,
+          "text": "Starting the Proxy",
+          "line": 50
+        },
+        {
+          "level": 3,
+          "text": "Browser Configuration",
+          "line": 58
+        },
+        {
+          "level": 3,
+          "text": "Installing CA Certificate",
+          "line": 74
+        },
+        {
+          "level": 3,
+          "text": "Intercept Mode",
+          "line": 95
+        },
+        {
+          "level": 3,
+          "text": "Request History",
+          "line": 108
+        },
+        {
+          "level": 3,
+          "text": "Match & Replace",
+          "line": 115
+        },
+        {
+          "level": 2,
+          "text": "Repeater Module",
+          "line": 128
+        },
+        {
+          "level": 3,
+          "text": "Sending to Repeater",
+          "line": 132
+        },
+        {
+          "level": 3,
+          "text": "Using Repeater",
+          "line": 138
+        },
+        {
+          "level": 3,
+          "text": "Advanced Features",
+          "line": 157
+        },
+        {
+          "level": 2,
+          "text": "Intruder Module",
+          "line": 170
+        },
+        {
+          "level": 3,
+          "text": "Creating an Attack",
+          "line": 174
+        },
+        {
+          "level": 3,
+          "text": "Analyzing Results",
+          "line": 236
+        },
+        {
+          "level": 3,
+          "text": "Common Attack Patterns",
+          "line": 262
+        },
+        {
+          "level": 2,
+          "text": "Scanner Module",
+          "line": 295
+        },
+        {
+          "level": 3,
+          "text": "Starting a Scan",
+          "line": 299
+        },
+        {
+          "level": 3,
+          "text": "Understanding Results",
+          "line": 333
+        },
+        {
+          "level": 3,
+          "text": "Severity Levels",
+          "line": 351
+        },
+        {
+          "level": 3,
+          "text": "Exporting Results",
+          "line": 359
+        },
+        {
+          "level": 2,
+          "text": "Decoder Module",
+          "line": 375
+        },
+        {
+          "level": 3,
+          "text": "Supported Formats",
+          "line": 379
+        },
+        {
+          "level": 3,
+          "text": "Using Decoder",
+          "line": 395
+        },
+        {
+          "level": 2,
+          "text": "Comparer Module",
+          "line": 408
+        },
+        {
+          "level": 3,
+          "text": "Using Comparer",
+          "line": 412
+        },
+        {
+          "level": 2,
+          "text": "Spider Module",
+          "line": 431
+        },
+        {
+          "level": 3,
+          "text": "Starting a Crawl (from Target)",
+          "line": 436
+        },
+        {
+          "level": 3,
+          "text": "Discovered URLs",
+          "line": 444
+        },
+        {
+          "level": 2,
+          "text": "WebSocket Module",
+          "line": 456
+        },
+        {
+          "level": 3,
+          "text": "Intercepting WebSockets",
+          "line": 460
+        },
+        {
+          "level": 2,
+          "text": "HTTPQL Filtering",
+          "line": 474
+        },
+        {
+          "level": 3,
+          "text": "Basic Syntax",
+          "line": 478
+        },
+        {
+          "level": 3,
+          "text": "Operators",
+          "line": 486
+        },
+        {
+          "level": 3,
+          "text": "Fields",
+          "line": 494
+        },
+        {
+          "level": 3,
+          "text": "Complex Queries",
+          "line": 506
+        },
+        {
+          "level": 2,
+          "text": "Keyboard Shortcuts",
+          "line": 527
+        },
+        {
+          "level": 3,
+          "text": "Global",
+          "line": 529
+        },
+        {
+          "level": 3,
+          "text": "Module-Specific",
+          "line": 540
+        },
+        {
+          "level": 2,
+          "text": "Tips & Tricks",
+          "line": 553
+        },
+        {
+          "level": 3,
+          "text": "Performance",
+          "line": 555
+        },
+        {
+          "level": 3,
+          "text": "Security Testing",
+          "line": 567
+        },
+        {
+          "level": 3,
+          "text": "Workflow",
+          "line": 582
+        },
+        {
+          "level": 2,
+          "text": "Advanced Topics",
+          "line": 596
+        },
+        {
+          "level": 3,
+          "text": "Custom Payloads",
+          "line": 598
+        },
+        {
+          "level": 3,
+          "text": "Integration with Other Tools",
+          "line": 619
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "line": 635
+        },
+        {
+          "level": 3,
+          "text": "Proxy Issues",
+          "line": 637
+        },
+        {
+          "level": 3,
+          "text": "Performance Issues",
+          "line": 651
+        },
+        {
+          "level": 2,
+          "text": "Getting Help",
+          "line": 665
+        }
+      ]
+    },
+    {
+      "id": "api-contracts",
+      "source": "API_CONTRACTS.md",
+      "title": "Pentool API Contracts",
+      "bytes": 23479,
+      "sha256": "471c0b1df883278a89534bcd3d44c4ec50d21689fb2f648db7da681f23db695b",
+      "headings": [
+        {
+          "level": 1,
+          "text": "PENTOOL API CONTRACTS",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "TABLE OF CONTENTS",
+          "line": 8
+        },
+        {
+          "level": 2,
+          "text": "ProxyAPI",
+          "line": 24
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 29
+        },
+        {
+          "level": 4,
+          "text": "`create_proxy(host=\"127.0.0.1\", port=8080, cert_dir=\"/tmp/pentool_certs\", db_path=None) -> ProxyServer`",
+          "line": 31
+        },
+        {
+          "level": 4,
+          "text": "`set_proxy(proxy: ProxyServer) -> None`",
+          "line": 34
+        },
+        {
+          "level": 4,
+          "text": "`get_proxy() -> ProxyServer | None`",
+          "line": 37
+        },
+        {
+          "level": 4,
+          "text": "`is_running() -> bool`",
+          "line": 40
+        },
+        {
+          "level": 4,
+          "text": "`get_port() -> int` / `get_host() -> str`",
+          "line": 45
+        },
+        {
+          "level": 4,
+          "text": "`get_status() -> dict`",
+          "line": 48
+        },
+        {
+          "level": 4,
+          "text": "`get_requests(limit=100, method=None, host=None) -> list[InterceptedRequest]`",
+          "line": 51
+        },
+        {
+          "level": 4,
+          "text": "`find_request(req_id: str) -> InterceptedRequest | None`",
+          "line": 54
+        },
+        {
+          "level": 4,
+          "text": "`clear_requests() -> None`",
+          "line": 57
+        },
+        {
+          "level": 4,
+          "text": "`forward(req_id: str, modified_raw: str | None = None) -> None`",
+          "line": 60
+        },
+        {
+          "level": 4,
+          "text": "`drop(req_id: str) -> None`",
+          "line": 64
+        },
+        {
+          "level": 4,
+          "text": "`set_intercept(enabled: bool) -> None` / `get_intercept() -> bool`",
+          "line": 67
+        },
+        {
+          "level": 4,
+          "text": "`set_scope(hosts: list[str]) -> None` / `get_scope() -> list[str]`",
+          "line": 70
+        },
+        {
+          "level": 4,
+          "text": "`get_match_replace_rules() -> list[MatchReplaceRule]` / `set_match_replace_rules(rules) -> None`",
+          "line": 73
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict`",
+          "line": 76
+        },
+        {
+          "level": 4,
+          "text": "`import_project_data(data: dict) -> tuple[int, str]`",
+          "line": 79
+        },
+        {
+          "level": 2,
+          "text": "ScannerAPI *(PRO)*",
+          "line": 100
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 105
+        },
+        {
+          "level": 4,
+          "text": "`async start_active_scan(targets: list[str], check_names: list[str] | None = None, on_finding=None, on_progress=None, on_request=None, concurrency: int = 5, request_delay: float = 0.0) -> str`",
+          "line": 107
+        },
+        {
+          "level": 4,
+          "text": "`async stop_scan() -> None`",
+          "line": 110
+        },
+        {
+          "level": 4,
+          "text": "`is_scanning() -> bool`",
+          "line": 113
+        },
+        {
+          "level": 4,
+          "text": "`async get_findings(limit: int = 200) -> list[Finding]`",
+          "line": 116
+        },
+        {
+          "level": 4,
+          "text": "`async mark_false_positive(finding_id: str) -> None`",
+          "line": 119
+        },
+        {
+          "level": 4,
+          "text": "`async attach_passive(proxy_api=None) -> None` / `async detach_passive() -> None`",
+          "line": 121
+        },
+        {
+          "level": 4,
+          "text": "`set_passive_callback(callback: Callable[[Finding], None]) -> None`",
+          "line": 124
+        },
+        {
+          "level": 4,
+          "text": "`async generate_report(path: str, fmt: str = \"html\") -> None`",
+          "line": 126
+        },
+        {
+          "level": 4,
+          "text": "`register_check(check: BaseCheck) -> None` / `get_registered_checks() -> list[BaseCheck]`",
+          "line": 129
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict` / `import_project_data(data: dict) -> int`",
+          "line": 131
+        },
+        {
+          "level": 2,
+          "text": "IntruderAPI",
+          "line": 149
+        },
+        {
+          "level": 3,
+          "text": "Types",
+          "line": 154
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 184
+        },
+        {
+          "level": 4,
+          "text": "`async start_attack(config: IntruderConfig, on_result=None, on_progress=None) -> str`",
+          "line": 186
+        },
+        {
+          "level": 4,
+          "text": "`async pause() -> None` / `async resume() -> None` / `async stop() -> None`",
+          "line": 189
+        },
+        {
+          "level": 4,
+          "text": "`get_results() -> list[IntruderResult]`",
+          "line": 191
+        },
+        {
+          "level": 4,
+          "text": "`get_progress() -> tuple[int, int]`",
+          "line": 194
+        },
+        {
+          "level": 4,
+          "text": "`is_running -> bool` (property)",
+          "line": 197
+        },
+        {
+          "level": 4,
+          "text": "`async load_payloads(path: str) -> list[str]`",
+          "line": 199
+        },
+        {
+          "level": 4,
+          "text": "`async generate_numeric(start: int, end: int, step: int = 1) -> list[str]`",
+          "line": 200
+        },
+        {
+          "level": 4,
+          "text": "`async generate_chars(charset: str, min_len: int, max_len: int) -> list[str]`",
+          "line": 201
+        },
+        {
+          "level": 4,
+          "text": "`export_csv(path: str) -> None`",
+          "line": 202
+        },
+        {
+          "level": 4,
+          "text": "Tab / result persistence (SQLite-backed, not project-JSON)",
+          "line": 204
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict` / `import_project_data(data: dict) -> int`",
+          "line": 207
+        },
+        {
+          "level": 2,
+          "text": "SpiderAPI",
+          "line": 230
+        },
+        {
+          "level": 3,
+          "text": "Types",
+          "line": 235
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 249
+        },
+        {
+          "level": 4,
+          "text": "`SpiderAPI(config: SpiderConfig | None = None)` / `SpiderAPI.from_params(max_depth=3, max_pages=100, concurrency=5, timeout=10.0) -> SpiderAPI`",
+          "line": 251
+        },
+        {
+          "level": 4,
+          "text": "`async crawl(url: str, on_page=None, on_progress=None, extra_headers: dict | None = None) -> SpiderResult`",
+          "line": 253
+        },
+        {
+          "level": 4,
+          "text": "`stop() -> None`",
+          "line": 256
+        },
+        {
+          "level": 4,
+          "text": "`config -> SpiderConfig` (property)",
+          "line": 259
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict` / `import_project_data(data: dict) -> int`",
+          "line": 261
+        },
+        {
+          "level": 2,
+          "text": "RepeaterAPI",
+          "line": 275
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 280
+        },
+        {
+          "level": 4,
+          "text": "`RepeaterAPI(db_path: str, project_id: int | None = None, timeout: float = 30.0, verify_ssl: bool = False)`",
+          "line": 282
+        },
+        {
+          "level": 4,
+          "text": "`async send(request: ParsedRequest, tab_name: str = \"Tab\", save: bool = True) -> ParsedResponse`",
+          "line": 284
+        },
+        {
+          "level": 4,
+          "text": "`async save_to_history(request: ParsedRequest, response: ParsedResponse, tab_name: str = \"Tab\") -> int`",
+          "line": 287
+        },
+        {
+          "level": 4,
+          "text": "`async get_history(limit: int = 50, project_id: int | None = None) -> list[RepeaterEntry]`",
+          "line": 288
+        },
+        {
+          "level": 4,
+          "text": "`async get_entry(entry_id: int) -> RepeaterEntry | None`",
+          "line": 289
+        },
+        {
+          "level": 4,
+          "text": "`async delete_entry(entry_id: int) -> None`",
+          "line": 290
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict` / `import_project_data(data: dict) -> int`",
+          "line": 292
+        },
+        {
+          "level": 2,
+          "text": "TargetAPI",
+          "line": 312
+        },
+        {
+          "level": 3,
+          "text": "Methods",
+          "line": 317
+        },
+        {
+          "level": 4,
+          "text": "`TargetAPI(db_path: str = \"\")`",
+          "line": 319
+        },
+        {
+          "level": 4,
+          "text": "`sitemap -> SiteMap` (property) — direct access to the underlying `SiteMap` object.",
+          "line": 320
+        },
+        {
+          "level": 4,
+          "text": "`async load() -> None` / `async save() -> None`",
+          "line": 321
+        },
+        {
+          "level": 4,
+          "text": "`add_request(req: ParsedRequest) -> None`",
+          "line": 322
+        },
+        {
+          "level": 4,
+          "text": "`get_tree() -> dict[str, list[SiteNode]]`",
+          "line": 324
+        },
+        {
+          "level": 4,
+          "text": "`get_hosts() -> list[str]` / `get_paths(host: str) -> list[SiteNode]`",
+          "line": 325
+        },
+        {
+          "level": 4,
+          "text": "`set_in_scope(host: str, in_scope: bool) -> None`",
+          "line": 326
+        },
+        {
+          "level": 4,
+          "text": "`get_scope() -> list[str]`",
+          "line": 328
+        },
+        {
+          "level": 4,
+          "text": "`clear() -> None`",
+          "line": 330
+        },
+        {
+          "level": 4,
+          "text": "`export_json(path: str) -> None`",
+          "line": 331
+        },
+        {
+          "level": 4,
+          "text": "`export_project_data() -> dict` / `import_project_data(data: dict) -> int`",
+          "line": 332
+        },
+        {
+          "level": 2,
+          "text": "DecoderAPI",
+          "line": 349
+        },
+        {
+          "level": 3,
+          "text": "Functions",
+          "line": 354
+        },
+        {
+          "level": 4,
+          "text": "`encode_op(operation: str, text: str) -> str`",
+          "line": 356
+        },
+        {
+          "level": 4,
+          "text": "`decode_op(operation: str, text: str) -> str`",
+          "line": 359
+        },
+        {
+          "level": 4,
+          "text": "`run_chain(operations: list[str], text: str) -> tuple[str, list[str]]`",
+          "line": 364
+        },
+        {
+          "level": 4,
+          "text": "`decode_smart(text: str, max_depth: int = 8) -> str`",
+          "line": 367
+        },
+        {
+          "level": 4,
+          "text": "`detect_encoding(text: str) -> str | None`",
+          "line": 370
+        },
+        {
+          "level": 4,
+          "text": "`class DecoderChain`",
+          "line": 373
+        },
+        {
+          "level": 2,
+          "text": "ComparerAPI",
+          "line": 389
+        },
+        {
+          "level": 3,
+          "text": "Functions",
+          "line": 394
+        },
+        {
+          "level": 4,
+          "text": "`compare(left: str, right: str) -> DiffResult`",
+          "line": 396
+        },
+        {
+          "level": 4,
+          "text": "`compare_lines(left_lines: list[str], right_lines: list[str]) -> DiffResult`",
+          "line": 397
+        },
+        {
+          "level": 2,
+          "text": "SequencerAPI",
+          "line": 412
+        },
+        {
+          "level": 3,
+          "text": "Functions",
+          "line": 417
+        },
+        {
+          "level": 4,
+          "text": "`token_entropy(token: str) -> float`",
+          "line": 419
+        },
+        {
+          "level": 4,
+          "text": "`charset_size(token: str) -> int`",
+          "line": 422
+        },
+        {
+          "level": 3,
+          "text": "`class Sequencer`",
+          "line": 425
+        },
+        {
+          "level": 4,
+          "text": "`add_token(token: str) -> None` / `add_tokens_bulk(tokens: list[str]) -> int` / `add_from_text(text: str) -> int`",
+          "line": 428
+        },
+        {
+          "level": 4,
+          "text": "`extract_from_header(header_value: str, param: str) -> str | None`",
+          "line": 429
+        },
+        {
+          "level": 2,
+          "text": "ExportableAPI (base class)",
+          "line": 445
+        },
+        {
+          "level": 2,
+          "text": "ReconAPI *(PRO)*",
+          "line": 468
+        },
+        {
+          "level": 3,
+          "text": "DiscoveryRunner",
+          "line": 480
+        },
+        {
+          "level": 3,
+          "text": "Results",
+          "line": 507
+        },
+        {
+          "level": 3,
+          "text": "Requests and throttling",
+          "line": 550
+        },
+        {
+          "level": 2,
+          "text": "Common Patterns",
+          "line": 556
+        },
+        {
+          "level": 3,
+          "text": "Async vs. sync",
+          "line": 558
+        },
+        {
+          "level": 3,
+          "text": "Error handling",
+          "line": 566
+        },
+        {
+          "level": 3,
+          "text": "Import paths",
+          "line": 574
+        },
+        {
+          "level": 3,
+          "text": "EventBus",
+          "line": 581
+        },
+        {
+          "level": 3,
+          "text": "Licensing (PRO features)",
+          "line": 594
+        },
+        {
+          "level": 2,
+          "text": "Testing",
+          "line": 607
+        },
+        {
+          "level": 2,
+          "text": "CHANGELOG",
+          "line": 616
+        },
+        {
+          "level": 3,
+          "text": "v1.1 (2026-08-08)",
+          "line": 618
+        },
+        {
+          "level": 3,
+          "text": "v1.0 (2026-07-22)",
+          "line": 624
+        }
+      ]
+    },
+    {
+      "id": "ci-cd",
+      "source": "CI_CD.md",
+      "title": "Pentool CI/CD Integration Guide",
+      "bytes": 6072,
+      "sha256": "dca8e4ade8488088aee3ce02a40617aa7e7242332c3249352ec741719057bcdf",
+      "headings": [
+        {
+          "level": 1,
+          "text": "🔄 Pentool CI/CD Integration Guide",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "Quick Start",
+          "line": 7
+        },
+        {
+          "level": 2,
+          "text": "CLI Flags",
+          "line": 22
+        },
+        {
+          "level": 2,
+          "text": "Exit Codes",
+          "line": 47
+        },
+        {
+          "level": 2,
+          "text": "GitHub Actions Integration",
+          "line": 55
+        },
+        {
+          "level": 3,
+          "text": "Basic Scan",
+          "line": 57
+        },
+        {
+          "level": 3,
+          "text": "Full Pipeline with AI",
+          "line": 91
+        },
+        {
+          "level": 3,
+          "text": "Docker-based Pipeline",
+          "line": 135
+        },
+        {
+          "level": 2,
+          "text": "GitLab CI Integration",
+          "line": 167
+        },
+        {
+          "level": 2,
+          "text": "Docker",
+          "line": 188
+        },
+        {
+          "level": 3,
+          "text": "Build",
+          "line": 190
+        },
+        {
+          "level": 3,
+          "text": "Run (headless)",
+          "line": 196
+        },
+        {
+          "level": 3,
+          "text": "Run (TUI)",
+          "line": 202
+        },
+        {
+          "level": 3,
+          "text": "Docker Compose",
+          "line": 208
+        },
+        {
+          "level": 2,
+          "text": "Tips",
+          "line": 214
+        },
+        {
+          "level": 3,
+          "text": "Performance Tuning",
+          "line": 216
+        },
+        {
+          "level": 3,
+          "text": "CI/CD Best Practices",
+          "line": 224
+        },
+        {
+          "level": 3,
+          "text": "Troubleshooting",
+          "line": 232
+        }
+      ]
+    },
+    {
+      "id": "first-run",
+      "source": "i18n/en/FIRST_RUN.md",
+      "title": "First Run - Certificate & First Intercept",
+      "bytes": 3199,
+      "sha256": "6b2639c06e8f04bd2fb8990d761de957766662fd4265e6326e2ccddb177f5d38",
+      "headings": [
+        {
+          "level": 1,
+          "text": "🚀 First Run — Certificate & First Intercept",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "1. Install and launch",
+          "line": 18
+        },
+        {
+          "level": 2,
+          "text": "2. Start the proxy",
+          "line": 28
+        },
+        {
+          "level": 2,
+          "text": "3. Download and install the CA certificate",
+          "line": 34
+        },
+        {
+          "level": 2,
+          "text": "4. Intercept your first request",
+          "line": 61
+        }
+      ]
+    },
+    {
+      "id": "terminals",
+      "source": "i18n/en/TERMINALS.md",
+      "title": "Terminal support",
+      "bytes": 6025,
+      "sha256": "652dfab2d297f2cc54f09934718adb99c644dda40dee40799e6d7c06df1741c9",
+      "headings": [
+        {
+          "level": 1,
+          "text": "Terminal support",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "Why these three",
+          "line": 23
+        },
+        {
+          "level": 2,
+          "text": "Recommended configs",
+          "line": 43
+        },
+        {
+          "level": 2,
+          "text": "Install and launch",
+          "line": 100
+        },
+        {
+          "level": 2,
+          "text": "If something looks wrong",
+          "line": 132
+        }
+      ]
+    },
+    {
+      "id": "plugin-development",
+      "source": "i18n/en/PLUGIN_DEVELOPMENT.md",
+      "title": "Writing a Pentool Plugin",
+      "bytes": 5722,
+      "sha256": "51a843fb5e8b9172508639a9bff4345b95ccd2300448a1e0990e6ae855447d51",
+      "headings": [
+        {
+          "level": 1,
+          "text": "🧩 Writing a Pentool Plugin",
+          "line": 1
+        },
+        {
+          "level": 2,
+          "text": "Where plugins live",
+          "line": 9
+        },
+        {
+          "level": 2,
+          "text": "Minimal plugin",
+          "line": 26
+        },
+        {
+          "level": 2,
+          "text": "`BasePlugin` attributes",
+          "line": 75
+        },
+        {
+          "level": 2,
+          "text": "What you can register via `PluginHook`",
+          "line": 88
+        },
+        {
+          "level": 3,
+          "text": "`register_screen(name, widget_class, hotkey=None)`",
+          "line": 98
+        },
+        {
+          "level": 3,
+          "text": "`register_cli_command(group_name, command)`",
+          "line": 102
+        },
+        {
+          "level": 3,
+          "text": "`register_scanner(scanner_class)`",
+          "line": 106
+        },
+        {
+          "level": 3,
+          "text": "`register_passive_check(check_class)`",
+          "line": 129
+        },
+        {
+          "level": 2,
+          "text": "PRO-gated plugins",
+          "line": 136
+        },
+        {
+          "level": 2,
+          "text": "Testing your plugin",
+          "line": 152
+        },
+        {
+          "level": 2,
+          "text": "See also",
+          "line": 162
+        }
+      ]
+    }
+  ]
+}
