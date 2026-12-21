@@ -38,9 +38,9 @@ def test_schemas_strict_and_descriptions_untrusted():
 
 def test_start_bad_target_does_not_touch_runtime():
     result = intruder_tools.HANDLERS["intruder_start"]({"target": "example.com"}, None)
-    assert result == {"error": "invalid_arguments: intruder_start (target)"}
+    assert result == {"error": "invalid_arguments: intruder_start"}
     assert intruder_tools.HANDLERS["intruder_start"]({}, None) == {
-        "error": "invalid_arguments: intruder_start (target)"
+        "error": "invalid_arguments: intruder_start"
     }
 
 
@@ -49,6 +49,26 @@ def test_start_template_too_large():
         {"target": "https://example.com", "template": "x" * 20000}, None
     )
     assert result == {"error": "template_too_large"}
+
+
+def test_start_missing_template_or_payload_sets_is_invalid_arguments():
+    result = intruder_tools.HANDLERS["intruder_start"](
+        {
+            "target": "https://example.com",
+            "template": "GET / HTTP/1.1\r\nHost: a\r\n\r\n",
+            "attack_type": "sniper",
+        },
+        None,
+    )
+    assert result == {"error": "invalid_arguments: intruder_start"}
+
+
+def test_start_template_without_host_is_ambiguous():
+    result = intruder_tools.HANDLERS["intruder_start"](
+        {"template": "GET / HTTP/1.1\r\n\r\n", "attack_type": "sniper", "payload_sets": [["1"]]},
+        None,
+    )
+    assert result == {"error": "ambiguous_host", "hosts": []}
 
 
 def test_start_bogus_attack_type_is_invalid_arguments():

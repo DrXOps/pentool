@@ -226,9 +226,9 @@ def _decoder_op(args: dict[str, Any], rt: Any) -> dict[str, Any]:
         return {"error": "invalid_arguments: decoder_op"}
     try:
         result = decoder.encode_op(op, text) if direction == "encode" else decoder.decode_op(op, text)
-    except Exception as exc:
-        logger.debug("mcp.sys_tools: decoder op %r failed: %s", op, exc, exc_info=True)
-        return {"error": f"decoder_failed: {exc}"}
+    except Exception:
+        logger.warning("mcp decoder_op failed", exc_info=True)
+        return {"error": "decoder_op_failed"}
     return {"result": result}
 
 
@@ -243,9 +243,9 @@ def _decoder_chain(args: dict[str, Any], rt: Any) -> dict[str, Any]:
         return {"error": "invalid_arguments: decoder_chain", "steps": []}
     try:
         result, steps = decoder.run_chain(operations, text)
-    except Exception as exc:
-        logger.warning("mcp.sys_tools: decoder_chain failed", exc_info=True)
-        return {"error": f"decoder_failed: {exc}", "steps": []}
+    except Exception:
+        logger.warning("mcp decoder_chain failed", exc_info=True)
+        return {"error": "decoder_chain_failed", "steps": []}
     return {"result": _json_safe(result), "steps": _json_safe(steps)}
 
 
@@ -256,9 +256,9 @@ def _decoder_smart(args: dict[str, Any], rt: Any) -> dict[str, Any]:
     max_depth = _clamp_int(args.get("max_depth", 8), 1, 8, 8)
     try:
         result = decoder.decode_smart(text, max_depth)
-    except Exception as exc:
-        logger.warning("mcp.sys_tools: decoder_smart failed", exc_info=True)
-        return {"error": f"decoder_failed: {exc}"}
+    except Exception:
+        logger.warning("mcp decoder_smart failed", exc_info=True)
+        return {"error": "decoder_smart_failed"}
     return {"result": result}
 
 
@@ -272,9 +272,9 @@ def _comparer_diff(args: dict[str, Any], rt: Any) -> dict[str, Any]:
         return {"error": "invalid_arguments: comparer_diff", "stats": {}, "lines": [], "total": 0}
     try:
         result = comparer.compare(left, right)
-    except Exception as exc:
-        logger.warning("mcp.sys_tools: comparer_diff failed", exc_info=True)
-        return {"error": f"comparer_failed: {exc}", "stats": {}, "lines": [], "total": 0}
+    except Exception:
+        logger.warning("mcp comparer_diff failed", exc_info=True)
+        return {"error": "comparer_diff_failed", "stats": {}, "lines": [], "total": 0}
     try:
         data = asdict(result)
     except (TypeError, ValueError):
@@ -323,9 +323,9 @@ def _sequencer_analyze(args: dict[str, Any], rt: Any) -> dict[str, Any]:
         return {"error": "invalid_arguments: sequencer_analyze", "count": 0}
     try:
         report = seq.analyze()
-    except Exception as exc:
-        logger.warning("mcp.sys_tools: sequencer analyze failed", exc_info=True)
-        return {"error": f"sequencer_failed: {exc}", "count": 0}
+    except Exception:
+        logger.warning("mcp sequencer_analyze failed", exc_info=True)
+        return {"error": "sequencer_analyze_failed", "count": 0}
     out = _json_safe(report)
     if not isinstance(out, dict):
         out = {}

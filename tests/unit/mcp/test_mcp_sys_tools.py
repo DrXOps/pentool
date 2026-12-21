@@ -67,7 +67,7 @@ def test_decoder_op_base64_roundtrip():
 
 def test_decoder_op_invalid_op_and_missing_arguments():
     bad_op = _call("decoder_op", {"op": "No Such Operation", "text": "x", "direction": "encode"})
-    assert bad_op["error"].startswith("decoder_failed:")
+    assert bad_op == {"error": "decoder_op_failed"}
     missing = _call("decoder_op", {"op": "Base64 Encode"})
     assert missing == {"error": "invalid_arguments: decoder_op"}
 

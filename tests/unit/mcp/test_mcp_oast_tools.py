@@ -38,7 +38,7 @@ def test_registry_shape():
     names = [tool["name"] for tool in oast_tools.TOOLS]
     assert names == ["oast_token", "oast_interactions"]
     assert set(oast_tools.HANDLERS) == set(names)
-    assert oast_tools.ACTIVE_TOOLS == {"oast_token"}
+    assert oast_tools.ACTIVE_TOOLS == {"oast_token", "oast_interactions"}
     assert oast_tools.PRO_FEATURES == {
         "oast_token": "scanner_pro",
         "oast_interactions": "scanner_pro",

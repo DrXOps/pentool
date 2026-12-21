@@ -30,7 +30,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "oast_interactions",
         "description": (
-            "Poll OAST collaborator interactions recorded after the given interaction id "
+            "Active tool: performs an outbound request to the OAST collaborator service and "
+            "polls interactions recorded after the given interaction id "
             "(at most 200 items plus last_id for the next poll). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
@@ -110,7 +111,7 @@ HANDLERS = {
     "oast_interactions": _oast_interactions,
 }
 
-ACTIVE_TOOLS: set[str] = {"oast_token"}
+ACTIVE_TOOLS: set[str] = {"oast_token", "oast_interactions"}
 PRO_FEATURES: dict[str, str] = {
     "oast_token": "scanner_pro",
     "oast_interactions": "scanner_pro",
