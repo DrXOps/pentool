@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from pentool.core.license import LicenseInfo
+from pentool.mcp.runtime import Runtime
 from pentool.mcp.server import serve
 from pentool.mcp.tools import TOOLS, call_tool
 
@@ -20,6 +21,9 @@ def _pro_license(monkeypatch):
     import pentool.core.license as lic
 
     monkeypatch.setattr(lic, "get_session_license", lambda: _PRO)
+    # Keep the server's default DB lookup independent of the runner's real config:
+    # an earlier test may have created ~/.config/pentool with a db_path.
+    monkeypatch.setattr(Runtime, "_load_cfg", staticmethod(lambda: None))
 
 
 def _run(*messages: dict) -> list[dict]:
