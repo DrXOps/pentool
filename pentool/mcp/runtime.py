@@ -63,7 +63,7 @@ class Runtime:
             from pentool.core.config import get_config
 
             return get_config()
-        except Exception:
+        except Exception:  # logging-ok: optional config load; the server runs with defaults
             logger.debug("mcp runtime: config load failed", exc_info=True)
             return None
 

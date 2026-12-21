@@ -10,7 +10,6 @@ import pytest
 
 from pentool.mcp import guard
 
-
 # --- host_of ---------------------------------------------------------------
 
 

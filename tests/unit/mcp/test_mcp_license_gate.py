@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 
-import pytest
-
 from pentool.core.license import LicenseInfo
 from pentool.mcp.tools import call_tool
 

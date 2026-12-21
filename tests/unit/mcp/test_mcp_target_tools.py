@@ -73,7 +73,7 @@ def _node():
         methods={"GET", "POST"},
         request_count=4,
         last_status=200,
-        _secret_private="_hidden",
+        _secret_private="_hidden",  # pragma: allowlist secret
         blob=object(),
     )
 

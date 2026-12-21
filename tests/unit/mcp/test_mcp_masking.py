@@ -14,7 +14,7 @@ def test_mask_text_cookie_and_authorization_headers():
 
 
 def test_mask_text_json_password():
-    assert mask_text('{"password": "supersecret"}') == '{"password": "***"}'
+    assert mask_text('{"password": "supersecret"}') == '{"password": "***"}'  # pragma: allowlist secret
 
 
 def test_mask_text_query_token():
@@ -26,7 +26,7 @@ def test_mask_text_query_token():
 def test_mask_value_nested_dict_and_list():
     value = {
         "user": "alice",
-        "api_key": "secret",
+        "api_key": "secret",  # pragma: allowlist secret
         "nested": {"password": "p", "values": ["?token=abc", "plain"]},
     }
     masked = mask_value(value)

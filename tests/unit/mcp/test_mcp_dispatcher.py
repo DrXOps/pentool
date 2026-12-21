@@ -79,7 +79,7 @@ def test_pro_tool_requires_a_licence(monkeypatch, runtime):
 
 def test_handler_output_is_masked(monkeypatch, runtime):
     name = "fake_masking_tool"
-    _register(monkeypatch, name, lambda args, rt: {"password": "hunter2"})
+    _register(monkeypatch, name, lambda args, rt: {"password": "hunter2"})  # pragma: allowlist secret
     result = tools.call_tool(name, {}, rt=runtime)
     assert result["password"] == "***"
     assert "hunter2" not in json.dumps(result)
