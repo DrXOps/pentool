@@ -7,7 +7,6 @@ directly with sqlite3 in read-only mode and fails defensively.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import sqlite3

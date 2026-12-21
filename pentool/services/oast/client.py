@@ -51,6 +51,7 @@ class OastClient:
 
             return get_machine_id()
         except Exception:
+            logger.debug("oast: machine id unavailable", exc_info=True)
             return ""
 
     def _request(
