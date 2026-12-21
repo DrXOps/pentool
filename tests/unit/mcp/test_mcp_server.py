@@ -68,7 +68,10 @@ def test_tools_list_has_three_tools_with_schemas():
     (resp,) = _run({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tools = resp["result"]["tools"]
     names = [t["name"] for t in tools]
-    assert names == ["scan_status", "findings_list", "proxy_history"]
+    # The legacy three are still there; the registry grew the list, it did not replace them.
+    assert {"scan_status", "findings_list", "proxy_history"} <= set(names)
+    assert len(names) == len(set(names)), "tool names must be unique"
+    assert names == [t["name"] for t in TOOLS]
     for tool in tools:
         assert tool["description"]
         assert tool["inputSchema"]["type"] == "object"

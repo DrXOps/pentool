@@ -9,6 +9,7 @@ Forbidden imports:
     - tui/ → storage/    (through services/)
     - tui/ → core/db_schema (schema belongs to services; `services/project_settings.py` is the door)
     - tui/ → services/* outside the façade allowlist below
+    - mcp/ → modules/, storage/, core/db_schema, tui/, cli/, services/* outside its allowlist
     - modules/ → tui/, api/, cli/
     - core/ → modules/, tui/, api/, cli/
     - utils/ → any other pentool layer
@@ -40,6 +41,23 @@ TUI_ALLOWED_SERVICES: tuple[str, ...] = (
     "pentool.services.oast",  # OAST collaborator client (token + interactions polling)
 )
 
+#: Service modules the MCP layer may import directly. The MCP server is a front-end
+#: over the same façades the TUI uses: it calls a service through its public entry
+#: points and never reaches into `modules/`, `storage/` or the schema module.
+MCP_ALLOWED_SERVICES: tuple[str, ...] = (
+    "pentool.services.ai",
+    "pentool.services.ai_endpoints",
+    "pentool.services.ai_ranking",
+    "pentool.services.custom_header",
+    "pentool.services.host_limit",
+    "pentool.services.project_settings",
+    "pentool.services.proxy_service",
+    "pentool.services.repeater_service",
+    "pentool.services.scan_service",
+    "pentool.services.oast",
+    "pentool.services.tech_detector",
+)
+
 # Rules: (layer, forbidden imports from that layer)
 FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
     # tui/ must not import modules/ or storage/ directly: modules via api/, storage via
@@ -47,8 +65,9 @@ FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
     # module is the data layer too — the service façade is `services/project_settings.py`.
     ("tui", ["pentool.modules", "pentool.storage", "pentool.core.db_schema"]),
     # mcp/ is a front-end (stdio JSON-RPC): talks to the project database with
-    # sqlite3 directly; schema/services/modules are off limits.
-    ("mcp", ["pentool.modules", "pentool.storage", "pentool.core.db_schema"]),
+    # sqlite3 directly; schema/services/modules are off limits. It is a separate
+    # process with no TUI or CLI of its own, so those layers are off limits too.
+    ("mcp", ["pentool.modules", "pentool.storage", "pentool.core.db_schema", "pentool.tui", "pentool.cli"]),
     # modules/ must not import tui/, api/, cli/
     ("modules", ["pentool.tui", "pentool.api", "pentool.cli"]),
     # core/ must not import modules/, tui/, api/
@@ -84,11 +103,12 @@ def check_imports(
     imports: list[str],
     forbidden: list[str],
     allowed_services: tuple[str, ...] | None = None,
+    layer: str = "TUI",
 ) -> list[str]:
     """Pure rule: violations for forbidden prefixes and for service imports outside the list.
 
-    `allowed_services` is set only for the `tui` layer; with it, any `pentool.services.*`
-    import not covered by the allowlist is a violation too.
+    `allowed_services` is set for the `tui` and `mcp` layers; with it, any
+    `pentool.services.*` import not covered by the allowlist is a violation too.
     """
     violations: list[str] = []
     for imp in imports:
@@ -98,7 +118,7 @@ def check_imports(
         if allowed_services is not None and imp.startswith("pentool.services"):
             is_service = imp == "pentool.services" or imp.startswith("pentool.services.")
             if is_service and not any(imp == allowed or imp.startswith(allowed + ".") for allowed in allowed_services):
-                violations.append(f"service '{imp}' is not in the TUI allowlist (add a façade method)")
+                violations.append(f"service '{imp}' is not in the {layer} allowlist (add a façade method)")
     return violations
 
 
@@ -106,12 +126,13 @@ def check_file(
     file_path: Path,
     forbidden: list[str],
     allowed_services: tuple[str, ...] | None = None,
+    layer: str = "TUI",
 ) -> list[str]:
     """Check a single file. Return a list of violations."""
     imported = get_imports(file_path)
     return [
         f"  ❌ {file_path.relative_to(PACKAGE_ROOT.parent)}: {violation}"
-        for violation in check_imports(imported, forbidden, allowed_services)
+        for violation in check_imports(imported, forbidden, allowed_services, layer)
     ]
 
 
@@ -124,13 +145,18 @@ def main() -> int:
         layer_dir = PACKAGE_ROOT / layer
         if not layer_dir.exists():
             continue
-        allowed_services = TUI_ALLOWED_SERVICES if layer == "tui" else None
+        if layer == "tui":
+            allowed_services: tuple[str, ...] | None = TUI_ALLOWED_SERVICES
+        elif layer == "mcp":
+            allowed_services = MCP_ALLOWED_SERVICES
+        else:
+            allowed_services = None
 
         for py_file in layer_dir.rglob("*.py"):
             if "__pycache__" in py_file.parts:
                 continue
             checked_files += 1
-            violations = check_file(py_file, forbidden, allowed_services)
+            violations = check_file(py_file, forbidden, allowed_services, layer.upper())
             all_violations.extend(violations)
 
     print(f"🔍 Files checked: {checked_files}")

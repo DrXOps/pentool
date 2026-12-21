@@ -230,11 +230,88 @@ def mcp_group() -> None:
 @click.option("--project", "project_path", default=None, type=click.Path(), help="Project database path.")
 @click.option("--db", "db_path", default=None, type=click.Path(), help="Alias for --project.")
 @click.option("--read-only/--no-read-only", default=True, help="Block write tools (all current tools are read-only).")
-def mcp_serve(project_path: str | None, db_path: str | None, read_only: bool) -> None:
+@click.option(
+    "--allow-active",
+    is_flag=True,
+    default=False,
+    help="Enable active tools (network requests, writes). Still subject to scope guard, limits and PRO gate.",
+)
+@click.option(
+    "--unsafe-any-host",
+    is_flag=True,
+    default=False,
+    help="Skip the scope host check for active tools (logged and stamped into every audit line).",
+)
+@click.option(
+    "--tool",
+    "tools",
+    multiple=True,
+    help="Restrict the server to these tools (repeatable, comma-separated).",
+)
+@click.option(
+    "--export-dir",
+    "export_dir",
+    default=None,
+    type=click.Path(),
+    help="Directory that file-writing tools may write into.",
+)
+@click.pass_context
+def mcp_serve(
+    ctx: click.Context,
+    project_path: str | None,
+    db_path: str | None,
+    read_only: bool,
+    allow_active: bool,
+    unsafe_any_host: bool,
+    tools: tuple[str, ...],
+    export_dir: str | None,
+) -> None:
     """Run the Pentool Agent MCP server over stdio."""
-    from pentool.mcp.server import serve
+    from click.core import ParameterSource
 
-    serve(db_path=db_path or project_path, read_only=read_only)
+    from pentool.mcp.server import serve
+    from pentool.mcp.tools import TOOLS
+
+    # `--read-only` wins over `--allow-active` when the user asked for both, so an
+    # explicit "block writes" is never silently turned into "allow writes".
+    explicit_read_only = ctx.get_parameter_source("read_only") == ParameterSource.COMMANDLINE and read_only
+    if allow_active and explicit_read_only:
+        click.echo("mcp: --read-only and --allow-active both given; staying read-only", err=True)
+        allow_active = False
+    effective_read_only = read_only and not allow_active
+
+    all_names = [t["name"] for t in TOOLS]
+    allowlist: list[str] | None = None
+    if tools:
+        allowlist = []
+        for chunk in tools:
+            for name in chunk.split(","):
+                name = name.strip()
+                if name and name not in allowlist:
+                    allowlist.append(name)
+        unknown = [name for name in allowlist if name not in all_names]
+        if unknown:
+            click.echo(
+                f"mcp: unknown tool(s): {', '.join(unknown)} (use --tool with a name from tools/list)",
+                err=True,
+            )
+            raise SystemExit(2)
+
+    mode = "read-only" if effective_read_only else "active"
+    scope = "unsafe-any-host" if unsafe_any_host else "guarded"
+    tools_summary = (
+        f"{len(allowlist)}/{len(all_names)} ({','.join(allowlist)})" if allowlist is not None else str(len(all_names))
+    )
+    click.echo(f"mcp: mode={mode} tools={tools_summary} scope={scope}", err=True)
+
+    serve(
+        db_path=db_path or project_path,
+        read_only=effective_read_only,
+        allow_active=allow_active,
+        unsafe_any_host=unsafe_any_host,
+        allowlist=allowlist,
+        export_dir=export_dir,
+    )
 
 
 cli.add_command(mcp_group)
