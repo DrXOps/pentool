@@ -9,7 +9,6 @@
       "source": "INSTALLATION.md",
       "title": "Pentool Installation Guide",
       "bytes": 6186,
-      "sha256": "77c9c641da3f4eb9ce5ecc51abd9cec7fdc1af72473f70caddcf0b5e746eb319",
       "headings": [
         {
           "level": 1,
@@ -183,7 +182,6 @@
       "source": "QUICKSTART.md",
       "title": "Pentool Quick Start Guide",
       "bytes": 4243,
-      "sha256": "cde9da7c7ca84ae06f417998387c4224b9b06b327427bb0ce16f36bc65425300",
       "headings": [
         {
           "level": 1,
@@ -287,7 +285,6 @@
       "source": "USER_GUIDE.md",
       "title": "Pentool User Guide",
       "bytes": 14721,
-      "sha256": "79e6fa832514d49335c5154041016bc191b0c6a65e1203351476bd6824086b62",
       "headings": [
         {
           "level": 1,
@@ -566,7 +563,6 @@
       "source": "API_CONTRACTS.md",
       "title": "Pentool API Contracts",
       "bytes": 23479,
-      "sha256": "471c0b1df883278a89534bcd3d44c4ec50d21689fb2f648db7da681f23db695b",
       "headings": [
         {
           "level": 1,
@@ -1125,7 +1121,6 @@
       "source": "CI_CD.md",
       "title": "Pentool CI/CD Integration Guide",
       "bytes": 6072,
-      "sha256": "dca8e4ade8488088aee3ce02a40617aa7e7242332c3249352ec741719057bcdf",
       "headings": [
         {
           "level": 1,
@@ -1224,7 +1219,6 @@
       "source": "i18n/en/FIRST_RUN.md",
       "title": "First Run - Certificate & First Intercept",
       "bytes": 3199,
-      "sha256": "6b2639c06e8f04bd2fb8990d761de957766662fd4265e6326e2ccddb177f5d38",
       "headings": [
         {
           "level": 1,
@@ -1258,7 +1252,6 @@
       "source": "i18n/en/TERMINALS.md",
       "title": "Terminal support",
       "bytes": 6025,
-      "sha256": "652dfab2d297f2cc54f09934718adb99c644dda40dee40799e6d7c06df1741c9",
       "headings": [
         {
           "level": 1,
@@ -1292,7 +1285,6 @@
       "source": "i18n/en/PLUGIN_DEVELOPMENT.md",
       "title": "Writing a Pentool Plugin",
       "bytes": 5722,
-      "sha256": "51a843fb5e8b9172508639a9bff4345b95ccd2300448a1e0990e6ae855447d51",
       "headings": [
         {
           "level": 1,
