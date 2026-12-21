@@ -26,30 +26,62 @@ except (ImportError, AttributeError):  # pragma: no cover - fallback path
 # ---------------------------------------------------------------------------
 
 
-def host_of(target: str) -> str:
-    """Extract a lowercase hostname from a URL, raw HTTP request or host:port."""
+def _normalise_host(value: str) -> str:
+    """Lowercase, strip port and trailing dot from a host(port) value."""
+    host = (value or "").strip().lower().rstrip(".")
+    if not host:
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end != -1 else host
+    return host.split(":", 1)[0].split("/", 1)[0].rstrip(".")
+
+
+def hosts_of(target: str) -> list[str]:
+    """Extract every plausible lowercase hostname from a URL, raw HTTP request or host:port.
+
+    For a raw HTTP request this covers the host of an absolute-form request
+    line (``GET http://host/path HTTP/1.1``) and every ``Host:`` header line;
+    the result is de-duplicated in first-seen order.
+    """
     text = (target or "").strip()
     if not text:
-        return ""
-    host = ""
+        return []
+    found: list[str] = []
+
+    def _add(value: str) -> None:
+        host = _normalise_host(value)
+        if host and host not in found:
+            found.append(host)
+
+    lines = text.splitlines()
+    first = lines[0] if lines else ""
+    if " HTTP/" in first:
+        parts = first.split(" HTTP/", 1)[0].split()
+        if len(parts) >= 2 and "://" in parts[1]:
+            try:
+                _add(urllib.parse.urlsplit(parts[1]).hostname or "")
+            except ValueError:
+                pass
+        for line in lines[1:]:
+            stripped = line.strip()
+            if stripped.lower().startswith("host:"):
+                _add(stripped.split(":", 1)[1].strip())
+        return found
     if "://" in text:
         try:
-            host = urllib.parse.urlsplit(text).hostname or ""
+            _add(urllib.parse.urlsplit(text).hostname or "")
         except ValueError:
-            host = ""
-    else:
-        lines = text.splitlines()
-        first = lines[0] if lines else ""
-        if " HTTP/" in first:
-            for line in lines[1:]:
-                stripped = line.strip()
-                if stripped.lower().startswith("host:"):
-                    host = stripped.split(":", 1)[1].strip()
-                    break
-        else:
-            host = text.split("/", 1)[0].split(":", 1)[0]
-    host = host.strip().lower().rstrip(".")
-    return host
+            pass
+        return found
+    _add(text.split("/", 1)[0])
+    return found
+
+
+def host_of(target: str) -> str:
+    """Extract a lowercase hostname from a URL, raw HTTP request or host:port."""
+    hosts = hosts_of(target)
+    return hosts[0] if hosts else ""
 
 
 def merge_scope(*lists: Iterable[str]) -> list[str]:

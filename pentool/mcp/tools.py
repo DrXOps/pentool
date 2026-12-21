@@ -97,7 +97,8 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def _db_error(exc: Exception) -> dict[str, Any]:
-    return {"error": f"database_error: {exc}", "items": [], "total": 0}
+    logger.warning("mcp db error", exc_info=True)
+    return {"error": "database_error", "items": [], "total": 0}
 
 
 def scan_status(args: dict[str, Any], rt: Any) -> dict[str, Any]:
@@ -272,6 +273,16 @@ TOOLS: list[dict[str, Any]] = [*_LEGACY_TOOLS, *ALL_TOOLS]
 # Dispatch
 # ---------------------------------------------------------------------------
 
+#: Arguments that can carry a destination host for a scope-guarded tool.
+_HOST_ARG_KEYS: tuple[str, ...] = (
+    "target",
+    "url",
+    "raw_request",
+    "modified_raw",
+    "template",
+    "host",
+)
+
 
 def _safe_audit(
     name: str,
@@ -337,24 +348,27 @@ def call_tool(
     clean_args, clamped = guard.clamp_args(name, args)
 
     if name in SCOPE_GUARDED_TOOLS:
-        raw = (
-            clean_args.get("target")
-            or clean_args.get("url")
-            or clean_args.get("raw_request")
-            or ""
-        )
-        host = guard.host_of(str(raw))
-        deny = active_rt.check_target(name, host)
-        if deny:
-            _safe_audit(
-                name,
-                clean_args,
-                0,
-                False,
-                error=str(deny.get("error")),
-                rt=active_rt,
-            )
-            return deny
+        hosts: list[str] = []
+        for key in _HOST_ARG_KEYS:
+            value = clean_args.get(key)
+            if isinstance(value, str):
+                for host in guard.hosts_of(value):
+                    if host not in hosts:
+                        hosts.append(host)
+        if not hosts:
+            hosts = [""]
+        for host in hosts:
+            deny = active_rt.check_target(name, host)
+            if deny:
+                _safe_audit(
+                    name,
+                    clean_args,
+                    0,
+                    False,
+                    error=str(deny.get("error")),
+                    rt=active_rt,
+                )
+                return deny
 
     over = guard.LIMITER.check(name)
     if over:
