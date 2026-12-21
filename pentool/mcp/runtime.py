@@ -64,6 +64,7 @@ class Runtime:
 
             return get_config()
         except Exception:
+            logger.debug("mcp runtime: config load failed", exc_info=True)
             return None
 
     # -- policy properties -------------------------------------------------
@@ -215,6 +216,7 @@ class Runtime:
         try:
             coro = factory()
         except Exception as exc:
+            logger.debug("mcp runtime: job factory failed", exc_info=True)
             with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
@@ -240,6 +242,7 @@ class Runtime:
                 except (asyncio.CancelledError, concurrent.futures.CancelledError):
                     job.state = "cancelled"
                 except Exception as exc:
+                    logger.debug("mcp runtime: job failed", exc_info=True)
                     job.state = "error"
                     job.error = str(exc)
                 else:
@@ -293,6 +296,7 @@ class Runtime:
         try:
             return bool(fut.cancel())
         except Exception:
+            logger.debug("mcp runtime: cancel failed", exc_info=True)
             return False
 
     # -- teardown ----------------------------------------------------------

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 try:  # optional helper from a sibling module; tolerate absence
     from pentool.mcp.masking import clamp as _external_clamp  # type: ignore
-except Exception:  # pragma: no cover - fallback path
+except (ImportError, AttributeError):  # pragma: no cover - fallback path
     _external_clamp = None  # type: ignore
 
 
@@ -104,8 +104,8 @@ def scope_rules(db_path: str | None) -> list[str]:
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except (sqlite3.Error, OSError) as exc:
+                logger.debug("mcp.guard: connection close failed: %s", exc)
     return merge_scope(*parts)
 
 
@@ -262,7 +262,7 @@ def _clamp_int(value: int, lo: int, hi: int) -> int:
             result = _external_clamp(value, lo, hi)
             if isinstance(result, int):
                 return max(lo, min(hi, result))
-        except Exception:
+        except (TypeError, ValueError):
             pass
     return max(lo, min(hi, value))
 

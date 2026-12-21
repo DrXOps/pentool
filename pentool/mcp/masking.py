@@ -1,7 +1,10 @@
 """Secret masking and truncation for MCP tool output."""
 
+import logging
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _HEADER_RE = re.compile(
     r"(?im)^(\s*(?:cookie|authorization|set-cookie|x-api-key|proxy-authorization)\s*:\s*)(.+)$"
@@ -69,7 +72,7 @@ def clean_item(item: dict) -> dict:
             else:
                 out[key] = value
     except Exception:
-        pass
+        logger.debug("clean_item failed", exc_info=True)
     if truncated:
         out["truncated"] = True
     return out

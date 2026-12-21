@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _MAX_BYTES = 5 * 1024 * 1024
 _KEEP = 3
@@ -93,4 +96,5 @@ def write_audit(
     except OSError as exc:
         print(f"[mcp-audit] write failed: {exc}", file=sys.stderr)
     except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("mcp audit write failed", exc_info=True)
         print(f"[mcp-audit] unexpected audit failure: {exc}", file=sys.stderr)
