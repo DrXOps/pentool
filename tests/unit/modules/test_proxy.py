@@ -207,6 +207,37 @@ class TestProxyServerStartStop:
         await server.stop()
         assert server.is_running is False
 
+    @pytest.mark.asyncio
+    async def test_start_without_so_reuseport(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import asyncio
+        import socket
+        from unittest.mock import AsyncMock, MagicMock
+
+        from pentool.modules import proxy as proxy_module
+        from pentool.modules.proxy import ProxyServer
+
+        monkeypatch.delattr(socket, "SO_REUSEPORT", raising=False)
+        fake_server = MagicMock()
+        fake_server.wait_closed = AsyncMock()
+        fake_server.sockets = [MagicMock()]
+        fake_server.sockets[0].getsockname.return_value = ("127.0.0.1", 19092)
+        fake_start_server = AsyncMock(return_value=fake_server)
+        monkeypatch.setattr(asyncio, "start_server", fake_start_server)
+        monkeypatch.setattr(proxy_module, "load_or_create_ca", lambda cert_dir: ("ca.crt", "ca.key"))
+
+        server = ProxyServer(
+            host="127.0.0.1",
+            port=19092,
+            cert_dir="unused-certs-dir",
+        )
+        await server.start()
+        await server.stop()
+
+        fake_start_server.assert_awaited_once()
+        kwargs = fake_start_server.await_args.kwargs
+        assert kwargs.get("reuse_port") in (False, None)
+        assert kwargs.get("reuse_address") is True
+
 
 class TestInterceptedRequestSerialization:
     def test_to_dict_roundtrip(self) -> None:
