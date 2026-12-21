@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ssl
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -71,6 +72,7 @@ class TestCACertGeneration:
         assert cert_path.endswith("ca.crt")
         assert key_path.endswith("ca.key")
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
     def test_generate_ca_cert_permissions(self, tmp_path):
         """CA directory has 700, cert 644, key 600."""
         cert_dir = str(tmp_path / "certs")
@@ -302,6 +304,7 @@ class TestDiskCache:
         cache_path = _domain_cache_path("example.com", cert_dir)
         assert cache_path.exists()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
     def test_save_ctx_to_disk_permissions(self, ca_files):
         """Cache file has 600 permissions."""
         ca_cert_path, ca_key_path, cert_dir = ca_files

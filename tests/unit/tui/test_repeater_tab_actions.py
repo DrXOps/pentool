@@ -69,6 +69,7 @@ async def test_follow_toggles_on_the_tab_not_in_the_header() -> None:
         before = screen._follow_redirects
 
         await pilot.click(follow)
+        await pilot.pause()
 
         assert screen._follow_redirects is not before, "флаг Follow не переключился"
         expected = "ON" if screen._follow_redirects else "OFF"
