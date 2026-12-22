@@ -1,0 +1,265 @@
+"""E2E scenarios S2/S3: Intercept — edit the body and forward, or drop.
+
+The real proxy process is not started. The test injects `ProxyRequestCaptured`
+on the EventBus from a worker thread (exactly how the proxy thread delivers it),
+edits the request in the Intercept tab's editor, clicks the header Forward/Drop
+action and checks what reached the proxy boundary and HTTP storage.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timezone
+
+import pytest
+from textual.widgets import Label
+
+from pentool.api.proxy_api import InterceptedRequest
+from pentool.core.event_bus import get_event_bus, reset_event_bus
+from pentool.core.events import ProxyRequestCaptured, ProxyRequestCompleted
+from pentool.tui.app import PentoolApp
+from pentool.tui.widgets.content_panel import ContentPanel
+from pentool.utils.parser import ParsedResponse, parse_http_request
+
+
+def _emit_from_proxy_thread(event) -> threading.Thread:
+    """Emit an EventBus event from a separate thread, like the proxy worker."""
+    thread = threading.Thread(target=get_event_bus().emit, args=(event,), daemon=True)
+    thread.start()
+    return thread
+
+
+async def _settle(pilot, frames: int = 40, until=None) -> None:
+    for _ in range(frames):
+        if until is not None and until():
+            return
+        await pilot.pause()
+
+
+def _header_button(app, action: str):
+    for button in app.query(".hdr-state, .hdr-act"):
+        if getattr(button, "data_action", "") == action and button.display:
+            return button
+    raise AssertionError(f"no visible header button for action {action!r}")
+
+
+def _new_request(req_id: str, method: str, url: str, body: str = "") -> InterceptedRequest:
+    return InterceptedRequest(
+        id=req_id,
+        method=method,
+        url=url,
+        headers={"Host": "target.test", "Content-Type": "application/x-www-form-urlencoded"},
+        body=body,
+        timestamp=datetime.now(timezone.utc),
+    )
+
+
+async def _open_intercept_tab(pilot):
+    """Open Proxy via the hotkey and show the Intercept sub-tab."""
+    from pentool.tui.screens.proxy.screen import ProxyScreen
+
+    pilot.app._skip_project_guard = True
+    await pilot.pause()
+    await pilot.press("P")
+    screen = None
+    for _ in range(120):
+        await pilot.pause()
+        hits = pilot.app.query(ProxyScreen)
+        if hits:
+            screen = hits.first()
+            break
+    assert screen is not None, "ProxyScreen did not mount after the P hotkey"
+    await pilot.click("#hdr-tab-1")  # the Intercept chip
+    await _settle(pilot, 200, until=lambda: bool(pilot.app.query("#intercept-panel")))
+    assert pilot.app.query("#intercept-panel"), "the Intercept tab body did not mount"
+    return screen
+
+
+async def _intercept_a_request(app, pilot, monkeypatch, tmp_path, req):
+    """Enable Intercept via the header toggle, inject *req* on the EventBus and wait until shown."""
+    screen = await _open_intercept_tab(pilot)
+
+    proxy = app._proxy
+    assert proxy is not None, "the app did not construct a proxy facade"
+    monkeypatch.setattr(type(proxy), "is_running", property(lambda _self: True))
+    forwarded: list[tuple[str, str | None]] = []
+    dropped: list[str] = []
+    monkeypatch.setattr(
+        proxy,
+        "forward",
+        lambda request_id, modified=None: forwarded.append((request_id, modified)),
+    )
+    monkeypatch.setattr(proxy, "drop", lambda request_id: dropped.append(request_id))
+
+    await pilot.click(_header_button(app, "intercept"))
+    await _settle(pilot, 30, until=lambda: bool(app._proxy.intercept_enabled))
+    assert app._proxy.intercept_enabled is True, "the header toggle did not enable Intercept"
+
+    # Real HTTP storage so history facts can be asserted.
+    service = app._proxy_service
+    await service._storage.init_db(str(tmp_path / "proxy.db"))
+    service._storage_ready = True
+
+    emitter = _emit_from_proxy_thread(
+        ProxyRequestCaptured(
+            source="proxy",
+            request_id=req.id,
+            method=req.method,
+            url=req.url,
+            host="target.test",
+            request=req,
+        )
+    )
+    await _settle(
+        pilot,
+        300,
+        until=lambda: screen._intercept_req is req
+        and not emitter.is_alive()
+        and bool(app.query("#intercept-panel")),
+    )
+    emitter.join(timeout=2)
+    assert not emitter.is_alive(), "EventBus emit thread did not finish"
+    assert screen._intercept_req is req, "the intercepted request is not shown in the Intercept tab"
+    return screen, service, forwarded, dropped
+
+
+async def _edit_body_and_forward(app, pilot, screen, service, forwarded, req) -> str:
+    """Wait for the capture row, edit the body in the editor and click Forward."""
+    captured_rows: list[dict] = []
+    for _ in range(150):
+        await pilot.pause()
+        captured_rows = await service.get_history(limit=10)
+        if captured_rows:
+            break
+    assert len(captured_rows) == 1, f"captured request not stored: {captured_rows}"
+
+    panel = app.query_one("#intercept-panel", ContentPanel)
+    editor = panel.content_widget
+    original_text = editor.text
+    assert "user=alice" in original_text, f"intercepted request not shown in editor: {original_text!r}"
+    edited_text = original_text.replace("user=alice", "user=admin&role=admin")
+    editor.load_text(edited_text)
+    await pilot.pause()
+    assert "user=admin&role=admin" in editor.text
+
+    await pilot.click(_header_button(app, "forward"))
+    await _settle(pilot, 120, until=lambda: bool(forwarded))
+    assert forwarded, "Forward did not reach the proxy"
+    forwarded_id, forwarded_raw = forwarded[0]
+    assert forwarded_id == req.id
+    assert forwarded_raw is not None, "Forward sent no modified request text"
+    assert "user=admin&role=admin" in forwarded_raw, "the forwarded request does not carry the edited body"
+    assert "user=alice" not in forwarded_raw, "the original body leaked into the forwarded request"
+    assert screen._intercept_req is None, "the forwarded request stayed in the Intercept tab"
+    return forwarded_raw
+
+
+async def _finish_forward(pilot, service, req, forwarded_raw: str) -> dict | None:
+    """Simulate the proxy completing the forwarded request; return the stored entry."""
+    parsed = parse_http_request(forwarded_raw)
+    req.method = parsed.method
+    req.url = parsed.url
+    req.headers = dict(parsed.headers)
+    req.body = parsed.body
+    req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+    req.set_state("forwarded")
+    done_emitter = _emit_from_proxy_thread(
+        ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+    )
+    await _settle(pilot, 200, until=lambda: not done_emitter.is_alive())
+    done_emitter.join(timeout=2)
+
+    history: list[dict] = []
+    for _ in range(150):
+        await pilot.pause()
+        history = await service.get_history(limit=10)
+        if history and history[0].get("status_code") == 200:
+            break
+    assert len(history) == 1, f"expected one history row, got {history}"
+    assert history[0]["url"].endswith("/login")
+    return await service.get_full_entry(history[0]["id"])
+
+
+async def _click_drop(app, pilot, screen, dropped, forwarded, req) -> None:
+    await pilot.click(_header_button(app, "drop"))
+    await _settle(pilot, 120, until=lambda: bool(dropped))
+    assert dropped == [req.id], "Drop did not reach the proxy"
+    assert forwarded == [], "Drop must not forward the request"
+    assert screen._intercept_req is None, "the dropped request stayed in the Intercept tab"
+    hint = app.query_one("#intercept-hint", Label)
+    assert "Dropped" in str(hint.render()), f"hint does not say dropped: {hint.render()!r}"
+
+
+@pytest.mark.e2e
+class TestInterceptFlow:
+    async def test_forward_sends_the_edited_body(self, monkeypatch, tmp_path) -> None:
+        """S2: edit the body in #intercept-panel, click Forward → edited body goes out."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-login-1", "POST", "http://target.test/login", body="user=alice")
+            screen, service, forwarded, _dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            await _edit_body_and_forward(app, pilot, screen, service, forwarded, req)
+            assert app._exception is None
+            await service.close()
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="DEFECT-INTERCEPT-HISTORY-BODY: HTTP history keeps the original request body after "
+        "Forward with an edited body (add_request_row stores at capture; update_response only "
+        "updates response columns)",
+    )
+    async def test_history_records_the_edited_body(self, monkeypatch, tmp_path) -> None:
+        """S2: history holds only the edited body; the original never reaches history."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-login-1", "POST", "http://target.test/login", body="user=alice")
+            screen, service, forwarded, _dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            forwarded_raw = await _edit_body_and_forward(app, pilot, screen, service, forwarded, req)
+            entry = await _finish_forward(pilot, service, req, forwarded_raw)
+            assert entry is not None
+            assert "user=admin&role=admin" in (entry.get("request_body") or ""), (
+                f"history kept the original request body: {entry.get('request_body')!r}"
+            )
+            assert "user=alice" not in (entry.get("request_body") or ""), (
+                f"the original body leaked into history: {entry.get('request_body')!r}"
+            )
+            assert app._exception is None
+            await service.close()
+
+    async def test_drop_clears_the_intercept_tab(self, monkeypatch, tmp_path) -> None:
+        """S3: click Drop → proxy.drop called, editor/hint say dropped, nothing forwarded."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-drop-1", "GET", "http://target.test/dropped")
+            screen, service, forwarded, dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            await _click_drop(app, pilot, screen, dropped, forwarded, req)
+            assert app._exception is None
+            await service.close()
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="DEFECT-DROP-HISTORY-ROW: a dropped intercepted request stays in HTTP storage/history "
+        "(stored at capture time; Drop only clears the Intercept tab)",
+    )
+    async def test_drop_removes_the_request_from_history(self, monkeypatch, tmp_path) -> None:
+        """S3: a dropped request is absent from HTTP storage."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-drop-1", "GET", "http://target.test/dropped")
+            screen, service, forwarded, dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            await _click_drop(app, pilot, screen, dropped, forwarded, req)
+            for _ in range(100):
+                await pilot.pause()
+            history = await service.get_history(limit=20)
+            dropped_rows = [r for r in history if str(r.get("url", "")).endswith("/dropped")]
+            assert dropped_rows == [], f"the dropped request was stored in history: {dropped_rows}"
+            assert app._exception is None
+            await service.close()
