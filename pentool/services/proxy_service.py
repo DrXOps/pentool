@@ -240,8 +240,8 @@ class ProxyService(BaseService):
         try:
             await self._storage.update_request(row_id, req)
             logger.debug("ProxyService: updated request %d", row_id)
-        except Exception as exc:
-            logger.warning("ProxyService: update_request(%d) failed: %s", row_id, exc)
+        except Exception:
+            logger.error("ProxyService: update_request(%d) failed", row_id, exc_info=True)
 
     async def switch_db(self, new_db_path: str) -> None:
         try:
