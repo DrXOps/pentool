@@ -75,6 +75,20 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
+      # BLOCKING (E2E-COVERAGE B3): scenario/live integration files that landed
+      # after the original pin list. All pass locally at 4d86217 (22 tests in the
+      # six-file devops run incl. the QA bug9 guard); add new files here as they land.
+      - name: Run scenario and live integration tests
+        run: |
+          uv run pytest tests/integration/test_scenario_s1_first_run.py \
+                 tests/integration/test_intruder_adaptive_live.py \
+                 tests/integration/test_intercept_timing.py \
+                 tests/integration/test_mouse_smoke.py \
+                 tests/integration/test_scenario_s29_failures_service.py \
+                 -v --tb=short
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+
   qa:
     name: QA Guard Tests (blocking)
     runs-on: ubuntu-latest
@@ -98,7 +112,7 @@ jobs:
       #
       # The files are pinned on purpose instead of running the whole tests/qa
       # directory: QA is still landing guards there, and an in-flight file must not
-      # turn main red. These three pass at f8f7ddb; add a line when a new guard is
+      # turn main red. These four pass at 4d86217; add a line when a new guard is
       # proven stable. A pinned file that does not exist yet is skipped (graceful
       # no-op while QA lands files) — any file that IS present must pass.
       - name: Run QA guard tests
@@ -108,6 +122,7 @@ jobs:
             tests/qa/test_qa_bug1_send_to_scanner_crash.py
             tests/qa/test_qa_s28_utils_hotkey.py
             tests/qa/test_qa_bug43_dialog_compact.py
+            tests/qa/test_qa_bug9_intruder_tab_buttons.py
           )
           present=()
           for f in "${pinned[@]}"; do
