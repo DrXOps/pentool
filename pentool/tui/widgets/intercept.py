@@ -64,6 +64,7 @@ class _InterceptHost(Protocol):
     _intercept_pending: list[InterceptedRequest]
     _intercept_show_special_chars: bool
     _intercept_raw_full: str
+    _intercept_original_raw: str
     _pending_req_ids: dict[str, int]
     _pending_req_ids_ts: dict[str, float]
     _dropped_req_ids: set[str]
@@ -110,7 +111,7 @@ class InterceptMixin:
         # Display the sent request in the bottom-left panel
         sent_text = modified if modified and modified.strip() else ""
         modified_raw = modified if modified and modified.strip() else None
-        if modified_raw is not None and modified_raw == self._intercept_raw_full:
+        if modified_raw is not None and modified_raw == self._intercept_original_raw:
             # The editor still holds the request exactly as it was displayed:
             # nothing was edited, so forward the original (was_modified stays False).
             modified_raw = None
@@ -301,6 +302,7 @@ class InterceptMixin:
             logger.debug("intercept: request could not be rendered: %s", exc)
             raw = f"{req.method} {req.url}\n\n(could not render request)"
         self._intercept_raw_full = raw
+        self._intercept_original_raw = raw
         try:
             editor = self.query_one("#intercept-panel", ContentPanel).content_widget
             if self._intercept_show_special_chars:

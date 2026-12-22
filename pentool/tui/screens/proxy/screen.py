@@ -173,6 +173,10 @@ class ProxyScreen(
         self._proxy_transition: str = ""
         self._intercept_show_special_chars: bool = False
         self._intercept_raw_full: str = ""
+        #: Immutable raw of the displayed request — the baseline action_forward compares
+        #: against to tell an edited request from an untouched one (never touched by the
+        #: Special-chars toggle).
+        self._intercept_original_raw: str = ""
         # Adaptive debounce for live rows: under light traffic (≤5 rows/burst) the
         # table is repainted quickly; under heavy traffic the flush is postponed so
         # the main loop is not flooded with add_rows()/scroll_end(). The queue itself
