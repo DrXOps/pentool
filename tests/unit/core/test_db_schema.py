@@ -68,12 +68,25 @@ class TestInitDb:
 
     @pytest.mark.asyncio
     async def test_idempotent_multiple_calls(self, tmp_path: Path) -> None:
-        """Repeated call to init_db does not raise errors."""
-        from pentool.core.db_schema import init_db
+        """Repeated call to init_db keeps the schema and existing rows intact."""
+        from pentool.core.db_schema import get_db, init_db
 
         db_path = str(tmp_path / "test.db")
         await init_db(db_path)
-        await init_db(db_path)  # second call — no errors
+        async with get_db(db_path) as db:
+            await db.execute("INSERT INTO projects (name, path) VALUES (?, ?)", ("Seed", "/seed"))
+            await db.commit()
+
+        await init_db(db_path)  # second call — no errors, no data loss
+
+        async with get_db(db_path) as db:
+            cursor = await db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {row[0] for row in await cursor.fetchall()}
+            cursor = await db.execute("SELECT name, path FROM projects")
+            rows = [(row[0], row[1]) for row in await cursor.fetchall()]
+
+        assert {"projects", "repeater_entries", "intruder_results", "intruder_state"} <= tables
+        assert rows == [("Seed", "/seed")]
 
     @pytest.mark.asyncio
     async def test_tables_initially_empty(self, tmp_path: Path) -> None:

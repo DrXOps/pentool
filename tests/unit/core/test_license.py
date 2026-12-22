@@ -929,10 +929,20 @@ class TestDeactivateLicense:
 
     @pytest.mark.asyncio
     async def test_no_error_when_file_missing(self, tmp_path):
+        import pentool.core.license as lic_mod
+
         lic_file = tmp_path / "missing.dat"
-        with patch("pentool.core.license._LICENSE_FILE", lic_file):
-            with patch("pentool.core.license.get_session_license", return_value=LicenseInfo()):
-                await deactivate_license()  # should not raise
+        prev = lic_mod._session_license
+        try:
+            lic_mod._session_license = LicenseInfo(valid=True, plan="pro")
+            with patch("pentool.core.license._LICENSE_FILE", lic_file):
+                with patch("pentool.core.license.get_session_license", return_value=LicenseInfo()):
+                    result = await deactivate_license()  # should not raise
+            assert result is None
+            assert not lic_file.exists()
+            assert lic_mod._session_license is None
+        finally:
+            lic_mod._session_license = prev
 
 
 # ── Session cache ──────────────────────────────────────────────────────────────

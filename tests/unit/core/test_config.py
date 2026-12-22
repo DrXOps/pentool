@@ -357,7 +357,12 @@ class TestConfigObserversExtra:
         from pentool.core.config import Config
 
         cfg = Config()
-        cfg.remove_observer(lambda f: None)  # not subscribed — no error
+        existing = lambda fields: None
+        cfg.add_observer(existing)
+        # Defensive no-op: remove_observer swallows ValueError for an unknown callback
+        # and must leave the registered observer set untouched.
+        cfg.remove_observer(lambda fields: None)
+        assert cfg._observers == [existing]
 
     def test_notify_observers_catches_exception(self, tmp_path) -> None:
         from pentool.core.config import Config
@@ -382,7 +387,11 @@ class TestConfigObserversExtra:
         from pentool.core.config import Config
 
         cfg = Config()
-        cfg.notify_observers({})  # no-op
+        # Defensive no-op: notifying with an empty observer list must not raise or
+        # register anything.
+        result = cfg.notify_observers({"x": 1})
+        assert result is None
+        assert cfg._observers == []
 
 
 class TestConfigRecentProjects:
