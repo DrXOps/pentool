@@ -46,11 +46,17 @@ class TestAppCompose:
     @pytest.mark.usefixtures("patch_tui_io")
     async def test_app_mounts_without_error(self) -> None:
         from pentool.tui.app import PentoolApp
+        from pentool.tui.widgets.module_tabs import ModuleTabs
+        from pentool.tui.widgets.statusbar import StatusBar
 
         app = PentoolApp()
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
-            # App mounted without exceptions
+            # App mounted without exceptions and with its core navigation widgets.
+            assert app._exception is None
+            assert len(app.query(ModuleTabs)) == 1
+            assert len(app.query(StatusBar)) == 1
+            assert app.screen is not None
 
     @pytest.mark.asyncio
     async def test_module_tabs_in_dom(self) -> None:

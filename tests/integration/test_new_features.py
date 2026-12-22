@@ -80,7 +80,7 @@ class TestSequencerScreen:
 
     @pytest.mark.asyncio
     async def test_seq_analyze_no_tokens_shows_warning(self) -> None:
-        """Analyze without tokens does not crash."""
+        """Analyze without tokens warns the user and leaves the sequencer empty."""
         from pentool.tui.app import PentoolApp
         from pentool.tui.screens.sequencer.screen import SequencerScreen
 
@@ -89,11 +89,22 @@ class TestSequencerScreen:
             await pilot.pause()
             await pilot.press("Q")
             await pilot.pause()
+            screen = app.query_one(SequencerScreen)
+            notes: list[tuple[str, str]] = []
+            original_notify = screen.notify_user
+
+            def _capture(message, *args, **kwargs):
+                notes.append((str(message), kwargs.get("severity", "information")))
+                return original_notify(message, *args, **kwargs)
+
+            screen.notify_user = _capture  # type: ignore[method-assign]
             # The header dispatches to `header_action("analyze")`; the action itself is
             # the same method, so calling it is what a header press ends up doing.
-            app.query_one(SequencerScreen).action_analyze()
+            screen.action_analyze()
             await pilot.pause()
-            # No crash = OK
+            assert app._exception is None
+            assert ("No tokens to analyze", "warning") in notes, f"expected a no-tokens warning; got {notes}"
+            assert screen._seq.count == 0
 
 
 # ── Target ────────────────────────────────────────────────────────────────────

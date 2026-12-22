@@ -128,15 +128,46 @@ class TestProxyScreenEvents:
 
     @pytest.mark.asyncio
     async def test_forward_button_inactive_without_intercepted(self) -> None:
-        """Forward without intercepted requests — no crash."""
+        """Forward without intercepted requests warns and leaves proxy state unchanged."""
+        from unittest.mock import patch
+
         from pentool.tui.app import PentoolApp
+        from pentool.tui.screens.proxy.screen import ProxyScreen
 
         app = PentoolApp()
+        app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
-            pilot.app._dispatch_header_action("forward")
-            await pilot.pause()
-            # No Exception
+            await pilot.press("P")
+            screen = await _wait_screen(pilot, ProxyScreen)
+            for _ in range(80):
+                await pilot.pause()
+                if app._header_provider is screen:
+                    break
+            assert app._header_provider is screen, "ProxyScreen is not the active header provider"
+            notes: list[tuple[str, str]] = []
+            original_notify = screen.notify
+
+            def _capture(message, *args, **kwargs):
+                notes.append((str(message), kwargs.get("severity", "information")))
+                return original_notify(message, *args, **kwargs)
+
+            screen.notify = _capture  # type: ignore[method-assign]
+            before_intercept = app._proxy_api.get_intercept()
+            before_scope = app._proxy_api.get_scope()
+
+            with patch.object(screen, "action_forward", wraps=screen.action_forward) as forward:
+                app._dispatch_header_action("forward")
+                await pilot.pause()
+                forward.assert_not_called()
+
+            assert app._exception is None
+            assert app._proxy_api.get_intercept() is before_intercept
+            assert app._proxy_api.get_scope() == before_scope == []
+            assert screen._nothing_intercepted() is True
+            assert screen._intercept_req is None
+            assert screen._intercept_pending == []
+            assert any("Nothing intercepted" in note for note, _sev in notes), f"no warning shown; got {notes}"
 
 
 @pytest.mark.integration
