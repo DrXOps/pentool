@@ -1,32 +1,3 @@
 {
-  "known": [
-    "tests/e2e/test_proxy_screen.py::test_forward_no_crash",
-    "tests/e2e/test_repeater_screen.py::test_new_tab_action",
-    "tests/integration/test_navigation.py::test_app_mounts_without_error",
-    "tests/integration/test_new_features.py::test_seq_analyze_no_tokens_shows_warning",
-    "tests/integration/test_repeater_service.py::test_close_no_error",
-    "tests/integration/test_tui_events.py::test_forward_button_inactive_without_intercepted",
-    "tests/unit/core/test_config.py::test_notify_observers_no_observers",
-    "tests/unit/core/test_config.py::test_remove_observer_nonexistent_noop",
-    "tests/unit/core/test_db_schema.py::test_idempotent_multiple_calls",
-    "tests/unit/core/test_license.py::test_no_error_when_file_missing",
-    "tests/unit/core/test_notification_sound.py::test_play_blocking_swallows_exception",
-    "tests/unit/core/test_notification_sound.py::test_play_notification_sound_handles_thread_error",
-    "tests/unit/core/test_notification_sound.py::test_terminal_bell_swallows_write_error",
-    "tests/unit/modules/test_target.py::test_add_request_invalid_url",
-    "tests/unit/modules/test_target.py::test_close_releases_connection",
-    "tests/unit/storage/test_large_body_handler.py::test_delete_missing_no_error",
-    "tests/unit/test_comparer_screen.py::test_action_compare_empty",
-    "tests/unit/test_content_panel.py::test_dashboard_feed_clear",
-    "tests/unit/test_content_panel.py::test_dashboard_feed_write_to_log",
-    "tests/unit/test_content_panel.py::test_wrap_does_not_appear_on_textarea",
-    "tests/unit/tui/test_filter_bar_widget.py::test_clear_of_a_missing_widget_is_logged_not_raised",
-    "tests/unit/tui/test_intruder_result_save.py::test_auto_save_result_survives_api_failure",
-    "tests/unit/tui/test_screen_layouts.py::test_migrated_screens_keep_their_layout",
-    "tests/unit/tui/test_static_tabs.py::test_remember_tab_never_raises",
-    "tests/unit/tui/test_tab_body_layout_settle.py::test_missing_body_is_not_an_error",
-    "tests/unit/utils/test_cert.py::test_save_ctx_to_disk_no_cert_dir",
-    "tests/unit/widgets/test_context_menu.py::test_no_crash_on_bad_size",
-    "tests/unit/widgets/test_search_bar.py::test_set_count_tolerates_exception"
-  ]
+  "known": []
 }
