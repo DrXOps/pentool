@@ -177,6 +177,10 @@ class ProxyScreen(
         #: against to tell an edited request from an untouched one (never touched by the
         #: Special-chars toggle).
         self._intercept_original_raw: str = ""
+        #: True only when the Intercept editor currently holds `_intercept_raw_full` for
+        #: the waiting request; the lazy Intercept body mounts after the first capture, so
+        #: until then the editor may hold the placeholder or a previous request.
+        self._intercept_editor_synced: bool = False
         # Adaptive debounce for live rows: under light traffic (≤5 rows/burst) the
         # table is repainted quickly; under heavy traffic the flush is postponed so
         # the main loop is not flooded with add_rows()/scroll_end(). The queue itself
@@ -406,6 +410,11 @@ class ProxyScreen(
             self.query_one("#intercept-hint", Label).update(hint)
         except NoMatches as exc:
             logger.debug("proxy: intercept hint not restored: %s", exc)
+        # The body mounted after the request arrived (or after a Special toggle):
+        # paint the waiting request so the editor and the hint agree. A synced
+        # editor (the user may be typing an edit) is never overwritten.
+        if self._intercept_req is not None and not self._intercept_editor_synced:
+            self._paint_intercept_editor()
 
     @on(TabbedContent.TabActivated, "#proxy-subtabs")
     def _on_subtab_activated_lazy(self, event: TabbedContent.TabActivated) -> None:

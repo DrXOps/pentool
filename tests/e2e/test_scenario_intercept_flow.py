@@ -355,3 +355,100 @@ class TestInterceptFlow:
             assert dropped_rows == [], f"the dropped request was stored in history: {dropped_rows}"
             assert app._exception is None
             await service.close()
+
+    async def test_intercept_request_shown_when_intercept_tab_was_never_opened(self, monkeypatch, tmp_path) -> None:
+        """D2: a request captured before the Intercept body mounts is painted once it mounts."""
+        from pentool.tui.screens.proxy.screen import ProxyScreen
+
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            app._skip_project_guard = True
+            await pilot.press("P")
+            screen = None
+            for _ in range(120):
+                await pilot.pause()
+                hits = app.query(ProxyScreen)
+                if hits:
+                    screen = hits.first()
+                    break
+            assert screen is not None, "ProxyScreen did not mount after the P hotkey"
+            assert not app.query("#intercept-panel"), "the Intercept tab body must not be mounted before the capture"
+
+            req = _new_request("req-late-mount", "POST", "http://target.test/login", body="user=alice")
+            proxy = app._proxy
+            assert proxy is not None, "the app did not construct a proxy facade"
+            monkeypatch.setattr(type(proxy), "is_running", property(lambda _self: True))
+            forwarded: list[tuple[str, str | None]] = []
+            dropped: list[str] = []
+
+            def _fake_forward(request_id, modified=None):
+                forwarded.append((request_id, modified))
+                if modified is not None:
+                    # Mirror ProxyServer.forward: an edited forward marks the request as modified.
+                    req._modified_raw = modified
+
+            monkeypatch.setattr(proxy, "forward", _fake_forward)
+            monkeypatch.setattr(proxy, "drop", lambda request_id: dropped.append(request_id))
+
+            await pilot.click(_header_button(app, "intercept"))
+            await _settle(pilot, 30, until=lambda: bool(app._proxy.intercept_enabled))
+            assert app._proxy.intercept_enabled is True, "the header toggle did not enable Intercept"
+
+            service = app._proxy_service
+            await service._storage.init_db(str(tmp_path / "proxy.db"))
+            service._storage_ready = True
+
+            emitter = _emit_from_proxy_thread(
+                ProxyRequestCaptured(
+                    source="proxy",
+                    request_id=req.id,
+                    method=req.method,
+                    url=req.url,
+                    host="target.test",
+                    request=req,
+                )
+            )
+            await _settle(pilot, 300, until=lambda: screen._intercept_req is req and not emitter.is_alive())
+            emitter.join(timeout=2)
+            assert not emitter.is_alive(), "EventBus emit thread did not finish"
+            assert screen._intercept_req is req, "the intercepted request is not waiting on the Proxy screen"
+
+            await _settle(
+                pilot,
+                300,
+                until=lambda: (
+                    bool(app.query("#intercept-panel"))
+                    and "POST /login HTTP/1.1" in app.query_one("#intercept-panel", ContentPanel).content_widget.text
+                ),
+            )
+            panel = app.query_one("#intercept-panel", ContentPanel)
+            text = panel.content_widget.text
+            assert "POST /login HTTP/1.1" in text, f"the late-mounted editor does not show the request: {text!r}"
+            assert "Host:" in text, f"the late-mounted editor lost the headers: {text!r}"
+            assert "user=alice" in text, f"the late-mounted editor lost the body: {text!r}"
+            assert "(No requests waiting for intercept)" not in text, "the editor still shows the placeholder"
+            assert screen._intercept_editor_synced is True, "the Intercept editor is not marked synced after the mount"
+            hint = str(app.query_one("#intercept-hint", Label).render())
+            assert "Intercepted" in hint and "POST" in hint, f"the hint does not agree with the editor: {hint!r}"
+
+            await pilot.click(_header_button(app, "forward"))
+            await _settle(pilot, 120, until=lambda: bool(forwarded))
+            assert forwarded, "Forward did not reach the proxy"
+            assert dropped == [], "Forward must not drop the request"
+            forwarded_id, forwarded_modified = forwarded[0]
+            assert forwarded_id == req.id
+            assert forwarded_modified is None, (
+                f"Forward without typing sent the unsynced editor text as an edit: {forwarded_modified!r}"
+            )
+            assert req.was_modified is False, "an unedited late-mount Forward must not mark the request modified"
+            sent_text = str(app.query_one("#intercept-sent-req").get_text())
+            assert "POST /login HTTP/1.1" in sent_text, (
+                f"the Sent Request panel does not show the original request: {sent_text!r}"
+            )
+            assert "(No requests waiting for intercept)" not in sent_text, (
+                "the Sent Request panel shows the placeholder"
+            )
+            assert app._exception is None
+            await service.close()

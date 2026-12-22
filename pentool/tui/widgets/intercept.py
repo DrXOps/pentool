@@ -54,6 +54,8 @@ class _InterceptHost(Protocol):
     # mixin), so cross-calls between them satisfy this protocol too.
     def _display_intercept_req(self, req: InterceptedRequest) -> None: ...
 
+    def _paint_intercept_editor(self) -> bool: ...
+
     def _disable_intercept_buttons(self, hint: str = "") -> None: ...
 
     def _apply_intercept_highlight(self, raw: str) -> None: ...
@@ -65,6 +67,9 @@ class _InterceptHost(Protocol):
     _intercept_show_special_chars: bool
     _intercept_raw_full: str
     _intercept_original_raw: str
+    #: True only when the editor currently shows `_intercept_raw_full` for the
+    #: waiting request; Forward reads the editor only in that state.
+    _intercept_editor_synced: bool
     _pending_req_ids: dict[str, int]
     _pending_req_ids_ts: dict[str, float]
     _dropped_req_ids: set[str]
@@ -85,20 +90,26 @@ class InterceptMixin:
         if proxy is None or self._intercept_req is None:
             return
         req = self._intercept_req
-        try:
-            editor = self.query_one("#intercept-panel", ContentPanel).content_widget
-            modified = editor.text
-        except NoMatches as exc:
-            # The intercept panel is not in the tree (the tab is not mounted) —
-            # send the original request, there is nothing to edit.
-            logger.debug("intercept: no editor to read, sending original: %s", exc)
+        synced = bool(getattr(self, "_intercept_editor_synced", False))
+        if not synced:
+            # The editor was never populated for this request (lazy Intercept body): its text
+            # is the placeholder or a previous request — never an edit.
             modified = None
-        except Exception:
-            # `modified = None` below means "forward the request with no edits".
-            # If an editor existed but could not be read, the user's edits are
-            # silently lost and the original request goes out — a traceback, not a string.
-            logger.exception("intercept: edited request not read, sending original")
-            modified = None
+        else:
+            try:
+                editor = self.query_one("#intercept-panel", ContentPanel).content_widget
+                modified = editor.text
+            except NoMatches as exc:
+                # The intercept panel is not in the tree (the tab is not mounted) —
+                # send the original request, there is nothing to edit.
+                logger.debug("intercept: no editor to read, sending original: %s", exc)
+                modified = None
+            except Exception:
+                # `modified = None` below means "forward the request with no edits".
+                # If an editor existed but could not be read, the user's edits are
+                # silently lost and the original request goes out — a traceback, not a string.
+                logger.exception("intercept: edited request not read, sending original")
+                modified = None
         if modified is not None and self._intercept_show_special_chars:
             try:
                 from pentool.tui.widgets.request_editor import decode_special_chars
@@ -108,8 +119,8 @@ class InterceptMixin:
                 # Literal "\r\n" would go out instead of CRLF — the server replies
                 # 400, and the link to the special-chars display stays invisible.
                 logger.exception("intercept: special chars not decoded before forward")
-        # Display the sent request in the bottom-left panel
-        sent_text = modified if modified and modified.strip() else ""
+        # Display the sent request in the bottom-left panel (never the placeholder)
+        sent_text = modified if modified and modified.strip() else (self._intercept_original_raw if not synced else "")
         modified_raw = modified if modified and modified.strip() else None
         if modified_raw is not None and modified_raw == self._intercept_original_raw:
             # The editor still holds the request exactly as it was displayed:
@@ -154,6 +165,7 @@ class InterceptMixin:
             self._display_intercept_req(next_req)
             return
         self._disable_intercept_buttons(hint="✖ Dropped")
+        self._intercept_editor_synced = False
         # On Drop: clear the top editor and both bottom panels
         try:
             self.query_one("#intercept-panel", ContentPanel).content_widget.load_text(
@@ -198,30 +210,51 @@ class InterceptMixin:
         comes from the module header there is no such button (the label lives in
         the header spec), so the button update is skipped and the header redraws.
         """
-        try:
-            from pentool.tui.widgets.request_editor import decode_special_chars, visualize_special_chars
+        from pentool.tui.widgets.request_editor import decode_special_chars, visualize_special_chars
 
-            editor = self.query_one("#intercept-panel", ContentPanel).content_widget
-        except NoMatches as exc:
-            # The "Special" button toggles the flag, but if the editor is not
-            # found there is nothing to toggle, and the button looks broken.
-            logger.debug("intercept: panel not found for special-chars toggle: %s", exc)
-            return
-        # Commit the current text before switching mode representation
-        current = editor.text
-        if self._intercept_show_special_chars:
-            # Currently showing literal escapes — decode back to raw control chars
-            decoded = decode_special_chars(current)
-            self._intercept_raw_full = decoded
-        else:
-            self._intercept_raw_full = current
+        synced = bool(getattr(self, "_intercept_editor_synced", False))
+        editor = None
+        if synced:
+            try:
+                editor = self.query_one("#intercept-panel", ContentPanel).content_widget
+            except NoMatches as exc:
+                # The "Special" button toggles the flag, but if the editor is not
+                # found there is nothing to toggle, and the button looks broken.
+                logger.debug("intercept: panel not found for special-chars toggle: %s", exc)
+                synced = False
+            else:
+                # Commit the current text before switching mode representation
+                current = editor.text
+                if self._intercept_show_special_chars:
+                    # Currently showing literal escapes — decode back to raw control chars
+                    self._intercept_raw_full = decode_special_chars(current)
+                else:
+                    self._intercept_raw_full = current
 
         self._intercept_show_special_chars = not self._intercept_show_special_chars
         label = "⏎ Special: ON" if self._intercept_show_special_chars else "⏎ Special: OFF"
         if btn is not None:
             btn.update(label)
             btn.set_class(self._intercept_show_special_chars, "active")
-        if self._intercept_show_special_chars:
+        if not synced:
+            # The editor is unsynced (lazy Intercept body): its text is the
+            # placeholder or a previous request, so never read it into
+            # `_intercept_raw_full`. Repaint the waiting request from the stored
+            # raw when the panel already exists; otherwise the mount hook paints it.
+            if self._intercept_raw_full:
+                if editor is None:
+                    try:
+                        editor = self.query_one("#intercept-panel", ContentPanel).content_widget
+                    except NoMatches:
+                        editor = None
+                if editor is not None:
+                    if self._intercept_show_special_chars:
+                        editor.load_text(visualize_special_chars(self._intercept_raw_full))
+                    else:
+                        editor.load_text(self._intercept_raw_full)
+                        self._apply_intercept_highlight(self._intercept_raw_full)
+                    self._intercept_editor_synced = True
+        elif self._intercept_show_special_chars:
             editor.load_text(visualize_special_chars(self._intercept_raw_full))
         else:
             editor.load_text(self._intercept_raw_full)
@@ -285,24 +318,18 @@ class InterceptMixin:
             return
         self._display_intercept_req(req)
 
-    def _display_intercept_req(self: _InterceptHost, req: InterceptedRequest) -> None:
-        """Display a request in the Intercept Tab (both initial display and next-in-queue)."""
-        from textual.widgets import Label, TabbedContent
+    def _paint_intercept_editor(self: _InterceptHost) -> bool:
+        """Paint `_intercept_raw_full` into the Intercept editor and clear the response panel.
 
+        Returns True when the editor exists and was loaded; False when the lazy
+        Intercept body is not mounted yet (or the load failed), leaving
+        `_intercept_editor_synced` False so `action_forward` never reads a
+        placeholder or a previous request's text as an edit.
+        """
         from pentool.tui.widgets.request_editor import HttpView, visualize_special_chars
 
-        self._intercept_req = req
-        try:
-            from pentool.utils.parser import build_http_request
-
-            raw = build_http_request(req.to_parsed_request())
-        except Exception as exc:
-            # Show a stub instead of the request — but without the log entry
-            # there is no telling what actually came from the proxy.
-            logger.debug("intercept: request could not be rendered: %s", exc)
-            raw = f"{req.method} {req.url}\n\n(could not render request)"
-        self._intercept_raw_full = raw
-        self._intercept_original_raw = raw
+        self._intercept_editor_synced = False
+        raw = self._intercept_raw_full
         try:
             editor = self.query_one("#intercept-panel", ContentPanel).content_widget
             if self._intercept_show_special_chars:
@@ -314,6 +341,8 @@ class InterceptMixin:
             # The request is intercepted and waiting for Forward, but it is not in
             # the editor — the user would send empty or stale content.
             logger.debug("intercept: request not shown in editor: %s", exc)
+            return False
+        self._intercept_editor_synced = True
         # Clear only the response panel — leave Sent Request as-is
         # (it is updated only in action_forward/action_drop)
         try:
@@ -321,6 +350,26 @@ class InterceptMixin:
         except NoMatches as exc:
             # A new intercepted request, yet the response panel holds the previous response.
             logger.debug("intercept: response panel not cleared for new request: %s", exc)
+        return True
+
+    def _display_intercept_req(self: _InterceptHost, req: InterceptedRequest) -> None:
+        """Display a request in the Intercept Tab (both initial display and next-in-queue)."""
+        from textual.widgets import Label, TabbedContent
+
+        self._intercept_req = req
+        self._intercept_editor_synced = False
+        try:
+            from pentool.utils.parser import build_http_request
+
+            raw = build_http_request(req.to_parsed_request())
+        except Exception as exc:
+            # Show a stub instead of the request — but without the log entry
+            # there is no telling what actually came from the proxy.
+            logger.debug("intercept: request could not be rendered: %s", exc)
+            raw = f"{req.method} {req.url}\n\n(could not render request)"
+        self._intercept_raw_full = raw
+        self._intercept_original_raw = raw
+        self._paint_intercept_editor()
         # Forward/Drop are header buttons now: redraw so they become enabled.
         self.refresh_header()  # type: ignore[attr-defined]
         queued = len(self._intercept_pending)
