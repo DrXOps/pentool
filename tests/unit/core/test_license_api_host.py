@@ -9,7 +9,7 @@ text the user sees.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -85,10 +85,10 @@ async def test_trial_request_goes_to_the_custom_domain(monkeypatch) -> None:  # 
             seen.append(url)
 
             class _Ctx:
-                async def __aenter__(self_inner):
+                async def __aenter__(self):
                     return _Resp()
 
-                async def __aexit__(self_inner, *args):  # noqa: ANN002, ANN003
+                async def __aexit__(self, *args):  # noqa: ANN002, ANN003
                     return False
 
             return _Ctx()
