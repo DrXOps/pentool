@@ -265,11 +265,6 @@ class TestRepeaterTabsScenario:
             assert "GET /a HTTP/1.1" in screen._editor(tab1).get_text()
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-LAST-TAB-MESSAGE: closing the last Repeater tab is a silent no-op; "
-        "no 'Cannot close the last tab' notification is emitted (tab_panel.py:583-584)",
-    )
     async def test_close_last_tab_notifies_cannot_close(self, monkeypatch) -> None:
         """S6: ➖ Tab on the last tab refuses and says 'Cannot close the last tab'."""
         app = PentoolApp()
