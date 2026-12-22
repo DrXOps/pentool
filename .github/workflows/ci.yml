@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop ]
   workflow_dispatch:
 
 concurrency:
@@ -38,6 +38,34 @@ jobs:
             || git ls-files > /tmp/changed.txt
           wc -l < /tmp/changed.txt
           bash scripts/pre-commit-guard.sh --files-from /tmp/changed.txt
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Anti-slop — no new test without a meaningful assertion
+        run: uv run python tools/check_test_assertions.py
+
+      - name: Version carriers agree with pyproject.toml
+        run: uv run python tools/check_versions.py
+
+      - name: Test-lock — manifest and commit rules
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          if [ -z "${base:-}" ]; then
+            base="${{ github.event.before }}"
+            case "$base" in
+              "" | 0000000000000000000000000000000000000000) base="HEAD~1" ;;
+            esac
+          fi
+          uv run python tools/check_sealed.py --check
+          uv run python tools/check_sealed.py --range "$base..HEAD"
 
   secrets:
     runs-on: ubuntu-latest
