@@ -193,6 +193,10 @@ class TestIntruderAPI:
 
         api = IntruderAPI()
         await api.stop()  # no error if not running
+        assert api._attack is None
+        assert api.is_running is False
+        assert api.get_results() == []
+        assert api.get_progress() == (0, 0)
 
     @pytest.mark.asyncio
     async def test_pause_without_attack_no_error(self) -> None:
@@ -200,6 +204,10 @@ class TestIntruderAPI:
 
         api = IntruderAPI()
         await api.pause()  # no error if not running
+        assert api._attack is None
+        assert api.is_running is False
+        assert api.get_results() == []
+        assert api.get_progress() == (0, 0)
 
     @pytest.mark.asyncio
     async def test_pause_with_attack(self) -> None:
@@ -217,11 +225,19 @@ class TestIntruderAPI:
     @pytest.mark.asyncio
     async def test_pause_attack_without_pause_support(self) -> None:
         # An attack double without pause() — must not crash
+        from types import SimpleNamespace
+
         from pentool.api.intruder_api import IntruderAPI
 
         api = IntruderAPI()
-        api._attack = object()  # no pause attr
-        await api.pause()  # no-op, no crash
+        attack = SimpleNamespace(is_running=False, results=[], progress=(0, 0))
+        api._attack = attack  # no pause attr
+        result = await api.pause()  # no-op, no crash
+        assert result is None
+        assert api._attack is attack
+        assert api.is_running is False
+        assert api.get_results() == []
+        assert api.get_progress() == (0, 0)
 
     @pytest.mark.asyncio
     async def test_resume_with_attack(self) -> None:

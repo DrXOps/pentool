@@ -67,6 +67,8 @@ class TestNoDbPath:
 
         repo = IntruderStorage(db_path=None)
         await repo.save_state("tab", "template", "sniper", [["a"]])  # should not raise
+        assert await repo.load_state("tab") is None
+        assert await repo.get_tabs() == []
 
     @pytest.mark.asyncio
     async def test_load_state_returns_none(self):
@@ -81,6 +83,7 @@ class TestNoDbPath:
 
         repo = IntruderStorage(db_path=None)
         await repo.save_result(_make_result())  # should not raise
+        assert await repo.get_results() == []
 
     @pytest.mark.asyncio
     async def test_get_results_returns_empty(self):
@@ -234,7 +237,15 @@ class TestTabUidStatePersistence:
 
     @pytest.mark.asyncio
     async def test_delete_tab_empty_uid_noops(self, repo):
-        await repo.delete_tab("")  # no-op, no crash
+        await repo.save_state("Tab", "T", "sniper", [["a"]], tab_uid="uid-a")
+        await repo.save_result(_make_result(attack_id="atk-a"), tab_uid="uid-a")
+        await repo.delete_tab("")  # empty uid — no-op, no crash
+        state = await repo.load_state("Tab", tab_uid="uid-a")
+        assert state is not None
+        assert state["template"] == "T"
+        results = await repo.get_results(tab_uid="uid-a")
+        assert len(results) == 1
+        assert results[0].attack_id == "atk-a"
 
 
 class TestResultTabUid:

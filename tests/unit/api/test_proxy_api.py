@@ -70,14 +70,20 @@ class TestProxyAPIWithoutProxy:
         """set_intercept without proxy — silently ignored."""
         api = ProxyAPI()
         api.set_intercept(True)  # no error
+        assert api.get_intercept() is False
+        assert api.get_proxy() is None
 
     def test_set_scope_no_error(self) -> None:
         api = ProxyAPI()
         api.set_scope(["example.com"])  # no error
+        assert api.get_scope() == []
+        assert api.get_proxy() is None
 
     def test_clear_requests_no_error(self) -> None:
         api = ProxyAPI()
         api.clear_requests()  # no error
+        assert api.get_requests() == []
+        assert api.get_status()["requests_count"] == 0
 
 
 class TestProxyAPIWithMockProxy:
@@ -258,7 +264,9 @@ class TestProxyAPIEmptyBranches:
 
     def test_set_match_replace_rules_when_no_proxy(self) -> None:
         api = ProxyAPI()
-        api.set_match_replace_rules([])  # no-op, no crash
+        api.set_match_replace_rules([MatchReplaceRule(match="x", replace="y")])  # no-op, no crash
+        assert api.get_match_replace_rules() == []
+        assert api.get_proxy() is None
 
     def test_get_port_and_host_defaults(self) -> None:
         api = ProxyAPI()
