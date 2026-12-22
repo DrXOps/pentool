@@ -76,7 +76,8 @@ class InterceptedRequest:
     def to_dict(self) -> dict:
         """Serialize the intercepted request to a dict (full format with response).
 
-        Symmetric with from_dict() — suitable for project persistence.
+        Symmetric with from_dict() — suitable for project persistence. Carries the
+        ``was_modified`` flag so the edited state survives the daemon IPC boundary.
         """
         resp = self.response
         return {
@@ -87,6 +88,7 @@ class InterceptedRequest:
             "body": self.body if isinstance(self.body, str) else self.body.decode("utf-8", errors="replace"),
             "timestamp": self.timestamp.isoformat(),
             "state": self.state,
+            "was_modified": self._modified_raw is not None,
             "is_https": self.is_https,
             "is_websocket": self.is_websocket,
             "response": {
@@ -101,7 +103,11 @@ class InterceptedRequest:
 
     @classmethod
     def from_dict(cls, data: dict) -> "InterceptedRequest":
-        """Restore InterceptedRequest from a dict (deserialization from project)."""
+        """Restore InterceptedRequest from a dict (deserialization from project).
+
+        Restores ``was_modified``; a dict without the key (old daemon/project file)
+        yields False.
+        """
         ts_raw = data.get("timestamp", "")
         try:
             ts = datetime.fromisoformat(ts_raw)
@@ -129,4 +135,9 @@ class InterceptedRequest:
             is_https=data.get("is_https", False),
             is_websocket=data.get("is_websocket", False),
             response=response,
+            # The edited fields already travel as method/url/headers/body; the raw text is
+            # not resent over IPC. A non-None marker is all `was_modified` needs, and the
+            # empty string keeps `if ireq._modified_raw:` (modules/proxy.py:509) falsy so a
+            # reconstructed object can never trigger a reparse of a bogus raw.
+            _modified_raw="" if bool(data.get("was_modified")) else None,
         )

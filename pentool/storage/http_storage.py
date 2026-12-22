@@ -308,7 +308,7 @@ class HttpStorage(BaseSqliteStorage):
         await self._db.execute(
             """UPDATE requests SET
                method=?, url=?, host=?, has_params=?, extension=?,
-               request_headers=?, request_body=?, request_body_ref=?
+               request_headers=?, request_body=?, request_body_ref=?, edited=1
                WHERE id=?""",
             (
                 method,
