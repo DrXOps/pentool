@@ -75,12 +75,18 @@ class TestRepeaterService:
         await service.close()
 
     async def test_close_no_error(self, service: RepeaterService) -> None:
-        """service.close() does not raise an exception."""
+        """service.close() is a no-op: no exception, API layer state stays intact."""
         # Initialize the client with one request
         raw = "GET http://example.com/close HTTP/1.1\r\nHost: example.com\r\n\r\n"
         with aioresponses() as m:
             m.get("http://example.com/close", status=200, body=b"bye")
             await service.send_request(raw)
 
-        # close must not raise
-        await service.close()
+        api = service._repeater_api
+        assert api is not None
+
+        # close() is a deliberate no-op (the API layer owns the HTTP client):
+        # it returns None and leaves the attached RepeaterAPI untouched.
+        assert await service.close() is None
+        assert service._repeater_api is api
+        assert await service.close() is None

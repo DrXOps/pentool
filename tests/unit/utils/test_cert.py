@@ -342,12 +342,18 @@ class TestDiskCache:
         assert ctx is None
 
     def test_save_ctx_to_disk_no_cert_dir(self, ca_files):
-        """_save_ctx_to_disk skips if cert_dir is None."""
-        ca_cert_path, ca_key_path, _ = ca_files
+        """_save_ctx_to_disk skips if cert_dir is None (returns None, writes nothing)."""
+        ca_cert_path, ca_key_path, cert_dir = ca_files
         cert_pem, key_pem = generate_domain_cert("example.com", ca_cert_path, ca_key_path)
+        cert_root = Path(cert_dir)
+        before = sorted(p.relative_to(cert_root).as_posix() for p in cert_root.rglob("*"))
 
-        # Should not raise
-        _save_ctx_to_disk("example.com", cert_pem, key_pem, None)
+        result = _save_ctx_to_disk("example.com", cert_pem, key_pem, None)
+
+        after = sorted(p.relative_to(cert_root).as_posix() for p in cert_root.rglob("*"))
+        assert result is None
+        assert after == before
+        assert not (cert_root / "domains").exists()
 
 
 class TestSslCtxLRU:
