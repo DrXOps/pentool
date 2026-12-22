@@ -187,9 +187,12 @@ class TestSiteMap:
         assert sitemap.get_request_count("example.com") == 2
 
     def test_add_request_invalid_url(self, sitemap: SiteMap) -> None:
-        # Should not crash on bad URL
-        req = ParsedRequest(method="GET", url="not-a-url", headers={}, body="")
+        # Unparsable URL (urlparse raises ValueError) must be ignored, not stored.
+        req = ParsedRequest(method="GET", url="http://[bad", headers={}, body="")
         sitemap.add_request(req)  # no exception
+        assert sitemap.get_hosts() == []
+        assert sitemap.get_tree() == {}
+        assert sitemap.get_request_count("http://[bad") == 0
 
     @pytest.mark.asyncio
     async def test_save_and_load(self, test_db: str) -> None:
@@ -270,14 +273,24 @@ class TestTargetAPI:
 
     @pytest.mark.asyncio
     async def test_close_releases_connection(self, test_db: str) -> None:
-        """close() is a safe no-op when never opened, then allows re-save."""
+        """close() is a safe no-op when never opened, then releases and reopens the connection."""
         from pentool.api.target_api import TargetAPI
 
         api = TargetAPI(db_path=test_db)
         try:
+            assert api.sitemap._db is None
             await api.close()  # no-op — connection was never opened
+            assert api.sitemap._db is None
+
             api.add_request(make_req("http://close.example/api"))
-            await api.save()
+            await api.save()  # opens the persistent connection
+            assert api.sitemap._db is not None
+
             await api.close()  # close the now-open persistent connection
+            assert api.sitemap._db is None
+
+            api.add_request(make_req("http://close.example/after"))
+            await api.save()  # close must allow a clean re-open
+            assert api.sitemap._db is not None
         finally:
             await api.close()

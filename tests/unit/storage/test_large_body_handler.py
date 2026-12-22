@@ -48,7 +48,15 @@ def test_delete_removes_file(tmp_path):
 
 
 def test_delete_missing_no_error(tmp_path):
-    LargeBodyHandler.delete(str(tmp_path / "does_not_exist.bin"))  # no raise
+    missing = tmp_path / "does_not_exist.bin"
+    with patch("pentool.storage.large_body_handler.logger.warning") as warn:
+        result = LargeBodyHandler.delete(str(missing))  # no raise
+    # Legitimate no-op: unlink(missing_ok=True) on an already-absent file changes
+    # nothing on disk and does not log a warning.
+    assert result is None
+    assert not missing.exists()
+    assert list(tmp_path.iterdir()) == []
+    warn.assert_not_called()
 
 
 def test_delete_logs_on_error(tmp_path):

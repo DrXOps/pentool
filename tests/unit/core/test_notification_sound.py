@@ -104,11 +104,14 @@ def test_play_blocking_swallows_exception():
     with (
         _fake_winsound(),
         patch.object(sys, "platform", "win32"),
-        patch("winsound.Beep", side_effect=RuntimeError("device")),
-        patch("pentool.core.notification_sound._terminal_bell", side_effect=RuntimeError("stdout")),
+        patch("winsound.Beep", side_effect=RuntimeError("device")) as beep,
+        patch("pentool.core.notification_sound._terminal_bell", side_effect=RuntimeError("stdout")) as bell,
     ):
         # both beep and bell fail — still no raise
-        ns._play_blocking("info")
+        result = ns._play_blocking("info")
+    assert result is None
+    beep.assert_called_once_with(880, 80)
+    bell.assert_called_once_with(1)
 
 
 def test_terminal_bell_counts_by_int():
@@ -122,8 +125,14 @@ def test_terminal_bell_counts_by_int():
 
 
 def test_terminal_bell_swallows_write_error():
-    with patch("sys.stdout.write", side_effect=OSError("closed")):
-        ns._terminal_bell(1)  # no raise
+    with (
+        patch("sys.stdout.write", side_effect=OSError("closed")) as write,
+        patch("sys.stdout.flush") as flush,
+    ):
+        result = ns._terminal_bell(1)  # no raise
+    assert result is None
+    write.assert_called_once_with("\a")
+    flush.assert_not_called()
 
 
 def test_play_notification_sound_starts_thread():
@@ -136,5 +145,11 @@ def test_play_notification_sound_starts_thread():
 
 
 def test_play_notification_sound_handles_thread_error():
-    with patch("threading.Thread.start", side_effect=RuntimeError("boom")):
-        ns.play_notification_sound("info")  # no raise
+    if ns._BUSY.locked():
+        ns._BUSY.release()  # leftover playback slot from a previous mocked-Thread test
+    with patch("threading.Thread.start", side_effect=RuntimeError("boom")) as start:
+        result = ns.play_notification_sound("info")  # no raise
+    assert result is None
+    start.assert_called_once()
+    # The playback slot must be released again after the thread failed to start.
+    assert ns._BUSY.locked() is False
