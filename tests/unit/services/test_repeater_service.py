@@ -94,10 +94,16 @@ class TestRepeaterServiceSendRequest:
 
 class TestRepeaterServiceClose:
     @pytest.mark.asyncio
-    async def test_close_no_client(self, service):
-        await service.close()  # Should not raise
+    async def test_close_is_idempotent_noop(self, service, service_no_api, repeater_api):
+        """4.3: the service no longer owns a standalone HTTP client — close()
+        is a safe, idempotent no-op: it returns None, never touches the
+        injected API, and never constructs a replacement API when none was
+        injected."""
+        assert await service.close() is None
+        assert await service.close() is None
+        repeater_api.send.assert_not_awaited()
 
-    @pytest.mark.asyncio
-    async def test_close_no_standalone_client(self, service_no_api):
-        # 4.3: no standalone HTTP client anymore — close is a safe no-op.
-        await service_no_api.close()  # Should not raise
+        with patch("pentool.services.repeater_service.RepeaterAPI") as mock_api_cls:
+            assert await service_no_api.close() is None
+            mock_api_cls.assert_not_called()
+        assert service_no_api._repeater_api is None

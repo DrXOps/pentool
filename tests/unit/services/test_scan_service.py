@@ -73,22 +73,65 @@ class TestScanServiceRun:
     """Test ScanService.run()."""
 
     @pytest.mark.asyncio
-    async def test_run_basic(self, service, scanner_api):
-        """Test basic run."""
+    async def test_run_basic(self, service, scanner_api, spider_api, event_bus):
+        """A basic run crawls the target, runs the active scan with the seed
+        requests, saves the findings and emits the start/finish events."""
+        from pentool.core.events import FindingDiscovered, ScanFinished, ScanStarted
+        from pentool.modules.spider import SpiderResult
+
+        finding = scanner_api.get_findings.return_value[0]
+
+        spider_api.crawl = AsyncMock(
+            return_value=SpiderResult(
+                base_url="https://example.com",
+                pages=["https://example.com/page"],
+                auth_headers={},
+            )
+        )
+
+        async def _fake_active_scan(*, on_finding, **kwargs):
+            on_finding(finding)
+            return [finding]
+
+        scanner_api.run_active_on_requests = AsyncMock(side_effect=_fake_active_scan)
+        scanner_api.save_findings = AsyncMock(return_value=None)
+        scanner_api.configure_engine = Mock(return_value=None)
+
+        events = []
+        event_bus.subscribe(ScanStarted, events.append)
+        event_bus.subscribe(ScanFinished, events.append)
+        event_bus.subscribe(FindingDiscovered, events.append)
+
         config = ScanConfig(
             targets=["https://example.com"],
             resume=False,
             check_names=["xss"],
         )
 
-        try:
-            await service.run(config)
-        except Exception:
-            # Service may fail without full setup, that's ok
-            pass
+        findings = await service.run(config)
 
-        # Should attempt to start scan (may fail in test env)
-        # Just verify service doesn't crash
+        # The active scan ran once against the base target + crawled page.
+        scanner_api.run_active_on_requests.assert_awaited_once()
+        seed_urls = [req.url for req in scanner_api.run_active_on_requests.call_args.kwargs["seed_requests"]]
+        assert "https://example.com" in seed_urls
+        assert "https://example.com/page" in seed_urls
+
+        # Findings are returned and persisted.
+        assert findings == [finding]
+        scanner_api.save_findings.assert_awaited_once_with([finding])
+
+        # Lifecycle + finding events were emitted.
+        started = [e for e in events if isinstance(e, ScanStarted)]
+        finished = [e for e in events if isinstance(e, ScanFinished)]
+        discovered = [e for e in events if isinstance(e, FindingDiscovered)]
+        assert len(started) == 1
+        assert started[0].targets == ["https://example.com"]
+        assert started[0].checks == ["xss"]
+        assert len(finished) == 1
+        assert finished[0].total_findings == 1
+        assert finished[0].stopped_early is False
+        assert len(discovered) == 1
+        assert discovered[0].finding is finding
 
     @pytest.mark.asyncio
     async def test_auth_headers_flow_from_crawl_into_active_scan(

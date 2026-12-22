@@ -167,15 +167,20 @@ class TestIntruderServiceEvents:
 
     @pytest.mark.asyncio
     async def test_emits_result_added_events(self, service, intruder_api, event_bus):
-        """Test service emits IntruderResultAdded events."""
-        events_received = []
-
-        def on_event(event):
-            events_received.append(event)
-
+        """Test service emits IntruderResultAdded events for every result."""
         from pentool.core.events import IntruderResultAdded
 
-        event_bus.subscribe(IntruderResultAdded, on_event)
+        results = intruder_api.get_results.return_value
+
+        async def _fake_start_attack(config, on_result, on_progress):
+            for index, result in enumerate(results, start=1):
+                on_result(result)
+                on_progress(index, len(results))
+
+        intruder_api.start_attack = AsyncMock(side_effect=_fake_start_attack)
+
+        events_received = []
+        event_bus.subscribe(IntruderResultAdded, events_received.append)
 
         config = IntruderConfig(
             template="GET / HTTP/1.1\r\nHost: test.com\r\n\r\n",
@@ -184,22 +189,30 @@ class TestIntruderServiceEvents:
             threads=1,
         )
 
-        await service.start_attack(config, None, None)
+        returned = await service.start_attack(config, None, None)
 
-        # Events should be emitted (implementation-specific)
-        # This test verifies the service doesn't crash
+        assert returned == results
+        assert len(events_received) == 2
+        assert all(isinstance(event, IntruderResultAdded) for event in events_received)
+        assert [event.result for event in events_received] == results
+        assert [event.result.payload_values for event in events_received] == [["test1"], ["test2"]]
 
     @pytest.mark.asyncio
     async def test_emits_finished_event(self, service, intruder_api, event_bus):
-        """Test service emits IntruderFinished event."""
-        events_received = []
-
-        def on_event(event):
-            events_received.append(event)
-
+        """Test service emits IntruderFinished event after the attack completes."""
         from pentool.core.events import IntruderFinished
 
-        event_bus.subscribe(IntruderFinished, on_event)
+        results = intruder_api.get_results.return_value
+
+        async def _fake_start_attack(config, on_result, on_progress):
+            for index, result in enumerate(results, start=1):
+                on_result(result)
+                on_progress(index, len(results))
+
+        intruder_api.start_attack = AsyncMock(side_effect=_fake_start_attack)
+
+        events_received = []
+        event_bus.subscribe(IntruderFinished, events_received.append)
 
         config = IntruderConfig(
             template="GET / HTTP/1.1\r\nHost: test.com\r\n\r\n",
@@ -210,7 +223,11 @@ class TestIntruderServiceEvents:
 
         await service.start_attack(config, None, None)
 
-        # Finished event should be emitted
+        assert len(events_received) == 1
+        finished = events_received[0]
+        assert isinstance(finished, IntruderFinished)
+        assert finished.total_results == 2
+        assert finished.stopped_early is False
 
 
 class TestIntruderServiceEdgeCases:
