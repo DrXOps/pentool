@@ -4,8 +4,8 @@
 Sealed tests live under tests/sealed/** and tests/acceptance/** and are owned by
 team-test. This script enforces:
 
-1. MANIFEST.sha256 matches every file under tests/sealed/** (except README.md
-   and the manifest itself).
+1. MANIFEST.sha256 matches every sealed file under tests/sealed/** (except README.md,
+   the manifest itself, and generated Python bytecode/caches: __pycache__/, *.pyc, *.pyo).
 2. A commit must not mix sealed/acceptance changes with production source
    changes (pentool/pentool/**, pentool/pro/**, pentool-backend/**).
 3. In a commit range, every commit touching sealed/acceptance paths must have a
@@ -33,6 +33,8 @@ SEALED = ROOT / "tests" / "sealed"
 ACCEPTANCE = ROOT / "tests" / "acceptance"
 MANIFEST = SEALED / "MANIFEST.sha256"
 IGNORED = {"README.md", "MANIFEST.sha256"}
+GENERATED_DIRS = {"__pycache__", ".pytest_cache"}
+GENERATED_SUFFIXES = {".pyc", ".pyo"}
 PRODUCTION_PREFIXES = ("pentool/pentool/", "pentool/pro/", "pentool-backend/")
 SEALED_PREFIXES = ("pentool/tests/sealed/", "pentool/tests/acceptance/")
 SUBJECT_RE = re.compile(r"^test\([^)]+\):\s*sealed\b", re.I)
@@ -42,12 +44,19 @@ def _rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def _is_generated(path: Path) -> bool:
+    """Python bytecode and tool caches are generated artifacts, never sealed content."""
+    if GENERATED_DIRS & set(path.parts):
+        return True
+    return path.suffix in GENERATED_SUFFIXES
+
+
 def sealed_files() -> list[Path]:
     files: list[Path] = []
     for base in (SEALED, ACCEPTANCE):
         if base.is_dir():
             for path in sorted(base.rglob("*")):
-                if path.is_file() and path.name not in IGNORED:
+                if path.is_file() and path.name not in IGNORED and not _is_generated(path):
                     files.append(path)
     return files
 
