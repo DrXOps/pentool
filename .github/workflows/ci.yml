@@ -190,7 +190,7 @@ jobs:
       uses: astral-sh/setup-uv@v4
       with:
         version: "latest"
-        python-version: '3.11'
+        python-version: '3.12'
         enable-cache: true
 
     - name: Install dependencies
@@ -198,7 +198,8 @@ jobs:
 
     # Блокирующая трещотка mypy (P0-4): scripts/gate.py stage typecheck сравнивает
     # число ошибок `mypy pentool` с tools/mypy_baseline.json (551) и падает только
-    # при росте. Снижение baseline — отдельной задачей, не ослаблять.
+    # при росте. Базовые 551 сняты на Python 3.12, поэтому job тоже на 3.12.
+    # Снижение baseline — отдельной задачей, не ослаблять.
     - name: Run mypy ratchet
       run: uv run python scripts/gate.py --only typecheck
 
