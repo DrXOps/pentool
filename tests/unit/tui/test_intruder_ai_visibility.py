@@ -91,14 +91,22 @@ def test_availability_follows_ai_mode(monkeypatch) -> None:
 
 
 def test_unmounted_tab_is_skipped_not_crashing() -> None:
-    """A tab being rebuilt has no control yet — that must not raise."""
+    """A tab being rebuilt has no control yet — skip it without touching the gates."""
     screen = _bare_screen([])
+    queried: list[str] = []
 
-    def _raise(*_a, **_k):
+    def _raise(selector, *_a, **_k):
+        queried.append(selector)
         raise NoMatches("no #btn-payload-smart-abc in the DOM")
 
     screen.query_one = _raise  # type: ignore[method-assign]
-    screen._sync_ai_ui_for_tab("abc", True)  # no exception
+    with patch("pentool.tui.pro_gate.apply_gates") as mock_gates:
+        screen._sync_ai_ui_for_tab("abc", True)
+
+    # The per-tab control was looked up, and the missing widget short-circuited
+    # before any gate/button state was applied.
+    assert queried == ["#btn-payload-smart-abc"]
+    mock_gates.assert_not_called()
 
 
 def test_mount_hook_reapplies_current_mode() -> None:
