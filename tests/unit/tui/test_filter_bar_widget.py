@@ -12,6 +12,7 @@ An unticked toggle contributes nothing: "off" means "do not filter", not `field 
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from textual.app import App, ComposeResult
@@ -235,4 +236,12 @@ class TestApplyReset:
     def test_clear_of_a_missing_widget_is_logged_not_raised(self) -> None:
         bar = object.__new__(FilterBarWidget)
         field = FilterField("gone", "G", FilterFieldType.TEXT, "g", FilterOp.LIKE)
-        bar._clear_field(field)  # no exception even though the widget is absent
+        with patch("pentool.tui.widgets.filter_bar_widget.logger") as mock_logger:
+            bar._clear_field(field)
+        # The missing widget is reported in the log instead of raising out of
+        # the Reset path (a silently skipped field would leave the table filtered).
+        mock_logger.debug.assert_called_once()
+        log_args = mock_logger.debug.call_args.args
+        assert "not cleared" in log_args[0]
+        assert log_args[1] == "gone", "the uncleared field id is logged"
+        assert isinstance(log_args[2], Exception), "the swallowed lookup error is logged"
