@@ -192,17 +192,26 @@ class TestIntruderTabManagement:
         assert state.grep_only_match is True
 
     def test_load_active_tab_content_empty(self):
-        """_load_active_tab_content should not crash on empty tab."""
+        """_load_active_tab_content on an empty tab rebuilds the table and leaves state empty."""
         from pentool.tui.screens.intruder.screen import IntruderScreen, _IntruderTabState
 
         screen = IntruderScreen()
         state = _IntruderTabState(tab_id="intruder-tab-1", name="Tab 1")
         screen._tabs = [state]
         screen._active_tab_id = "intruder-tab-1"
-        with patch.object(screen, "_rebuild_table_data"):
+        with patch.object(screen, "_rebuild_table_data") as mock_rebuild:
             screen._load_active_tab_content()
+        mock_rebuild.assert_called_once_with()
+        assert state.template_text == ""
+        assert state.payload_sources == []
+        assert state.all_results == []
+        assert state.filtered_results == []
+        assert state.pending_raw == ""
 
     def test_auto_save_tab_calls_api_save_state(self):
+        import inspect
+
+        from pentool.api.payload_serialization import serialize_payloads
         from pentool.tui.screens.intruder.screen import IntruderScreen, _IntruderTabState
 
         screen = IntruderScreen()
@@ -212,23 +221,53 @@ class TestIntruderTabManagement:
             tab_uid="abc123",
             template_text="GET /test HTTP/1.1",
             attack_type=AttackType.SNIPER,
+            payload_sources=[["a", "b"]],
         )
+        saved_kwargs: list[dict] = []
+
+        async def _noop():
+            return None
+
+        def _fake_save_state(**kwargs):
+            saved_kwargs.append(kwargs)
+            return _noop()
+
         mock_api = MagicMock()
+        mock_api.save_state.side_effect = _fake_save_state
         screen._api = mock_api
         with patch.object(screen, "run_worker") as mock_worker:
             screen._auto_save_tab(state)
+
         mock_worker.assert_called_once()
-        args, _ = mock_worker.call_args
-        coro = args[0]
-        assert hasattr(coro, "__await__") or hasattr(coro, "__call__")
+        args, kwargs = mock_worker.call_args
+        scheduled = args[0]
+        assert inspect.iscoroutine(scheduled), "auto-save did not schedule the save coroutine"
+        assert kwargs == {"exclusive": False}
+        assert saved_kwargs == [
+            {
+                "tab_name": "Tab 1",
+                "template": "GET /test HTTP/1.1",
+                "attack_type": AttackType.SNIPER.value,
+                "payloads": serialize_payloads([["a", "b"]]),
+                "tab_uid": "abc123",
+            }
+        ]
+        # The patched run_worker never awaits the coroutine; close it so the test
+        # does not leak an unawaited coroutine warning.
+        scheduled.close()
 
     def test_auto_save_tab_no_api(self):
+        """Without an API handle auto-save schedules nothing and leaves the state intact."""
         from pentool.tui.screens.intruder.screen import IntruderScreen, _IntruderTabState
 
         screen = IntruderScreen()
-        state = _IntruderTabState(tab_id="intruder-tab-1", name="Tab 1")
+        state = _IntruderTabState(tab_id="intruder-tab-1", name="Tab 1", template_text="GET / HTTP/1.1")
         screen._api = None
-        screen._auto_save_tab(state)
+        with patch.object(screen, "run_worker") as mock_worker:
+            screen._auto_save_tab(state)
+        mock_worker.assert_not_called()
+        assert screen._api is None
+        assert state.template_text == "GET / HTTP/1.1"
 
     def test_on_tab_deactivated_saves_template(self):
         """_on_tab_deactivated should save template from per-tab editor."""

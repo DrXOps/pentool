@@ -71,29 +71,43 @@ def test_import_proxy_service():
     assert ProxyService is not None
 
 
-def test_compose_methods():
-    """Check that all compose() methods parse correctly (no syntax errors)."""
-    import sys
+@pytest.mark.asyncio
+async def test_module_screens_mount():
+    """Each core module screen composes and mounts in a real Textual app.
+
+    Replaces the old source-compile check of ``compose()``: a screen whose
+    compose yields a widget that cannot be mounted (bad id, broken context
+    manager, duplicate id) fails here, while a compile-only check passed.
+    """
+    from textual.app import App, ComposeResult
 
     from pentool.tui.screens.intruder.screen import IntruderScreen
     from pentool.tui.screens.proxy.screen import ProxyScreen
     from pentool.tui.screens.repeater.screen import RepeaterScreen
 
-    sys.path.insert(0, "pro")
-    import inspect
+    def _host(screen_cls):
+        class _Host(App):
+            def compose(self) -> ComposeResult:
+                yield screen_cls()
 
-    classes = [RepeaterScreen, IntruderScreen, ProxyScreen]
-    try:
-        from pentool.tui.screens.scanner.screen import ScannerScreen
+        return _Host
 
-        classes.append(ScannerScreen)
-    except ModuleNotFoundError:
-        pass
-    for cls in classes:
-        if hasattr(cls, "compose"):
-            src = inspect.getsource(cls.compose)
-            src = "\n".join(line[4:] if line.startswith("    ") else line for line in src.splitlines())
-            compile(src, f"{cls.__name__}.compose", "exec")
+    cases = [
+        (RepeaterScreen, "repeater-tabs-panel"),
+        (IntruderScreen, "intruder-tabs"),
+        (ProxyScreen, "proxy-subtabs"),
+    ]
+    for screen_cls, widget_id in cases:
+        app = _host(screen_cls)()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause()
+            screen = app.query_one(screen_cls)
+            assert screen.query_one(f"#{widget_id}") is not None, (
+                f"{screen_cls.__name__} mounted without #{widget_id}"
+            )
+            assert app._exception is None, (
+                f"{screen_cls.__name__} raised during mount: {app._exception!r}"
+            )
 
 
 def test_bindings():
