@@ -196,9 +196,11 @@ jobs:
     - name: Install dependencies
       run: uv sync --frozen
 
-    - name: Run mypy
-      run: uv run mypy pentool/ --ignore-missing-imports
-      continue-on-error: true  # ~159 pre-existing type errors, not blocking
+    # Блокирующая трещотка mypy (P0-4): scripts/gate.py stage typecheck сравнивает
+    # число ошибок `mypy pentool` с tools/mypy_baseline.json (551) и падает только
+    # при росте. Снижение baseline — отдельной задачей, не ослаблять.
+    - name: Run mypy ratchet
+      run: uv run python scripts/gate.py --only typecheck
 
   build:
     runs-on: ubuntu-latest

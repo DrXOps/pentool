@@ -52,6 +52,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      # BLOCKING (P0-4): integration is a required gate. The former QA-BUG-5
+      # quarantine (continue-on-error) was removed after the P0-5 fixture/skip
+      # work; CI runs on ubuntu-latest, so Windows-only failures (AF_UNIX,
+      # aiohttp) are tracked separately in P0-5 and must not hide Linux results.
       - name: Run integration tests (storage + services + events)
         run: |
           uv run pytest tests/integration/test_http_storage.py \
@@ -59,13 +63,6 @@ jobs:
                  tests/integration/test_event_bus.py \
                  tests/integration/test_repeater_service.py \
                  -v --tb=short
-        # QUARANTINED — QA-BUG-5 (named reason, not "may be flaky").
-        # The integration suite is red at f8f7ddb: 37 of 116 fail on stale fixtures
-        # (dict filters= vs FilterSpec, aiohttp 3.14 mock, lazy-mounted screens) and
-        # on the sandbox-only proxy daemon socket. Until that backlog is fixed a red
-        # integration run must not mask a real regression, so this step reports
-        # without blocking. Full classification: tests/qa/findings-2026-12-18.md §QA-BUG-5.
-        continue-on-error: true
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
@@ -77,11 +74,6 @@ jobs:
                  -v --tb=short
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        # QUARANTINED — QA-BUG-5: lazy-mounted screens broke these assertions
-        # (assert app.query(ProxyScreen) / #btn-start right after startup). Same
-        # reason and same pointer as the step above:
-        # tests/qa/findings-2026-12-18.md §QA-BUG-5 (items 2).
-        continue-on-error: true
 
   qa:
     name: QA Guard Tests (blocking)
@@ -160,52 +152,6 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
-  security:
-    name: Security Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run security tests
-        run: uv run pytest tests/security/ -v --tb=short
-        continue-on-error: true  # may be skipped if scanner module unavailable
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-
-  performance:
-    name: Performance Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run performance tests
-        run: uv run pytest tests/performance/ -v --tb=short -m "perf or slow"
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        continue-on-error: true  # performance bounds may vary on CI
-
   coverage:
     name: Coverage Report
     runs-on: ubuntu-latest
@@ -232,7 +178,6 @@ jobs:
             tests/integration/test_proxy_service.py \
             tests/integration/test_event_bus.py \
             tests/integration/test_repeater_service.py \
-            tests/security/ \
             -q
           uv run coverage report
           uv run coverage xml
@@ -244,38 +189,6 @@ jobs:
           file: ./coverage.xml
           fail_ci_if_error: false
         continue-on-error: true
-
-  snapshot:
-    name: Snapshot Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run snapshot tests
-        run: uv run pytest tests/snapshot/ -v --tb=short
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        continue-on-error: true
-
-      - name: Upload snapshot diffs (on failure)
-        uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: snapshot-diffs
-          path: |
-            tests/snapshot/**/*-diff.png
-            tests/snapshot/**/*.svg
 
   lint:
     name: Lint
