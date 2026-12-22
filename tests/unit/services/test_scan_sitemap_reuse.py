@@ -71,7 +71,6 @@ async def test_scan_start_writes_the_target_host_into_the_sitemap(tmp_path) -> N
 @pytest.mark.asyncio
 async def test_scan_reuses_a_sitemap_with_paths_instead_of_crawling(tmp_path) -> None:  # noqa: ANN001
     from pentool.api.target_api import TargetAPI
-
     from pentool.utils.parser import ParsedRequest
 
     db = str(tmp_path / "project.db")
@@ -87,9 +86,7 @@ async def test_scan_reuses_a_sitemap_with_paths_instead_of_crawling(tmp_path) ->
     seen: list[UrlCrawled] = []
     bus.subscribe(UrlCrawled, seen.append)
 
-    await service.run(
-        ScanConfig(targets=["https://example.com"], db_path=db, check_names=["xss"])
-    )
+    await service.run(ScanConfig(targets=["https://example.com"], db_path=db, check_names=["xss"]))
 
     spider.crawl.assert_not_awaited()
     _, kwargs = scanner.run_active_on_requests.call_args
@@ -101,7 +98,6 @@ async def test_scan_reuses_a_sitemap_with_paths_instead_of_crawling(tmp_path) ->
 @pytest.mark.asyncio
 async def test_scan_still_crawls_when_the_sitemap_only_has_the_root(tmp_path) -> None:  # noqa: ANN001
     from pentool.api.target_api import TargetAPI
-
     from pentool.utils.parser import ParsedRequest
 
     db = str(tmp_path / "project.db")
