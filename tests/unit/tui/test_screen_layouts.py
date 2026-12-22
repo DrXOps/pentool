@@ -41,7 +41,8 @@ def _wrappers(app: App) -> list[ResizableRow | ResizableColumn]:
     return [w for w in found if w.region.width > 0 and w.region.height > 0]
 
 
-def _assert_layout(app: App, name: str) -> None:
+def _assert_layout(app: App, name: str) -> int:
+    """Check every visible wrapper of *name*; returns how many were verified."""
     wrappers = _wrappers(app)
     assert wrappers, f"{name}: ни одной обёртки — миграция раскладки потерялась"
 
@@ -85,6 +86,7 @@ def _assert_layout(app: App, name: str) -> None:
                 assert left.region.y < handle.region.y < right.region.y, (
                     f"{name}: линия не между блоками по Y ({left.region.y}, {handle.region.y}, {right.region.y})"
                 )
+    return len(wrappers)
 
 
 async def test_migrated_screens_keep_their_layout() -> None:
@@ -94,11 +96,18 @@ async def test_migrated_screens_keep_their_layout() -> None:
     app._skip_project_guard = True
     async with app.run_test(size=(160, 44)) as pilot:
         await pilot.pause()
+        checked: dict[str, int] = {}
         for key, name in MIGRATED.items():
             await pilot.press(key)
             for _ in range(30):
                 await pilot.pause()
-            _assert_layout(app, name)
+            checked[name] = _assert_layout(app, name)
+        assert sorted(checked) == sorted(MIGRATED.values()), (
+            f"not every migrated screen was checked: {sorted(checked)}"
+        )
+        assert all(count > 0 for count in checked.values()), (
+            f"a migrated screen had no visible layout wrappers to check: {checked}"
+        )
 
 
 async def test_scanner_keeps_its_layout(monkeypatch) -> None:

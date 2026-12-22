@@ -61,7 +61,11 @@ class TestProxyScreen:
             assert app._proxy_api.get_intercept() != initial
 
     async def test_forward_no_crash(self) -> None:
-        """Pressing Forward with nothing intercepted must not crash."""
+        """Pressing Forward with nothing intercepted warns and leaves intercept state untouched."""
+        from unittest.mock import patch
+
+        from pentool.tui.screens.proxy.screen import ProxyScreen
+
         app = PentoolApp()
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
@@ -69,8 +73,27 @@ class TestProxyScreen:
             app.query_one("#proxy-subtabs").active = "tab-intercept"
             await pilot.pause()
             await pilot.pause()
-            app._dispatch_header_action("forward")
-            await pilot.pause()
+            screen = app.query_one(ProxyScreen)
+            assert screen._intercept_req is None
+            assert screen._intercept_pending == []
+
+            with (
+                patch.object(screen, "notify") as mock_notify,
+                patch.object(screen, "action_forward") as mock_forward,
+            ):
+                app._dispatch_header_action("forward")
+                await pilot.pause()
+
+            # Nothing to forward: the real forward action is not reached, the user
+            # gets a warning toast, and the intercept queue stays empty.
+            mock_forward.assert_not_called()
+            mock_notify.assert_called_once()
+            notify_args, notify_kwargs = mock_notify.call_args
+            assert "Nothing intercepted" in notify_args[0]
+            assert notify_kwargs == {"severity": "warning", "timeout": 3}
+            assert screen._intercept_req is None
+            assert screen._intercept_pending == []
+            assert app._exception is None
 
     async def test_enforce_scope_button_label_matches_state_after_first_click(self) -> None:
         """Regression: '☐/☑ Skip out-of-scope' button label must reflect the

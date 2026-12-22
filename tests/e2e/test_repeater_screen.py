@@ -84,17 +84,33 @@ class TestRepeaterScreen:
             assert editor.get_text().startswith("GET / HTTP/1.1"), "request text did not reach the editor"
 
     async def test_new_tab_action(self) -> None:
-        """screen.action_new_tab() does not crash."""
+        """screen.action_new_tab() adds a tab and makes it the active one."""
         app = PentoolApp()
         app._skip_project_guard = True
         async with app.run_test(size=(120, 30)) as pilot:
             await pilot.pause()
             await pilot.press("R")
             await pilot.pause()
+            await pilot.pause()
             screen = app.query_one(RepeaterScreen)
+            panel = screen._tabs_panel
+            before_ids = [state.tab_id for state in screen._tabs]
+            before_active = screen._active_tab_id
+            assert before_ids, "Repeater mounted without a tab"
+            assert before_active in before_ids
+
             screen.action_new_tab()
             await pilot.pause()
-            # No exception — the test passed
+            await pilot.pause()
+
+            after_ids = [state.tab_id for state in screen._tabs]
+            assert len(after_ids) == len(before_ids) + 1, "action_new_tab did not add a tab"
+            assert panel.tab_count == len(after_ids)
+            new_ids = [tab_id for tab_id in after_ids if tab_id not in before_ids]
+            assert len(new_ids) == 1
+            assert screen._active_tab_id == new_ids[0], "the new tab was not activated"
+            assert screen._active_tab_id != before_active
+            assert app._exception is None
 
     async def test_dirty_marker_appears_after_edit_post_send(self) -> None:
         """After a successful send, editing the text must mark the tab "*"."""
