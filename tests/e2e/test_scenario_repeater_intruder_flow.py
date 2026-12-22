@@ -30,6 +30,28 @@ async def _wait_for(pilot, screen_cls, tries: int = 60):
     raise AssertionError(f"{screen_cls.__name__} did not mount in {tries} pauses")
 
 
+async def _wait_active_editor(screen: RepeaterScreen, pilot, tries: int = 120):
+    """Wait until the Repeater has an active tab and its request editor is mounted.
+
+    The screen widget appears in the DOM before its first tab is created; calling
+    `_editor()` in that window queried `#req-editor-None` (NoMatches) and made this
+    file timing-dependent in full-suite runs.
+    """
+    last_error: Exception | None = None
+    for _ in range(tries):
+        tab_id = screen._active_tab_id
+        if tab_id:
+            try:
+                return screen._editor(tab_id)
+            except Exception as exc:  # noqa: BLE001 - the tab body mounts a frame after the tab
+                last_error = exc
+        await pilot.pause()
+    raise AssertionError(
+        f"Repeater active tab/editor not ready after {tries} pauses "
+        f"(active_tab_id={screen._active_tab_id!r}, last error={last_error!r})"
+    )
+
+
 def _fake_ok_send() -> AsyncMock:
     """A transport that answers 200 OK instantly, with no network I/O."""
     reply = SimpleNamespace(status=200, headers={}, body="ok", reason="OK")
@@ -53,7 +75,7 @@ class TestRepeaterIntruderFlow:
             await pilot.press("R")
             screen = await _wait_for(pilot, RepeaterScreen)
             assert app._exception is None
-            editor = screen._editor()
+            editor = await _wait_active_editor(screen, pilot)
             editor.load_raw(RAW_REQUEST)
             await pilot.pause()
             text = editor.get_text()
@@ -70,7 +92,8 @@ class TestRepeaterIntruderFlow:
             screen = await _wait_for(pilot, RepeaterScreen)
             fake_send = _fake_ok_send()
             monkeypatch.setattr(SEND_TARGET, fake_send)
-            screen._editor().load_raw(RAW_REQUEST)
+            editor = await _wait_active_editor(screen, pilot)
+            editor.load_raw(RAW_REQUEST)
             await pilot.pause()
             tab_id = screen._active_tab_id
             assert tab_id, "Repeater mounted without an active tab"
@@ -112,7 +135,7 @@ class TestRepeaterIntruderFlow:
             await pilot.press("R")
             screen = await _wait_for(pilot, RepeaterScreen)
             monkeypatch.setattr(SEND_TARGET, _fake_ok_send())
-            editor = screen._editor()
+            editor = await _wait_active_editor(screen, pilot)
             editor.load_raw(RAW_REQUEST)
             await pilot.pause()
             assert "/api?x=1" in editor.get_text()

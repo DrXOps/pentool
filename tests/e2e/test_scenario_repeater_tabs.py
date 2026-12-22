@@ -103,7 +103,9 @@ async def _click_tab(app, pilot, screen: RepeaterScreen, tab_id: str) -> None:
     tabs = app.query_one("#repeater-tabs", TabbedContent)
     await pilot.click(tabs.get_tab(tab_id))
     await _settle(pilot, 120, until=lambda: screen._active_tab_id == tab_id and tabs.active == tab_id)
-    assert screen._active_tab_id == tab_id, f"clicking tab {tab_id} did not activate it (active={screen._active_tab_id})"
+    assert screen._active_tab_id == tab_id, (
+        f"clicking tab {tab_id} did not activate it (active={screen._active_tab_id})"
+    )
 
 
 async def _send_tab(app, pilot, screen: RepeaterScreen, tab_id: str) -> None:
@@ -199,8 +201,10 @@ class TestRepeaterTabsScenario:
                 await _settle(
                     pilot,
                     250,
-                    until=lambda: app.module_screen("utils") is not None
-                    and app.query_one(ContentSwitcher).current == "screen-utils",
+                    until=lambda: (
+                        app.module_screen("utils") is not None
+                        and app.query_one(ContentSwitcher).current == "screen-utils"
+                    ),
                 )
                 assert app.query_one(ContentSwitcher).current == "screen-utils"
                 # Back to Repeater for the next response.
@@ -218,8 +222,10 @@ class TestRepeaterTabsScenario:
             await _settle(
                 pilot,
                 150,
-                until=lambda: app.query_one(ContentSwitcher).current == "screen-utils"
-                and comparer.query_one("#tool-act-compare").region.width > 0,
+                until=lambda: (
+                    app.query_one(ContentSwitcher).current == "screen-utils"
+                    and comparer.query_one("#tool-act-compare").region.width > 0
+                ),
             )
             assert app.query_one(ContentSwitcher).current == "screen-utils"
             compare_btn = comparer.query_one("#tool-act-compare")
@@ -228,8 +234,9 @@ class TestRepeaterTabsScenario:
             await _settle(
                 pilot,
                 120,
-                until=lambda: comparer._last_result is not None
-                and "Similarity" in str(comparer.query_one("#cmp-stats").render()),
+                until=lambda: (
+                    comparer._last_result is not None and "Similarity" in str(comparer.query_one("#cmp-stats").render())
+                ),
             )
             assert comparer._last_result is not None, "Compare did not run"
             stats = comparer._last_result.stats
@@ -349,8 +356,7 @@ class TestRepeaterTabsScenario:
             await _settle(
                 pilot,
                 250,
-                until=lambda: len(restored._tabs) == 3
-                and restored._active_tab_id is not None,
+                until=lambda: len(restored._tabs) == 3 and restored._active_tab_id is not None,
             )
             assert len(restored._tabs) == 3, f"tabs were not restored after relaunch: {len(restored._tabs)}"
             restored_texts = []
