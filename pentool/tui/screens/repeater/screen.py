@@ -706,6 +706,9 @@ class RepeaterScreen(AutoSaveMixin, BaseModuleScreen, RequestContextMenuMixin, M
     def action_close_tab(self) -> None:
         if self._tearing_down:
             return
+        if not self._tabs_panel.can_close_tab:
+            self.notify_user("Cannot close the last tab", severity="warning")
+            return
         self._tabs_panel.action_close_tab()
 
     # ── Project lifecycle ──────────────────────────────────────────────────────

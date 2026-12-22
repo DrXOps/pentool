@@ -249,6 +249,16 @@ class TabbedContentPanel(TabRenameMixin, Widget, Generic[TState]):
         return len(self._registry)
 
     @property
+    def min_tabs(self) -> int:
+        """Minimum number of tabs the panel keeps open (constructor value)."""
+        return self._min_tabs
+
+    @property
+    def can_close_tab(self) -> bool:
+        """True when action_close_tab() would actually close the active tab."""
+        return len(self._registry) > self._min_tabs
+
+    @property
     def all_states(self) -> list[TState]:
         return self._registry.states
 

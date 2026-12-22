@@ -1152,6 +1152,9 @@ class IntruderScreen(
         pass
 
     def action_close_tab(self) -> None:
+        if not self._tc_panel.can_close_tab:
+            self.notify_user("Cannot close the last tab", severity="warning")
+            return
         self._tc_panel.action_close_tab()
 
     def _load_active_tab_content(self) -> None:
