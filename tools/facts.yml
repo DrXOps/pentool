@@ -151,7 +151,7 @@ facts:
     since: "2026-12-01"
 
   - id: repo.branches
-    claim: "В origin одна ветка — main (origin/main и локальный main совпадают)"
+    claim: "В origin две ветки — main и develop (рабочая — develop)"
     kind: code
     check: repo_branches
     since: "2026-11-25"

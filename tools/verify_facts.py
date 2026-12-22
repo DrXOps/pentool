@@ -106,13 +106,19 @@ def license_trial() -> tuple[bool, str]:
 
 
 def license_cli() -> tuple[bool, str]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
     try:
         from pentool.cli.main import cli
     except Exception as exc:  # noqa: BLE001 - a missing CLI is the finding
         return False, f"CLI не импортируется: {exc}"
-    commands = sorted(getattr(cli, "commands", {}))
-    ok = commands == ["license"]
-    return ok, f"подключено к корню: {commands}"
+    root_commands = getattr(cli, "commands", {})
+    commands = sorted(root_commands)
+    group = root_commands.get("license")
+    subcommands = sorted(getattr(group, "commands", {})) if group is not None else []
+    expected = ["activate", "deactivate", "status", "trial"]
+    ok = "license" in commands and subcommands == expected
+    return ok, f"подключено к корню: {commands}; подкоманды license: {subcommands}"
 
 
 def license_texts() -> tuple[bool, str]:
@@ -325,15 +331,28 @@ def intruder_attack_runner() -> tuple[bool, str]:
     )
 
 
+ACTIVE_TAB_FIELDS = (
+    "attack_type",
+    "payloads",
+    "active_set_idx",
+    "all_results",
+    "filtered_results",
+    "current_result",
+    "filter_spec",
+    "payload_load_in_progress",
+)
+
+
 def intruder_tab_fields() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/intruder/tab_fields.py")
     screen = _read("pentool/tui/screens/intruder/screen.py")
-    used = screen.count("_ActiveTabField(")
-    no_setters = ".setter" not in screen
-    ok = module and used >= 8 and no_setters
+    declared = [name for name in ACTIVE_TAB_FIELDS if re.search(rf"\b_{name}\s*=\s*_ActiveTabField\(", screen)]
+    setters = [name for name in ACTIVE_TAB_FIELDS if f"@_{name}.setter" in screen]
+    ok = module and len(declared) == len(ACTIVE_TAB_FIELDS) and not setters
     return (
         ok,
-        f"модуль: {module}; полей через дескриптор: {used}; пар property/setter осталось: {'нет' if no_setters else 'есть'}",
+        f"модуль: {module}; полей через дескриптор: {len(declared)}/{len(ACTIVE_TAB_FIELDS)}; "
+        f"пар property/setter у этих полей: {setters or 'нет'}",
     )
 
 
@@ -358,11 +377,11 @@ def intruder_results_view() -> tuple[bool, str]:
 
 
 def repo_branches() -> tuple[bool, str]:
-    """The repository has exactly one branch: ``main``.
+    """Origin has exactly two branches: ``main`` and ``develop``.
 
-    The project moved to a single-branch workflow; a leftover ``develop`` (or a
-    temporary fix branch) on origin is a regression, not a detail — it makes CI run
-    twice and lets the two branches drift apart.
+    ``develop`` is the active integration branch; ``main`` is the release branch.
+    A third branch on origin is a regression, not a detail — it makes CI run
+    twice and lets branches drift apart.
     """
     result = subprocess.run(
         ["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"],
@@ -376,7 +395,7 @@ def repo_branches() -> tuple[bool, str]:
         for name in result.stdout.split()
         if name.startswith("origin/") and not name.endswith("/HEAD")
     )
-    return heads == ["main"], f"origin heads={heads or '?'}"
+    return heads == ["develop", "main"], f"origin heads={heads or '?'}"
 
 
 def license_core() -> tuple[bool, str]:
