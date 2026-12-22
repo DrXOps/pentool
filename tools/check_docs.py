@@ -3,7 +3,8 @@
 Four checks, exactly the rules the owner gave:
 
 1. `docs/` holds no development documents (audits, plans, ADR, state, internal rules);
-2. every file under `develop/` except README/DONE is linked from develop/README.md;
+2. every file under `develop/` except README/DONE and the vendored agent-mcp data/docs corpus
+   is linked from develop/README.md;
 3. README.md links nothing that does not exist;
 4. `develop/plans/` mentions no completed work — finished items are deleted, not marked.
 
@@ -23,6 +24,12 @@ DEVELOP = ROOT / "develop"
 LINK = re.compile(r"\]\(([^)]+\.md)\)")
 DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 DONE_MARKS = ("✅", "**сделано**", "сделано ✅", "закрыто:")  # i18n-ok: markers to search for
+VENDORED_DOCS = re.compile(r"(?:^|/)agent-mcp/(?:[^/]+/)*data/docs/")
+
+
+def _is_vendored(rel_posix: str) -> bool:
+    """Vendored docs corpus (build output of develop/agent-mcp) is not a development doc."""
+    return VENDORED_DOCS.search(rel_posix) is not None
 
 
 def main() -> int:
@@ -65,6 +72,8 @@ def main() -> int:
                 problems.append(f"develop/README.md: ссылка в никуда — {target}")
 
         for path in sorted(DEVELOP.glob("**/*.md")):
+            if _is_vendored(path.relative_to(DEVELOP).as_posix()):
+                continue
             if path.name in {"README.md"} or path.parent == DEVELOP and path.name in {"DONE.md"}:
                 continue
             if path.resolve() not in linked:
