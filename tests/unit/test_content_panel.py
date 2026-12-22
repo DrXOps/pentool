@@ -371,7 +371,7 @@ class TestContentPanelWrap:
             assert rl.wrap is True
 
     async def test_wrap_does_not_appear_on_textarea(self) -> None:
-        """The wrap button does not affect TextArea (but the click does not crash)."""
+        """The wrap button does not affect TextArea (the click is a no-op there)."""
         app = ContentPanelTestApp(
             panel_kwargs={
                 "buttons": ["wrap"],
@@ -380,9 +380,18 @@ class TestContentPanelWrap:
         )
         async with app.run_test() as pilot:
             await pilot.pause()
+            btn = app.panel.query_one("#cp-btn-wrap")
+            before_label = btn.label
+            before_classes = set(btn.classes)
             await pilot.click("#cp-btn-wrap")
             await pilot.pause()
-            # it simply did not crash — that is the check
+            # Wrap toggling is RichLog-only: TextArea content and the button's
+            # label/classes stay untouched (no variant-success/warning swap).
+            assert isinstance(app.panel.content_widget, TextArea)
+            assert app.panel._wrap_state is True
+            assert btn.label == before_label
+            assert set(btn.classes) == before_classes
+            assert app.panel.get_text() == ""
 
 
 # =============================================================================
@@ -567,7 +576,7 @@ class TestDashboardFeedPanel:
                 assert len(list(panel.query(f"#cp-btn-{btn_id}"))) == 0
 
     async def test_dashboard_feed_write_to_log(self) -> None:
-        """write_to_log() does not crash on a panel without buttons."""
+        """write_to_log() writes the text into the RichLog of a panel without buttons."""
         app = ContentPanelTestApp(
             panel_kwargs={
                 "buttons": [],
@@ -578,9 +587,10 @@ class TestDashboardFeedPanel:
             await pilot.pause()
             app.panel.write_to_log("feed message")
             await pilot.pause()
+            assert "feed message" in app.panel.get_text()
 
     async def test_dashboard_feed_clear(self) -> None:
-        """clear_content() without buttons."""
+        """clear_content() empties the feed log even without buttons."""
         app = ContentPanelTestApp(
             panel_kwargs={
                 "buttons": [],
@@ -590,8 +600,11 @@ class TestDashboardFeedPanel:
         async with app.run_test() as pilot:
             await pilot.pause()
             app.panel.write_to_log("data")
+            await pilot.pause()
+            assert "data" in app.panel.get_text()
             app.panel.clear_content()
             await pilot.pause()
+            assert app.panel.get_text() == ""
 
 
 # =============================================================================
