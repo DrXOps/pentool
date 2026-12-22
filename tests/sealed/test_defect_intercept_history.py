@@ -375,9 +375,7 @@ async def test_storage_update_request_missing_row_is_noop(http_storage: HttpStor
     assert await http_storage.get_full_entry(999) is None
 
 
-async def test_storage_update_request_large_body_roundtrip(
-    http_storage: HttpStorage, monkeypatch, tmp_path
-) -> None:
+async def test_storage_update_request_large_body_roundtrip(http_storage: HttpStorage, monkeypatch, tmp_path) -> None:
     """A body above THRESHOLD goes to disk; a later small body clears the ref and file."""
     monkeypatch.setattr(LargeBodyHandler, "BASE_DIR", tmp_path / "bodies")
     original = _parsed("POST", "http://target.test/upload", body="small")
@@ -528,6 +526,211 @@ async def test_unedited_forward_does_not_call_update_request(monkeypatch, tmp_pa
         assert entry is not None and entry.get("status_code") == 200
         assert "user=alice" in (entry.get("request_body") or "")
         assert update_calls == [], f"update_request was called on an unedited forward: {update_calls}"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_special_toggle_after_edit_keeps_edit_on_forward(monkeypatch, tmp_path) -> None:
+    """HIGH: editing the body then toggling Special ON must not discard the edit on Forward."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("sealed-special-on", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1, f"captured request not stored: {history}"
+        capture_id = history[0]["id"]
+
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        editor = panel.content_widget
+        original_text = editor.text
+        assert "user=alice" in original_text, f"intercepted request not shown in editor: {original_text!r}"
+        edited_text = original_text.replace("user=alice", "user=admin&role=admin")
+        editor.load_text(edited_text)
+        await pilot.pause()
+        assert "user=admin&role=admin" in editor.text
+
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 30)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_raw = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_raw is not None, (
+            f"Forward sent no modified request text: the Special toggle discarded the edit (forwarded={forwarded[0]!r})"
+        )
+        assert "user=admin&role=admin" in forwarded_raw, (
+            f"the forwarded request lost the edited body: {forwarded_raw!r}"
+        )
+        assert "user=alice" not in forwarded_raw, (
+            f"the original body leaked into the forwarded request: {forwarded_raw!r}"
+        )
+        assert req.was_modified is True, "the edited request must report was_modified True after Forward"
+        assert screen._intercept_req is None, "the forwarded request stayed in the Intercept tab"
+
+        parsed = parse_http_request(forwarded_raw)
+        req.method = parsed.method
+        req.url = parsed.url
+        req.headers = dict(parsed.headers)
+        req.body = parsed.body
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        assert not done.is_alive()
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected exactly one history row, got {history}"
+        assert history[0]["id"] == capture_id, "Forward created a new row or changed the row id"
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None
+        body = entry.get("request_body") or ""
+        assert "user=admin&role=admin" in body, f"history kept the original request body: {body!r}"
+        assert "user=alice" not in body, f"the original body leaked into history: {body!r}"
+        assert entry.get("status_code") == 200
+        assert app._exception is None
+        await service.close()
+
+
+async def test_special_on_off_toggle_after_edit_keeps_edit_on_forward(monkeypatch, tmp_path) -> None:
+    """HIGH: editing the body then toggling Special ON then OFF must not discard the edit on Forward."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("sealed-special-on-off", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1, f"captured request not stored: {history}"
+        capture_id = history[0]["id"]
+
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        editor = panel.content_widget
+        original_text = editor.text
+        assert "user=alice" in original_text, f"intercepted request not shown in editor: {original_text!r}"
+        edited_text = original_text.replace("user=alice", "user=admin&role=admin")
+        editor.load_text(edited_text)
+        await pilot.pause()
+        assert "user=admin&role=admin" in editor.text
+
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 30)
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 30)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_raw = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_raw is not None, (
+            f"Forward sent no modified request text: the Special toggle discarded the edit (forwarded={forwarded[0]!r})"
+        )
+        assert "user=admin&role=admin" in forwarded_raw, (
+            f"the forwarded request lost the edited body: {forwarded_raw!r}"
+        )
+        assert "user=alice" not in forwarded_raw, (
+            f"the original body leaked into the forwarded request: {forwarded_raw!r}"
+        )
+        assert req.was_modified is True, "the edited request must report was_modified True after Forward"
+        assert screen._intercept_req is None, "the forwarded request stayed in the Intercept tab"
+
+        parsed = parse_http_request(forwarded_raw)
+        req.method = parsed.method
+        req.url = parsed.url
+        req.headers = dict(parsed.headers)
+        req.body = parsed.body
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        assert not done.is_alive()
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected exactly one history row, got {history}"
+        assert history[0]["id"] == capture_id, "Forward created a new row or changed the row id"
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None
+        body = entry.get("request_body") or ""
+        assert "user=admin&role=admin" in body, f"history kept the original request body: {body!r}"
+        assert "user=alice" not in body, f"the original body leaked into history: {body!r}"
+        assert entry.get("status_code") == 200
+        assert app._exception is None
+        await service.close()
+
+
+async def test_unedited_special_toggle_does_not_mark_modified(monkeypatch, tmp_path) -> None:
+    """No edit + Special ON/OFF then Forward: was_modified stays False, no update_request call."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("sealed-special-unedited", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1
+        capture_id = history[0]["id"]
+
+        update_calls: list[tuple] = []
+        original_update = getattr(service, "update_request", None)
+        if original_update is not None:
+
+            async def spy_update(*args, **kwargs):
+                update_calls.append((args, kwargs))
+                return await original_update(*args, **kwargs)
+
+            monkeypatch.setattr(service, "update_request", spy_update)
+
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 30)
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 30)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded and forwarded[0][0] == req.id, "Forward did not reach the proxy"
+        assert forwarded[0][1] is None, (
+            f"an unedited request with Special toggled sent a modified raw: {forwarded[0][1]!r}"
+        )
+        assert req.was_modified is False, "Special ON/OFF without edits must not mark the request modified"
+        assert screen._intercept_req is None
+
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected one completed row, got {history}"
+        assert history[0]["id"] == capture_id
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None and entry.get("status_code") == 200
+        assert "user=alice" in (entry.get("request_body") or "")
+        assert update_calls == [], f"update_request was called after an unedited Special toggle: {update_calls}"
         assert app._exception is None
         await service.close()
 
@@ -804,8 +1007,9 @@ async def test_scanner_close_guard_uses_notify_user(monkeypatch) -> None:
     if not pro_scanner.is_file():
         pytest.skip("PRO scanner tree is not present")
     try:
-        import pentool.core.license as license_module
         from pentool.tui.screens.scanner.screen import ScannerScreen
+
+        import pentool.core.license as license_module
     except ModuleNotFoundError:
         pytest.skip("PRO scanner tree is not importable")
 
