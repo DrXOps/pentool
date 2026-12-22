@@ -266,6 +266,68 @@ class HttpStorage(BaseSqliteStorage):
             await self._db.commit()
         logger.debug("HttpStorage: update_response row_id=%d status=%s", row_id, status_code)
 
+    async def update_request(self, row_id: int, req: Any) -> None:
+        """Persist the (possibly edited) request columns of an existing row.
+
+        The row is created at capture time (add_request); when the user edits an
+        intercepted request before Forward, the proxy mutates the same
+        InterceptedRequest object, and this writes those values back. Response
+        columns are left to update_response().
+        """
+        assert self._db
+        url = getattr(req, "url", "") or ""
+        parsed = urlparse(url)
+        req_headers = dict(getattr(req, "headers", {}) or {})
+        host = parsed.netloc or req_headers.get("Host", "")
+        method = getattr(req, "method", "") or ""
+        has_params = 1 if parsed.query else 0
+        ext = Path(parsed.path).suffix.lstrip(".").lower() if parsed.path else ""
+        req_body = getattr(req, "body", None)
+        if isinstance(req_body, bytes):
+            req_body = req_body.decode("utf-8", errors="replace")
+
+        async with self._db.execute(
+            "SELECT request_body_ref FROM requests WHERE id=?",
+            (row_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            # The row may have been deleted by a concurrent Drop — silent no-op.
+            logger.debug("HttpStorage: update_request row_id=%d missing — skipped", row_id)
+            return
+        old_ref = row[0]
+
+        from pentool.storage.large_body_handler import LargeBodyHandler
+
+        req_body_store: str | None = req_body
+        req_body_ref: str | None = None
+        if req_body and len(req_body) > _LARGE_BODY_THRESHOLD:
+            req_body_ref = LargeBodyHandler.store(row_id, "req", req_body.encode())
+            req_body_store = None
+
+        await self._db.execute(
+            """UPDATE requests SET
+               method=?, url=?, host=?, has_params=?, extension=?,
+               request_headers=?, request_body=?, request_body_ref=?
+               WHERE id=?""",
+            (
+                method,
+                url,
+                host,
+                has_params,
+                ext,
+                json.dumps(req_headers),
+                req_body_store,
+                req_body_ref,
+                row_id,
+            ),
+        )
+        await self._db.commit()
+
+        if old_ref and old_ref != req_body_ref:
+            LargeBodyHandler.delete(old_ref)
+        logger.debug("HttpStorage: update_request row_id=%d (%s %s)", row_id, method, url)
+
     async def delete(self, row_id: int) -> None:
         assert self._db
         # Delete bodies from disk

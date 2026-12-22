@@ -232,6 +232,17 @@ class ProxyService(BaseService):
         except Exception as exc:
             logger.warning("ProxyService: update_response(%d) failed: %s", row_id, exc)
 
+    async def update_request(self, row_id: int, req: object) -> None:
+        """Persist edited request fields of a history row; best-effort, never raises."""
+        if not self._storage_ready:
+            return
+
+        try:
+            await self._storage.update_request(row_id, req)
+            logger.debug("ProxyService: updated request %d", row_id)
+        except Exception as exc:
+            logger.warning("ProxyService: update_request(%d) failed: %s", row_id, exc)
+
     async def switch_db(self, new_db_path: str) -> None:
         try:
             logger.info("ProxyService: switch_db called for %s", new_db_path)

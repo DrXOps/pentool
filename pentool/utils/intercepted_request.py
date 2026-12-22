@@ -43,6 +43,11 @@ class InterceptedRequest:
         if not hasattr(self, "_lock") or self._lock is None:
             object.__setattr__(self, "_lock", threading.Lock())
 
+    @property
+    def was_modified(self) -> bool:
+        """True when the user edited the request in the Intercept tab before Forward."""
+        return self._modified_raw is not None
+
     def set_response(self, resp: ParsedResponse | None) -> None:
         with self._lock:
             object.__setattr__(self, "response", resp)
