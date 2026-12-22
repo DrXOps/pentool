@@ -65,28 +65,36 @@ class TestSetMode:
 
     def test_set_mode_full_shows_all(self) -> None:
         t = _make_tabs()
-        fake_tabs = MagicMock()
-
-        def make_tab(sel):
+        tabs_by_id: dict[str, MagicMock] = {}
+        for mod_id, _label in MODULES:
             tab = MagicMock()
             tab.styles = MagicMock()
-            if "#tab-scanner" in sel:
-                tab.styles.display = "none"
-            return tab
+            tab.styles.display = "none" if mod_id not in BASIC_MODULES else "block"
+            tabs_by_id[f"tab-{mod_id}"] = tab
+        fake_tabs = MagicMock()
+        fake_tabs.query_one = lambda sel, cls=None: tabs_by_id[sel.lstrip("#")]
+        t.query_one = lambda sel, cls=None: fake_tabs if sel == "#module-tabs-inner" else None
 
-        def fake_q1(sel, cls):
-            if sel == "#module-tabs-inner":
-                return fake_tabs
-            return make_tab(sel)
-
-        t.query_one = fake_q1
         t.set_mode("full")
+
+        # Every tab, including the non-basic scanner tab, must become visible.
+        assert "tab-scanner" in tabs_by_id
+        assert tabs_by_id["tab-scanner"].styles.display != "none"
+        for tab_id, tab in tabs_by_id.items():
+            assert tab.styles.display != "none", tab_id
+        fake_tabs.refresh.assert_called_once()
 
     def test_set_mode_handles_exception(self) -> None:
         t = _make_tabs()
         # The panel is not in the tree — exactly `NoMatches` (ADR-6 clause 4), not any error.
         t.query_one = Mock(side_effect=NoMatches())
-        t.set_mode("basic")
+        with patch("pentool.tui.widgets.module_tabs.logger") as mock_logger:
+            t.set_mode("basic")
+
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "tabs: mode %r not applied at all: %s"
+        assert mock_logger.debug.call_args[0][1] == "basic"
+        assert isinstance(mock_logger.debug.call_args[0][2], NoMatches)
 
 
 class TestSetModuleLocked:
@@ -123,7 +131,14 @@ class TestSetModuleLocked:
         t = _make_tabs()
         # The tab is not in the tree — exactly `NoMatches` (ADR-6 clause 4).
         t.query_one = Mock(side_effect=NoMatches())
-        t.set_module_locked("recon", True)
+        with patch("pentool.tui.widgets.module_tabs.logger") as mock_logger:
+            t.set_module_locked("recon", True)
+
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "tabs: %s lock %s not applied: %s"
+        assert mock_logger.debug.call_args[0][1] == "recon"
+        assert mock_logger.debug.call_args[0][2] is True
+        assert isinstance(mock_logger.debug.call_args[0][3], NoMatches)
 
 
 class TestFlash:
@@ -152,7 +167,16 @@ class TestFlash:
         t = _make_tabs()
         # The tabs row is not in the tree — exactly `NoMatches` (ADR-6 clause 4).
         t.query_one = Mock(side_effect=NoMatches())
-        t.flash("hi")
+        t.set_timer = Mock()
+        with patch("pentool.tui.widgets.module_tabs.logger") as mock_logger:
+            t.flash("hi")
+
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "tabs: flash %r not shown: %s"
+        assert mock_logger.debug.call_args[0][1] == "hi"
+        assert isinstance(mock_logger.debug.call_args[0][2], NoMatches)
+        t.set_timer.assert_not_called()
+        assert not hasattr(t, "_tooltip2_timer")
 
 
 class TestHideTooltip:
@@ -169,7 +193,15 @@ class TestHideTooltip:
         t = _make_tabs()
         # The tooltip is not in the tree — exactly `NoMatches` (ADR-6 clause 4).
         t.query_one = Mock(side_effect=NoMatches())
-        t._hide_tooltip2()  # should not raise
+        t._tooltip2_timer = Mock()
+        with patch("pentool.tui.widgets.module_tabs.logger") as mock_logger:
+            t._hide_tooltip2()  # should not raise
+
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "tabs: flash not hidden: %s"
+        assert isinstance(mock_logger.debug.call_args[0][1], NoMatches)
+        # The timer reference is cleared even when the tooltip widget is gone.
+        assert t._tooltip2_timer is None
 
 
 class TestMessage:
