@@ -397,20 +397,22 @@ class TestConfigRecentProjects:
         assert cfg.recent_projects[0] == "/a"
         assert len(cfg.recent_projects) == 2
 
-    def test_add_recent_save_failure_swallowed(self, tmp_path) -> None:
+    def test_add_recent_save_failure_swallowed(self) -> None:
         from pentool.core.config import Config
 
         cfg = Config()
         cfg.recent_projects = []
-        _monkeypatch = __import__("pytest").MonkeyPatch() if False else None
-        # side_effect instead — save raises, add_recent should not propagate
+        save_calls: list[tuple] = []
 
-        _real_save = cfg.save if hasattr(cfg, "save") else None
-        try:
-            cfg.save = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no disk"))
-            cfg.add_recent_project("/x")
-        finally:
-            pass
+        def failing_save(*args, **kwargs):
+            save_calls.append((args, kwargs))
+            raise RuntimeError("no disk")
+
+        cfg.save = failing_save
+        cfg.add_recent_project("/x")  # save raises, add_recent must swallow it
+
+        assert cfg.recent_projects == ["/x"]
+        assert len(save_calls) == 1
 
     def test_recent_projects_dedups(self) -> None:
         from pentool.core.config import Config

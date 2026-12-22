@@ -13,7 +13,7 @@ from pentool.core import crash_reporter as cr
 
 
 @contextmanager
-def _fake_aiohttp(post_mock=None, post_exc=None):
+def _fake_aiohttp(post_mock=None):
     class FakeSession:
         def __init__(self, *a, **k):
             pass
@@ -92,7 +92,7 @@ async def test_send_crash_async_includes_traceback():
 
 @pytest.mark.asyncio
 async def test_send_crash_async_missing_aiohttp():
-    # Remove aiohttp → ImportError → returns silently
+    # Remove aiohttp → ImportError → falls back to the local crash log, no raise
     real = sys.modules.get("aiohttp")
     sys.modules.pop("aiohttp", None)
     real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
@@ -102,18 +102,29 @@ async def test_send_crash_async_missing_aiohttp():
             raise ImportError
         return real_import(name, *a, **k)
 
+    err = ValueError("x")
     try:
-        with patch("builtins.__import__", side_effect=fake_import):
-            await cr.send_crash_async(ValueError("x"))  # no raise
+        with (
+            patch("builtins.__import__", side_effect=fake_import),
+            patch.object(cr, "_save_local_crash") as save_local,
+        ):
+            result = await cr.send_crash_async(err)
     finally:
         if real is not None:
             sys.modules["aiohttp"] = real
+    assert result is None
+    save_local.assert_called_once()
+    assert save_local.call_args.args[0] is err
 
 
 @pytest.mark.asyncio
 async def test_send_crash_async_post_error_swallowed():
-    with _fake_aiohttp(post_exc=RuntimeError("net down")):
-        await cr.send_crash_async(ValueError("x"))  # no raise
+    post = AsyncMock(side_effect=RuntimeError("net down"))
+    with _fake_aiohttp(post_mock=post), patch.object(cr, "_save_local_crash") as save_local:
+        result = await cr.send_crash_async(ValueError("x"))
+    post.assert_awaited_once()
+    save_local.assert_called_once()
+    assert result is None
 
 
 def test_send_crash_honours_opt_out():
@@ -138,14 +149,6 @@ def test_send_crash_sends_async():
     assert result.run_until_complete.called
 
 
-def test_send_crash_config_error_swallowed():
-    with (
-        patch("pentool.core.config.get_config", side_effect=ImportError),
-        patch("pentool.core.crash_reporter.asyncio.new_event_loop", side_effect=RuntimeError("no loop")),
-    ):
-        cr.send_crash(ValueError("x"))  # no raise
-
-
 @pytest.mark.asyncio
 async def test_first_run_ping_success():
     post = AsyncMock(return_value=MagicMock())
@@ -157,8 +160,11 @@ async def test_first_run_ping_success():
 
 @pytest.mark.asyncio
 async def test_first_run_ping_license_error_returns():
-    with _fake_aiohttp(), patch("pentool.core.license.get_machine_id", side_effect=Exception("no license")):
-        await cr.send_first_run_ping_async()  # no raise
+    post = MagicMock()
+    with _fake_aiohttp(post_mock=post), patch("pentool.core.license.get_machine_id", side_effect=Exception("no license")):
+        result = await cr.send_first_run_ping_async()
+    assert result is None
+    post.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -173,11 +179,16 @@ async def test_first_run_ping_missing_aiohttp():
         return real_import(name, *a, **k)
 
     try:
-        with patch("builtins.__import__", side_effect=fake_import):
-            await cr.send_first_run_ping_async()
+        with (
+            patch("builtins.__import__", side_effect=fake_import),
+            patch("pentool.core.license.get_machine_id") as get_machine_id,
+        ):
+            result = await cr.send_first_run_ping_async()
     finally:
         if real is not None:
             sys.modules["aiohttp"] = real
+    assert result is None
+    get_machine_id.assert_not_called()
 
 
 def test_first_run_ping_honours_opt_out():
@@ -204,8 +215,12 @@ def test_first_run_ping_sends():
 
 @pytest.mark.asyncio
 async def test_first_run_ping_post_error_swallowed():
-    with _fake_aiohttp(post_exc=RuntimeError("down")), patch("pentool.core.license.get_machine_id", return_value="m"):
-        await cr.send_first_run_ping_async()  # no raise
+    post = AsyncMock(side_effect=RuntimeError("down"))
+    with _fake_aiohttp(post_mock=post), patch("pentool.core.license.get_machine_id", return_value="m"):
+        result = await cr.send_first_run_ping_async()
+    assert result is None
+    post.assert_awaited_once()
+    assert post.await_args.kwargs["json"] == {"machine_id": "m"}
 
 
 def test_send_crash_config_exception_still_attempts():
@@ -213,11 +228,13 @@ def test_send_crash_config_exception_still_attempts():
     result = MagicMock()
     result.run_until_complete = MagicMock()
     with (
-        patch("pentool.core.config.get_config", side_effect=Exception("cfg")),
-        patch("pentool.core.crash_reporter.asyncio.new_event_loop", return_value=result),
+        patch("pentool.core.config.get_config", side_effect=Exception("cfg")) as get_config,
+        patch("pentool.core.crash_reporter.asyncio.new_event_loop", return_value=result) as new_event_loop,
     ):
         cr.send_crash(ValueError("x"))
-    assert result.run_until_complete.called
+    get_config.assert_called_once()
+    new_event_loop.assert_called_once()
+    result.run_until_complete.assert_called_once()
 
 
 def test_first_run_ping_config_exception_still_attempts():
@@ -234,7 +251,15 @@ def test_first_run_ping_config_exception_still_attempts():
 def test_send_first_run_ping_loop_error_swallowed():
     cfg = MagicMock(send_crash_reports=True)
     with (
-        patch("pentool.core.config.get_config", return_value=cfg),
-        patch("pentool.core.crash_reporter.asyncio.new_event_loop", side_effect=RuntimeError("no loop")),
+        patch("pentool.core.config.get_config", return_value=cfg) as get_config,
+        patch(
+            "pentool.core.crash_reporter.asyncio.new_event_loop",
+            side_effect=RuntimeError("no loop"),
+        ) as new_event_loop,
+        patch("pentool.core.crash_reporter.send_first_run_ping_async") as ping_async,
     ):
-        cr.send_first_run_ping()  # no raise
+        result = cr.send_first_run_ping()
+    assert result is None
+    get_config.assert_called_once()
+    new_event_loop.assert_called_once()
+    ping_async.assert_not_called()

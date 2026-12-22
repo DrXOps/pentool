@@ -154,7 +154,14 @@ class TestSubscribeUnsubscribe:
 
     def test_unsubscribe_not_subscribed_no_error(self, bus):
         handler = lambda e: None
-        bus.unsubscribe(ScanStarted, handler)  # should not raise
+        other_received = []
+        other = other_received.append
+        bus.subscribe(ScanStarted, other)
+        bus.unsubscribe(ScanStarted, handler)  # not subscribed — no raise
+        assert handler not in bus._subscribers[ScanStarted]
+        assert other in bus._subscribers[ScanStarted]
+        bus.emit(ScanStarted())
+        assert len(other_received) == 1
 
     def test_unsubscribe_all(self, bus):
         handler = lambda e: None
@@ -212,7 +219,12 @@ class TestEmit:
         assert len(received) == 1
 
     def test_emit_no_subscribers_no_error(self, bus):
-        bus.emit(ScanStarted())  # just saves to history
+        bus.emit(ScanStarted(targets=["https://x.com"]))
+        history = bus.get_history()
+        assert len(history) == 1
+        assert isinstance(history[0], ScanStarted)
+        assert history[0].targets == ["https://x.com"]
+        assert bus.stats()["total_handlers"] == 0
 
     def test_emit_correct_event_type_routing(self, bus):
         scan_calls = []
@@ -274,8 +286,13 @@ class TestEmitThreadsafe:
         loop = asyncio.new_event_loop()
         loop.close()  # closed loop
 
-        # Should not raise RuntimeError
-        bus.emit_threadsafe(ScanStarted(), loop)
+        # Should not raise RuntimeError; the event still lands in history
+        bus.emit_threadsafe(ScanStarted(targets=["https://x.com"]), loop)
+        history = bus.get_history()
+        assert len(history) == 1
+        assert isinstance(history[0], ScanStarted)
+        assert history[0].targets == ["https://x.com"]
+        assert received == []
 
     def test_emit_threadsafe_concurrent_from_multiple_threads(self, bus):
         received = []
@@ -386,12 +403,17 @@ class TestReplay:
         assert len(received) == 3
 
     def test_replay_handler_exception_no_crash(self, bus):
-        bus.emit(ScanStarted())
+        bus.emit(ScanStarted(targets=["first"]))
+        bus.emit(ScanStarted(targets=["second"]))
+        seen = []
 
         def bad(e):
+            seen.append(e.targets)
             raise ValueError("oops")
 
         bus.replay(bad, ScanStarted)  # should not raise
+        assert seen == [["first"], ["second"]]
+        assert len(bus.get_history(event_type=ScanStarted)) == 2
 
     def test_replay_empty_history_no_calls(self, bus):
         received = []
