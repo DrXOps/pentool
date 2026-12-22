@@ -137,7 +137,16 @@ def _header_button(app, action: str):
 
 
 def _toast_texts(toast) -> list[str]:
-    return [str(label.render()) for label in toast.query(Label)]
+    """Return the rendered message text of a Toast (Textual 8.2.8 renders it via Static.render())."""
+    texts: list[str] = []
+    rendered = toast.render()
+    if isinstance(rendered, str):
+        texts.append(rendered)
+    else:
+        plain = getattr(rendered, "plain", None)
+        texts.append(str(plain if plain is not None else rendered))
+    texts.extend(str(label.render()) for label in toast.query(Label))
+    return texts
 
 
 def _warning_toast_texts(app) -> list[str]:
