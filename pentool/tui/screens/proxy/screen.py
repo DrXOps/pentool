@@ -160,6 +160,9 @@ class ProxyScreen(
         self._inspector_visible: bool = False
         self._pending_req_ids: dict[str, int] = {}
         self._pending_req_ids_ts: dict[str, float] = {}  # BUG-C: timestamps for periodic cleanup
+        #: Requests the user dropped whose capture row was not resolved yet; the
+        #: next _store_request deletes the row as soon as the INSERT returns.
+        self._dropped_req_ids: set[str] = set()
         self._intercept_req: InterceptedRequest | None = None
         self._intercept_pending: list[InterceptedRequest] = []
         #: Sub-tab whose body is currently mounted as the "spare" one (lazy
@@ -929,6 +932,12 @@ class ProxyScreen(
             return
         row_id = await self._proxy_service.store_request(req)
         if row_id is not None:
+            if req.id in self._dropped_req_ids:
+                self._dropped_req_ids.discard(req.id)
+                self._pending_req_ids.pop(req.id, None)
+                self._pending_req_ids_ts.pop(req.id, None)
+                await self._proxy_service.delete_request(row_id)
+                return
             # Per-request line: DEBUG, otherwise the journal grows with traffic.
             logger.debug("PROXY SCREEN: _store_request: saved req.id=%s as row_id=%d", req.id, row_id)
             self._pending_req_ids[req.id] = row_id
@@ -952,8 +961,11 @@ class ProxyScreen(
         _t1 = time.monotonic()
         actual_row_id = self._pending_req_ids.pop(req.id, None)
         self._pending_req_ids_ts.pop(req.id, None)
-        if actual_row_id and actual_row_id != -1 and req.get_response() is not None:
-            await self._proxy_service.update_response(actual_row_id, req.get_response())
+        if actual_row_id and actual_row_id != -1:
+            if getattr(req, "was_modified", False):
+                await self._proxy_service.update_request(actual_row_id, req)
+            if req.get_response() is not None:
+                await self._proxy_service.update_response(actual_row_id, req.get_response())
         elif req.get_response() is not None:
             # Either never stored (actual_row_id is None) or _wait_for_row_id
             # timed out while _store_request was still in flight, leaving the

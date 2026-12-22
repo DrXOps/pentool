@@ -64,6 +64,14 @@ class _InterceptHost(Protocol):
     _intercept_pending: list[InterceptedRequest]
     _intercept_show_special_chars: bool
     _intercept_raw_full: str
+    _pending_req_ids: dict[str, int]
+    _pending_req_ids_ts: dict[str, float]
+    _dropped_req_ids: set[str]
+    _proxy_service: Any
+
+    def _wait_for_row_id(self, req: InterceptedRequest) -> Any: ...
+
+    def run_worker(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class InterceptMixin:
@@ -101,6 +109,11 @@ class InterceptMixin:
                 logger.exception("intercept: special chars not decoded before forward")
         # Display the sent request in the bottom-left panel
         sent_text = modified if modified and modified.strip() else ""
+        modified_raw = modified if modified and modified.strip() else None
+        if modified_raw is not None and modified_raw == self._intercept_raw_full:
+            # The editor still holds the request exactly as it was displayed:
+            # nothing was edited, so forward the original (was_modified stays False).
+            modified_raw = None
         try:
             self.query_one("#intercept-sent-req", HttpView).load_raw_http(sent_text)
         except NoMatches as exc:
@@ -114,7 +127,7 @@ class InterceptMixin:
             # The response from the previous intercept stays on screen and will be
             # read as the response to this request.
             logger.debug("intercept: response panel not cleared before forward: %s", exc)
-        proxy.forward(req.id, modified if modified and modified.strip() else None)
+        proxy.forward(req.id, modified_raw)
         self._intercept_req = None
         # If there are queued requests — show the next one immediately
         if self._intercept_pending:
@@ -130,8 +143,10 @@ class InterceptMixin:
         proxy = self._get_proxy()
         if proxy is None or self._intercept_req is None:
             return
-        proxy.drop(self._intercept_req.id)
+        req = self._intercept_req
+        proxy.drop(req.id)
         self._intercept_req = None
+        self.run_worker(self._forget_dropped_request(req))
         # If there are queued requests — show the next one immediately
         if self._intercept_pending:
             next_req = self._intercept_pending.pop(0)
@@ -155,6 +170,25 @@ class InterceptMixin:
             self.query_one("#intercept-resp-viewer", HttpView).clear()
         except NoMatches as exc:
             logger.debug("intercept: response panel not cleared after drop: %s", exc)
+
+    async def _forget_dropped_request(self: _InterceptHost, req: InterceptedRequest) -> None:
+        """Delete the capture-time history row of a request the user dropped."""
+        service = getattr(self, "_proxy_service", None)
+        if service is None:
+            return
+        row_id = await self._wait_for_row_id(req)  # waits for the -1 sentinel to resolve
+        self._pending_req_ids.pop(req.id, None)
+        self._pending_req_ids_ts.pop(req.id, None)
+        if row_id and row_id != -1:
+            await service.delete_request(row_id)
+            logger.debug("intercept: dropped request %s removed from history (row_id=%d)", req.id, row_id)
+        else:
+            # The capture INSERT is still in flight (or storage was not ready): make sure the
+            # row is deleted when it lands (see _store_request).
+            # Bound the set: an id whose INSERT never resolves would linger forever.
+            if len(self._dropped_req_ids) >= 256:
+                self._dropped_req_ids.discard(next(iter(self._dropped_req_ids)))
+            self._dropped_req_ids.add(req.id)
 
     def _toggle_intercept_special_chars(self: _InterceptHost, btn: ToolbarButton | None) -> None:
         """Toggle display of literal \\r\\n / \\n special chars in the Intercept editor.

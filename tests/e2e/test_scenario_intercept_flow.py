@@ -84,11 +84,14 @@ async def _intercept_a_request(app, pilot, monkeypatch, tmp_path, req):
     monkeypatch.setattr(type(proxy), "is_running", property(lambda _self: True))
     forwarded: list[tuple[str, str | None]] = []
     dropped: list[str] = []
-    monkeypatch.setattr(
-        proxy,
-        "forward",
-        lambda request_id, modified=None: forwarded.append((request_id, modified)),
-    )
+
+    def _fake_forward(request_id, modified=None):
+        forwarded.append((request_id, modified))
+        if modified is not None:
+            # Mirror ProxyServer.forward: an edited forward marks the request as modified.
+            req._modified_raw = modified
+
+    monkeypatch.setattr(proxy, "forward", _fake_forward)
     monkeypatch.setattr(proxy, "drop", lambda request_id: dropped.append(request_id))
 
     await pilot.click(_header_button(app, "intercept"))
@@ -113,9 +116,7 @@ async def _intercept_a_request(app, pilot, monkeypatch, tmp_path, req):
     await _settle(
         pilot,
         300,
-        until=lambda: screen._intercept_req is req
-        and not emitter.is_alive()
-        and bool(app.query("#intercept-panel")),
+        until=lambda: screen._intercept_req is req and not emitter.is_alive() and bool(app.query("#intercept-panel")),
     )
     emitter.join(timeout=2)
     assert not emitter.is_alive(), "EventBus emit thread did not finish"
@@ -204,12 +205,6 @@ class TestInterceptFlow:
             assert app._exception is None
             await service.close()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTERCEPT-HISTORY-BODY: HTTP history keeps the original request body after "
-        "Forward with an edited body (add_request_row stores at capture; update_response only "
-        "updates response columns)",
-    )
     async def test_history_records_the_edited_body(self, monkeypatch, tmp_path) -> None:
         """S2: history holds only the edited body; the original never reaches history."""
         reset_event_bus()
@@ -242,11 +237,6 @@ class TestInterceptFlow:
             assert app._exception is None
             await service.close()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-DROP-HISTORY-ROW: a dropped intercepted request stays in HTTP storage/history "
-        "(stored at capture time; Drop only clears the Intercept tab)",
-    )
     async def test_drop_removes_the_request_from_history(self, monkeypatch, tmp_path) -> None:
         """S3: a dropped request is absent from HTTP storage."""
         reset_event_bus()
