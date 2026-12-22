@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -49,33 +49,39 @@ class TestBaseServiceEmit:
     """Test _emit method."""
 
     def test_emit_without_tui_loop(self):
-        """Emit calls bus.emit when no tui_loop."""
+        """Emit delivers the event synchronously to bus subscribers."""
         bus = EventBus()
         service = BaseService(event_bus=bus)
 
-        # Simply verify emit doesn't raise
         from pentool.core.events import ScanStarted
 
         event = ScanStarted(targets=["http://example.com"], checks=[], source="test")
+        received = []
+        bus.subscribe(ScanStarted, received.append)
 
-        # Should not raise
         service._emit(event)
 
+        assert received == [event]
+
+    @pytest.mark.asyncio
     async def test_emit_with_tui_loop(self):
-        """Emit calls bus.emit_threadsafe when tui_loop is set."""
+        """Emit schedules delivery on the TUI loop via emit_threadsafe."""
         bus = EventBus()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         service = BaseService(event_bus=bus, tui_loop=loop)
 
-        # Simply verify emit doesn't raise
         from pentool.core.events import ScanStarted
 
         event = ScanStarted(targets=["http://example.com"], checks=[], source="test")
+        received = []
+        bus.subscribe(ScanStarted, received.append)
 
         service._emit(event)
 
-        # Give emit_threadsafe time to schedule
+        # Thread-safe path: not delivered inline, scheduled on the loop.
+        assert received == []
         await asyncio.sleep(0.01)
+        assert received == [event]
 
     def test_emit_with_closed_loop_falls_back(self):
         """Emit falls back to direct emit if tui_loop is closed."""
@@ -90,31 +96,41 @@ class TestBaseServiceEmit:
         from pentool.core.events import ScanStarted
 
         event = ScanStarted(targets=["http://example.com"], checks=[], source="test")
+        received = []
+        bus.subscribe(ScanStarted, received.append)
 
-        # Should not raise (falls back to direct emit)
         service._emit(event)
 
+        assert received == [event], "closed tui_loop must fall back to a direct emit"
+
     def test_emit_handles_exception_gracefully(self):
-        """Emit handles exceptions without crashing."""
+        """Emit swallows bus exceptions and keeps working afterwards."""
         bus = EventBus()
         service = BaseService(event_bus=bus)
-
-        # Mock emit to raise exception
-        def raise_error(event):
-            raise RuntimeError("Test error")
-
-        original_emit = bus.emit
-        bus.emit = raise_error
 
         from pentool.core.events import ScanStarted
 
         event = ScanStarted(targets=["http://example.com"], checks=[], source="test")
+        attempted = []
 
-        # Should not raise
+        def raise_error(evt):
+            attempted.append(evt)
+            raise RuntimeError("Test error")
+
+        original_emit = bus.emit
+        bus.emit = raise_error
+        try:
+            service._emit(event)  # must not raise
+        finally:
+            bus.emit = original_emit
+
+        assert attempted == [event], "the failing emit was attempted once"
+
+        # The service stays usable after a failing emit.
+        received = []
+        bus.subscribe(ScanStarted, received.append)
         service._emit(event)
-
-        # Restore
-        bus.emit = original_emit
+        assert received == [event]
 
 
 class TestBaseServiceLog:
@@ -135,22 +151,32 @@ class TestBaseServiceLog:
         assert logs[0] == "[cyan]TEST[/cyan] message"
 
     def test_log_without_callback(self):
-        """Log does nothing when callback is None."""
+        """Log is a silent no-op when no callback is set."""
         service = BaseService()
 
-        # Should not raise
-        service._log("test message")
+        with patch("pentool.services.base_service.logger") as mock_logger:
+            service._log("test message")
+
+        assert service._on_log is None
+        mock_logger.debug.assert_not_called()
+        mock_logger.info.assert_not_called()
+        mock_logger.warning.assert_not_called()
 
     def test_log_handles_callback_exception(self):
-        """Log handles callback exceptions gracefully."""
+        """Log swallows callback exceptions and records them at debug level."""
+        seen = []
 
         def raise_error(msg):
+            seen.append(msg)
             raise RuntimeError("Test error")
 
         service = BaseService(on_log=raise_error)
 
-        # Should not raise
-        service._log("test message")
+        with patch("pentool.services.base_service.logger") as mock_logger:
+            service._log("test message")
+
+        assert seen == ["test message"], "callback was invoked once with the message"
+        assert mock_logger.debug.call_count == 1, "callback failure must be logged, not propagated"
 
     def test_log_multiple_messages(self):
         """Log handles multiple messages."""

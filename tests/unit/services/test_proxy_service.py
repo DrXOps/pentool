@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -203,9 +203,21 @@ class TestProxyServiceSwitchDb:
 
     @pytest.mark.asyncio
     async def test_switch_db_handles_error(self, service):
+        service._storage_ready = True
         service._storage.switch_db = AsyncMock(side_effect=Exception("fail"))
+        errors = []
+        service._on_storage_error = errors.append
+        original_path = service._db_path
+
         await service.switch_db("/new/path.db")
-        # Should not raise
+
+        service._storage.switch_db.assert_awaited_once_with("/new/path.db")
+        assert service.is_storage_ready() is False
+        assert service._db_path == original_path, "failed switch must keep the previous db path"
+        assert len(errors) == 1
+        assert "Failed to open project database" in errors[0]
+        assert "/new/path.db" in errors[0]
+        assert "fail" in errors[0]
 
 
 class TestProxyServiceUpdateResponse:
@@ -246,8 +258,10 @@ class TestProxyServiceUpdateColorTagsComment:
     async def test_update_color_handles_exception(self, service):
         service._storage_ready = True
         service._storage.update_color = AsyncMock(side_effect=Exception("fail"))
-        await service.update_color(1, "red")
-        # Should not raise
+        with patch("pentool.services.proxy_service.logger") as mock_logger:
+            await service.update_color(1, "red")
+        service._storage.update_color.assert_awaited_once_with(1, "red")
+        assert mock_logger.warning.call_count == 1
 
     @pytest.mark.asyncio
     async def test_update_tags_noop_when_not_ready(self, service):
@@ -266,8 +280,10 @@ class TestProxyServiceUpdateColorTagsComment:
     async def test_update_tags_handles_exception(self, service):
         service._storage_ready = True
         service._storage.update_tags = AsyncMock(side_effect=Exception("fail"))
-        await service.update_tags(1, "red")
-        # Should not raise
+        with patch("pentool.services.proxy_service.logger") as mock_logger:
+            await service.update_tags(1, "red")
+        service._storage.update_tags.assert_awaited_once_with(1, "red")
+        assert mock_logger.warning.call_count == 1
 
     @pytest.mark.asyncio
     async def test_update_comment_noop_when_not_ready(self, service):
@@ -286,5 +302,7 @@ class TestProxyServiceUpdateColorTagsComment:
     async def test_update_comment_handles_exception(self, service):
         service._storage_ready = True
         service._storage.update_comment = AsyncMock(side_effect=Exception("fail"))
-        await service.update_comment(1, "note")
-        # Should not raise
+        with patch("pentool.services.proxy_service.logger") as mock_logger:
+            await service.update_comment(1, "note")
+        service._storage.update_comment.assert_awaited_once_with(1, "note")
+        assert mock_logger.warning.call_count == 1

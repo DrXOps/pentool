@@ -23,6 +23,22 @@ from pentool.services.ai_ranking import (
 from pentool.services.finding_signals import load_confirmed_findings
 
 
+@pytest.fixture
+def ai_discovery_runner():
+    """PRO-only discovery runner; skip just this test when the module is absent."""
+    pytest.importorskip(
+        "pentool.modules.ai_discovery.runner",
+        reason="pentool.modules.ai_discovery is a PRO-only module absent from this checkout",
+    )
+    from pentool.modules.ai_discovery.runner import (
+        DiscoveryReport,
+        EndpointResult,
+        rank_report_endpoints,
+    )
+
+    return DiscoveryReport, EndpointResult, rank_report_endpoints
+
+
 class _Backend:
     def __init__(self, result) -> None:  # noqa: ANN001
         self.result = result
@@ -118,9 +134,8 @@ async def test_the_context_is_capped_and_prefers_forms() -> None:
 
 
 @pytest.mark.asyncio
-async def test_runner_applies_priority_only_to_supplied_endpoints() -> None:
-    pytest.importorskip("pentool.modules.ai_discovery")
-    from pentool.modules.ai_discovery.runner import DiscoveryReport, EndpointResult, rank_report_endpoints
+async def test_runner_applies_priority_only_to_supplied_endpoints(ai_discovery_runner) -> None:
+    DiscoveryReport, EndpointResult, rank_report_endpoints = ai_discovery_runner
 
     report = DiscoveryReport(domain="example.com")
     report.endpoints = [
