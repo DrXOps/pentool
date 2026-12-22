@@ -3,8 +3,8 @@
 SPEC: pentool/develop/specs/P0-1-docs-index.md (§4 contract, §8 test strategy).
 
 Contract under test:
-- `python tools/check_docs.py` from the repo root exits 0 and prints the OK line
-  `check_docs: OK — правила соблюдены` on stdout with empty stderr.
+- `python tools/check_docs.py` from the repo root exits 0 and prints the exact
+  OK_LINE contract string from SPEC §4.1 on stdout with empty stderr.
 - Every `develop/**/*.md` file is indexed from `develop/README.md`, except
   `README.md` files, `develop/DONE.md`, and the vendored docs corpus under
   `develop/agent-mcp/**/data/docs/`.
