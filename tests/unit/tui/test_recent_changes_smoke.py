@@ -72,16 +72,41 @@ def test_repeater_cancel_node_before_switch_db():
     assert "switch_db" in src, "switch_db not called in reload_from_project"
 
 
-def test_proxy_btn_show_comments():
-    """on_btn_show_comments removed — btn-show-comments handled via @on decorator.
-    Skip: method does not exist in current codebase (pre-existing)."""
-    pass
+def test_proxy_filter_changed_reloads_table_with_comment_spec():
+    """HTTP History reload receives the exact FilterSpec the Comments toggle emits.
 
+    `on_btn_show_comments` / `_filter_show_comments` were replaced by the
+    ProxyFilterBar `#fb-comments` toggle (its label/collect behaviour is covered
+    in test_filter_bar_unified.py) plus this screen-level FilterChanged handler,
+    which stores the spec on the HTTP history tab and schedules `_reload_table`
+    with it.
+    """
+    from pentool.collections.filter_predicate import FilterOp, FilterPredicate, FilterSpec
+    from pentool.tui.screens.proxy.screen import ProxyScreen
+    from pentool.tui.widgets.proxy_filter_bar import ProxyFilterBar
 
-def test_proxy_reload_table_has_comment():
-    """_reload_table may not contain _filter_show_comments in current code.
-    Skip: pre-existing test failure, unrelated to hotkey changes."""
-    pass
+    spec = FilterSpec(predicates=[FilterPredicate("comment", FilterOp.NOT_NULL, None)])
+    screen = ProxyScreen()
+    reloaded = []
+    scheduled = []
+
+    def _fake_reload_table(filters=None, *args, **kwargs):
+        reloaded.append(filters)
+        return "reload-worker"
+
+    screen._reload_table = _fake_reload_table
+    screen.run_worker = lambda work, *a, **k: scheduled.append(work)
+
+    screen.on_proxy_filter_bar_filter_changed(ProxyFilterBar.FilterChanged(spec))
+
+    assert screen._http.filters is spec
+    assert reloaded == [spec], "history reload did not receive the comment FilterSpec"
+    assert scheduled == ["reload-worker"], "reload worker was not scheduled"
+
+    # Clearing the filter bar drops the stored spec and reloads unfiltered.
+    screen.on_proxy_filter_bar_filter_changed(ProxyFilterBar.FilterChanged(FilterSpec()))
+    assert screen._http.filters is None
+    assert reloaded[-1] is None
 
 
 def test_http_storage_build_where_has_comment():

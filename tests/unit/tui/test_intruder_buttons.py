@@ -197,7 +197,8 @@ class TestIntruderButtons:
         finally:
             _teardown_screen(screen)
 
-    def test_intruder_worker_state_changed_resets_running(self, mock_intruder_deps):
+    @pytest.mark.asyncio
+    async def test_intruder_worker_state_changed_resets_running(self, mock_intruder_deps):
         from textual.worker import WorkerState
 
         from pentool.tui.screens.intruder.screen import IntruderScreen
@@ -206,19 +207,36 @@ class TestIntruderButtons:
         tab = MagicMock()
         tab.tab_id = "intruder-tab-1"
         tab.running = True
-        tab.paused = False
+        tab.paused = True
+        tab.attack = MagicMock()
         panel = MagicMock()
         panel.get_state.return_value = tab
+
+        class _FinishingAttack:
+            async def run(self, on_result, on_progress, on_limit_change=None):
+                return None
+
         with (
             patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=tab),
             patch.object(IntruderScreen, "_tc_panel", new_callable=PropertyMock, return_value=panel),
         ):
             _setup_screen(screen)
             try:
+                # The attack worker runs to completion: `AttackRunner.run`'s finally
+                # must reset the tab so the UI no longer claims an attack is running.
+                screen._live_attacks[tab.tab_id] = tab.attack
+                await screen._attack_runner.run(tab, _FinishingAttack())
+                assert tab.running is False, "finished attack worker left the tab running"
+                assert tab.paused is False
+                assert tab.tab_id not in screen._live_attacks
+
+                # Then Textual delivers the SUCCESS worker-state event for that worker.
                 ev = MagicMock()
                 ev.worker.name = "intruder-attack-intruder-tab-1"
                 ev.state = WorkerState.SUCCESS
                 screen.on_worker_state_changed(ev)
+                assert tab.running is False
+                panel.get_state.assert_called_once_with("intruder-tab-1")
             finally:
                 _teardown_screen(screen)
 
