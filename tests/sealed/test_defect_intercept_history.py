@@ -1,17 +1,22 @@
 """Sealed acceptance tests for DEFECT-INTERCEPT-1: intercept history semantics (S2, S3)
-and the last-tab guard (S6).
+and the last-tab guard (S6), plus the DEFECT-INTERCEPT-2 addendum (SPEC §12):
+daemon IPC `was_modified` flag (D1) and the late-mounted intercept editor (D2).
 
-SPEC: pentool/develop/specs/DEFECT-INTERCEPT-HISTORY.md (sections 5, 6, 8.1).
+SPEC: pentool/develop/specs/DEFECT-INTERCEPT-HISTORY.md (sections 5, 6, 8.1, 12).
 
 Contract under test:
 - `InterceptedRequest.was_modified` is False for a fresh request and True after the user
-  edited it and Forward was called.
+  edited it and Forward was called; the flag survives to_dict/from_dict and the daemon
+  and client event boundary, and update_request sets the `edited` column to 1.
 - `HttpStorage.update_request(row_id, req)` persists edited request columns only, is a
   silent no-op for a missing row, and round-trips large bodies through `request_body_ref`.
 - `ProxyService.update_request` is a no-op while storage is not ready.
 - A forwarded edited intercepted request reaches history with the edited body (same row
   id, one row); an unedited forward never calls `update_request`; a dropped request
   leaves no history row, including when Drop races the capture INSERT.
+- When the Intercept body mounts late the editor is painted with the waiting request, a
+  placeholder/previous text is never forwarded as an edit, and editing after the late
+  mount still updates history.
 - Closing the last Repeater/Intruder tab keeps it open and active and notifies
   `Cannot close the last tab` with severity `warning` via `screen.notify_user`;
   `TabbedContentPanel` exposes `min_tabs` and `can_close_tab`.
@@ -35,6 +40,8 @@ from textual.widgets._toast import Toast
 from pentool.core.event_bus import get_event_bus, reset_event_bus
 from pentool.core.events import ProxyRequestCaptured, ProxyRequestCompleted
 from pentool.modules.proxy import ProxyServer
+from pentool.proxy.client import ProxyClient
+from pentool.proxy.daemon import ProxyDaemon
 from pentool.services.proxy_service import ProxyService
 from pentool.storage.http_storage import HttpStorage
 from pentool.storage.large_body_handler import THRESHOLD, LargeBodyHandler
@@ -1043,3 +1050,657 @@ async def test_scanner_close_guard_uses_notify_user(monkeypatch) -> None:
         )
         assert screen._active_tab_id == active_before, "the last Scanner tab changed after a refused close"
         assert app._exception is None
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# DEFECT-INTERCEPT-2 addendum — D1: daemon IPC modified flag (SPEC §12.3/§12.4)
+# ══════════════════════════════════════════════════════════════════════════════
+
+D1_REQUIRED_TO_DICT_KEYS = {
+    "id",
+    "method",
+    "url",
+    "headers",
+    "body",
+    "timestamp",
+    "state",
+    "is_https",
+    "is_websocket",
+    "response",
+}
+
+
+def test_to_dict_carries_was_modified() -> None:
+    """to_dict() emits was_modified: False fresh, True after forward(id, raw)."""
+    req = _new_request("d1-dict", "POST", "http://target.test/login", body="user=alice")
+    fresh = req.to_dict()
+    assert "was_modified" in fresh, f"to_dict() does not carry was_modified: {sorted(fresh)}"
+    assert fresh["was_modified"] is False, "a fresh request must serialize was_modified False"
+    assert D1_REQUIRED_TO_DICT_KEYS <= set(fresh), (
+        f"to_dict() lost required keys: {sorted(D1_REQUIRED_TO_DICT_KEYS - set(fresh))}"
+    )
+
+    server = ProxyServer()
+    server._add_request(req)
+    server.forward(
+        "d1-dict",
+        modified_raw="POST /login HTTP/1.1\r\nHost: target.test\r\n\r\nuser=admin&role=admin",
+    )
+    edited = req.to_dict()
+    assert edited["was_modified"] is True, "a forwarded edited request must serialize was_modified True"
+    assert D1_REQUIRED_TO_DICT_KEYS <= set(edited), (
+        f"to_dict() lost required keys after Forward: {sorted(D1_REQUIRED_TO_DICT_KEYS - set(edited))}"
+    )
+
+
+def test_from_dict_restores_was_modified() -> None:
+    """from_dict() restores was_modified: True when truthy, False when missing/falsy."""
+    edited_payload = {
+        "id": "d1-from",
+        "method": "POST",
+        "url": "http://target.test/login?next=/admin",
+        "headers": {"Host": "target.test", "X-Edited": "1"},
+        "body": "user=admin&role=admin",
+        "timestamp": "",
+        "state": "forwarded",
+        "was_modified": True,
+    }
+    restored = InterceptedRequest.from_dict(edited_payload)
+    assert restored.was_modified is True, "from_dict() did not restore was_modified True"
+    assert restored.body == "user=admin&role=admin"
+    assert restored.method == "POST"
+    assert restored.url == "http://target.test/login?next=/admin"
+    assert restored.headers.get("X-Edited") == "1"
+    assert restored._modified_raw == "", "a reconstructed edited request must use the falsy '' marker"
+
+    without_key = {key: value for key, value in edited_payload.items() if key != "was_modified"}
+    legacy = InterceptedRequest.from_dict(without_key)
+    assert legacy.was_modified is False, "a payload without was_modified (old daemon) must yield False"
+    assert legacy._modified_raw is None
+
+    truthy = dict(edited_payload, was_modified="yes")
+    truthy_restored = InterceptedRequest.from_dict(truthy)
+    assert truthy_restored.was_modified is True, "a truthy non-bool was_modified must yield True"
+    assert truthy_restored._modified_raw == "", "the truthy marker must stay falsy for the engine"
+
+
+def test_from_dict_of_daemon_payload_round_trips() -> None:
+    """from_dict(to_dict(req)) preserves was_modified and the edited request fields."""
+    req = _new_request("d1-roundtrip", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+    edited_raw = "POST /login HTTP/1.1\r\nHost: target.test\r\n\r\nuser=admin&role=admin"
+    server.forward("d1-roundtrip", modified_raw=edited_raw)
+    parsed = parse_http_request(edited_raw)
+    req.method = parsed.method
+    req.url = parsed.url
+    req.headers = dict(parsed.headers)
+    req.body = parsed.body
+
+    restored = InterceptedRequest.from_dict(req.to_dict())
+    assert restored.was_modified is True, "the round-trip lost the was_modified flag"
+    assert restored.method == parsed.method
+    assert restored.url == parsed.url
+    assert restored.body == parsed.body == "user=admin&role=admin"
+    parsed_restored = restored.to_parsed_request()
+    assert parsed_restored.method == parsed.method
+    assert parsed_restored.url == parsed.url
+    assert parsed_restored.body == "user=admin&role=admin"
+
+
+def test_daemon_completed_payload_carries_was_modified(monkeypatch) -> None:
+    """The daemon's completed payload carries was_modified True and the edited body."""
+    reset_event_bus()
+    daemon = ProxyDaemon.__new__(ProxyDaemon)
+    sent: list[tuple[str, dict]] = []
+
+    def collect(name, data):
+        sent.append((name, data))
+
+    monkeypatch.setattr(daemon, "send_event", collect)
+    daemon._subscribe_proxy_events()
+
+    req = _new_request("d1-payload", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+    edited_raw = "POST /login HTTP/1.1\r\nHost: target.test\r\n\r\nuser=admin&role=admin"
+    server.forward("d1-payload", modified_raw=edited_raw)
+    parsed = parse_http_request(edited_raw)
+    req.method = parsed.method
+    req.url = parsed.url
+    req.headers = dict(parsed.headers)
+    req.body = parsed.body
+    req.set_state("forwarded")
+
+    get_event_bus().emit(ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req))
+    completed = [(name, data) for name, data in sent if name == "completed"]
+    assert len(completed) == 1, f"the daemon did not send a completed event: {sent}"
+    data = completed[0][1]
+    assert data["request_id"] == req.id
+    assert data["status_code"] == 200
+    request_payload = data["request"]
+    assert request_payload["was_modified"] is True, (
+        f"the daemon completed payload lost was_modified: {sorted(request_payload)}"
+    )
+    assert request_payload["body"] == "user=admin&role=admin"
+
+
+def test_client_handle_event_preserves_was_modified() -> None:
+    """ProxyClient._handle_event re-emits was_modified True and tolerates a missing key."""
+    reset_event_bus()
+    received: list[ProxyRequestCompleted] = []
+    get_event_bus().subscribe(ProxyRequestCompleted, received.append)
+    client = ProxyClient.__new__(ProxyClient)
+    request_payload = {
+        "id": "r1",
+        "method": "POST",
+        "url": "http://target.test/login",
+        "headers": {"Host": "target.test"},
+        "body": "user=admin&role=admin",
+        "timestamp": "",
+        "state": "forwarded",
+        "is_https": False,
+        "is_websocket": False,
+        "response": None,
+        "was_modified": True,
+    }
+    client._handle_event(
+        {
+            "kind": "event",
+            "name": "completed",
+            "data": {"request_id": "r1", "status_code": 200, "request": request_payload},
+        }
+    )
+    assert len(received) == 1, f"the client did not re-emit ProxyRequestCompleted: {received}"
+    event = received[0]
+    assert event.request is not None
+    assert event.request.was_modified is True, "the client re-emit lost the was_modified flag"
+    assert event.request.body == "user=admin&role=admin"
+    assert event.request_id == "r1"
+    assert event.status_code == 200
+
+    received.clear()
+    legacy_payload = {key: value for key, value in request_payload.items() if key != "was_modified"}
+    client._handle_event(
+        {
+            "kind": "event",
+            "name": "completed",
+            "data": {"request_id": "r2", "status_code": 204, "request": legacy_payload},
+        }
+    )
+    assert len(received) == 1, "the client dropped a legacy completed event without was_modified"
+    legacy_event = received[0]
+    assert legacy_event.request is not None
+    assert legacy_event.request.was_modified is False, "a payload without was_modified must yield was_modified False"
+    assert legacy_event.request_id == "r2"
+    assert legacy_event.status_code == 204
+
+
+async def test_daemon_shaped_completed_event_updates_history(monkeypatch, tmp_path) -> None:
+    """D1 Pilot: a daemon-shaped completed object (new instance) updates the history row."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d1-daemon-shape", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1, f"captured request not stored: {history}"
+        capture_id = history[0]["id"]
+
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        editor = panel.content_widget
+        original_text = editor.text
+        assert "user=alice" in original_text, f"intercepted request not shown in editor: {original_text!r}"
+        editor.load_text(original_text.replace("user=alice", "user=admin&role=admin"))
+        await pilot.pause()
+        assert "user=admin&role=admin" in editor.text
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        _forwarded_id, forwarded_raw = forwarded[0]
+        assert forwarded_raw is not None and "user=admin&role=admin" in forwarded_raw
+        parsed = parse_http_request(forwarded_raw)
+
+        # A different object built through from_dict, exactly like the daemon client delivers it.
+        completed_req = InterceptedRequest.from_dict(
+            {
+                "id": req.id,
+                "method": parsed.method,
+                "url": parsed.url,
+                "headers": dict(parsed.headers),
+                "body": parsed.body,
+                "timestamp": req.timestamp.isoformat(),
+                "state": "forwarded",
+                "is_https": False,
+                "is_websocket": False,
+                "response": None,
+                "was_modified": True,
+            }
+        )
+        assert completed_req is not req, "the daemon-shaped completed request must be a new object"
+        completed_req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=completed_req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        assert not done.is_alive()
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected exactly one history row, got {history}"
+        assert history[0]["id"] == capture_id, "the daemon-shaped completion changed the row id"
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None
+        body = entry.get("request_body") or ""
+        assert "user=admin&role=admin" in body, f"the daemon-shaped event did not update the body: {body!r}"
+        assert "user=alice" not in body, f"the original body survived the daemon-shaped event: {body!r}"
+        assert entry.get("status_code") == 200
+        assert entry.get("edited") == 1, "update_request must set edited = 1 on the history row"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_daemon_shaped_unedited_forward_skips_update_request(monkeypatch, tmp_path) -> None:
+    """D1 Pilot: an unedited daemon-shaped completion must not call update_request."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d1-daemon-unedited", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1
+        capture_id = history[0]["id"]
+
+        update_calls: list[tuple] = []
+        original_update = getattr(service, "update_request", None)
+        if original_update is not None:
+
+            async def spy_update(*args, **kwargs):
+                update_calls.append((args, kwargs))
+                return await original_update(*args, **kwargs)
+
+            monkeypatch.setattr(service, "update_request", spy_update)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded and forwarded[0][0] == req.id, "Forward did not reach the proxy"
+        assert screen._intercept_req is None
+
+        completed_req = InterceptedRequest.from_dict(
+            {
+                "id": req.id,
+                "method": req.method,
+                "url": req.url,
+                "headers": dict(req.headers),
+                "body": req.body,
+                "timestamp": req.timestamp.isoformat(),
+                "state": "forwarded",
+                "is_https": False,
+                "is_websocket": False,
+                "response": None,
+                "was_modified": False,
+            }
+        )
+        completed_req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=completed_req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected one completed row, got {history}"
+        assert history[0]["id"] == capture_id
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None and entry.get("status_code") == 200
+        assert "user=alice" in (entry.get("request_body") or ""), "the unedited request body must stay"
+        assert entry.get("edited") == 0, "an unedited forward must keep edited = 0"
+        assert update_calls == [], f"update_request was called for an unedited daemon-shaped forward: {update_calls}"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_update_request_sets_edited_column(http_storage: HttpStorage) -> None:
+    """HttpStorage.update_request sets edited = 1 on the updated row only."""
+    first_id = await http_storage.add_request(_parsed("POST", "http://target.test/login", body="user=alice"))
+    second_id = await http_storage.add_request(_parsed("GET", "http://target.test/other"))
+    rows_before = {row["id"]: row for row in await http_storage.get_metadata_batch()}
+    assert rows_before[first_id]["edited"] == 0, "add_request must write edited = 0"
+    assert rows_before[second_id]["edited"] == 0
+
+    await http_storage.update_request(
+        first_id, _parsed("POST", "http://target.test/login", body="user=admin&role=admin")
+    )
+    rows_after = {row["id"]: row for row in await http_storage.get_metadata_batch()}
+    assert rows_after[first_id]["edited"] == 1, "update_request must set edited = 1 on the updated row"
+    assert rows_after[second_id]["edited"] == 0, "update_request must not touch another row"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# DEFECT-INTERCEPT-2 addendum — D2: late-mounted intercept editor (SPEC §12.6/§12.7)
+# ══════════════════════════════════════════════════════════════════════════════
+
+PLACEHOLDER_TEXT = "(No requests waiting for intercept)"
+
+
+async def _open_proxy_history(pilot):
+    """Open Proxy via the hotkey and stay on the default HTTP History tab."""
+    from pentool.tui.screens.proxy.screen import ProxyScreen
+
+    pilot.app._skip_project_guard = True
+    await pilot.pause()
+    await pilot.press("P")
+    screen = None
+    for _ in range(120):
+        await pilot.pause()
+        hits = pilot.app.query(ProxyScreen)
+        if hits:
+            screen = hits.first()
+            break
+    assert screen is not None, "ProxyScreen did not mount after the P hotkey"
+    return screen
+
+
+async def _setup_intercept_late_mount(app, pilot, monkeypatch, tmp_path, server: ProxyServer):
+    """Like _setup_intercept, but never click the Intercept chip before the first capture."""
+    screen = await _open_proxy_history(pilot)
+    assert not app.query("#intercept-panel"), "the Intercept tab body must not be mounted before the capture"
+    proxy = app._proxy
+    assert proxy is not None, "the app did not construct a proxy facade"
+    monkeypatch.setattr(type(proxy), "is_running", property(lambda _self: True))
+    forwarded: list[tuple[str, str | None]] = []
+    dropped: list[str] = []
+
+    def fake_forward(request_id, modified=None):
+        forwarded.append((request_id, modified))
+        server.forward(request_id, modified_raw=modified)
+
+    monkeypatch.setattr(proxy, "forward", fake_forward)
+    monkeypatch.setattr(proxy, "drop", lambda request_id: dropped.append(request_id))
+
+    await pilot.click(_header_button(app, "intercept"))
+    await _settle(pilot, 30, until=lambda: bool(app._proxy.intercept_enabled))
+    assert app._proxy.intercept_enabled is True, "the header toggle did not enable Intercept"
+
+    service = app._proxy_service
+    await service._storage.init_db(str(tmp_path / "proxy.db"))
+    service._storage_ready = True
+    return screen, service, forwarded, dropped
+
+
+def _intercept_editor_text(app) -> str | None:
+    """Text of the Intercept editor, or None while the lazy Intercept body is not mounted."""
+    if not app.query("#intercept-panel"):
+        return None
+    try:
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        return panel.content_widget.text
+    except Exception:  # noqa: BLE001 - the pane body may still be composing
+        return None
+
+
+def _sent_request_text(app) -> str:
+    widgets = list(app.query("#intercept-sent-req"))
+    if not widgets:
+        return ""
+    return str(widgets[0].get_text())
+
+
+def _has_visible_header_action(app, action: str) -> bool:
+    return any(
+        getattr(button, "data_action", "") == action and button.display for button in app.query(".hdr-state, .hdr-act")
+    )
+
+
+async def test_intercept_request_painted_when_body_mounts_late(monkeypatch, tmp_path) -> None:
+    """D2: a request captured before the Intercept body mounts appears once it mounts."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-late-paint", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, _forwarded, _dropped = await _setup_intercept_late_mount(
+            app, pilot, monkeypatch, tmp_path, server
+        )
+        await _emit_capture(app, pilot, req)
+        await _settle(pilot, 300, until=lambda: screen._intercept_req is req)
+        assert screen._intercept_req is req, "the intercepted request is not waiting on the Proxy screen"
+        await _settle(
+            pilot,
+            300,
+            until=lambda: "POST /login HTTP/1.1" in (_intercept_editor_text(app) or ""),
+        )
+        text = _intercept_editor_text(app) or ""
+        assert "POST /login HTTP/1.1" in text, f"the late-mounted Intercept editor does not show the request: {text!r}"
+        assert "Host:" in text, f"the late-mounted editor lost the headers: {text!r}"
+        assert "user=alice" in text, f"the late-mounted editor lost the body: {text!r}"
+        assert PLACEHOLDER_TEXT not in text, "the editor still shows the placeholder after the mount"
+        assert screen._intercept_editor_synced is True, "the Intercept editor is not marked synced after the mount"
+        hint = str(app.query_one("#intercept-hint", Label).render())
+        assert "Intercepted" in hint and "POST" in hint, f"the hint does not agree with the editor: {hint!r}"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_forward_without_typing_after_late_mount_forwards_original(monkeypatch, tmp_path) -> None:
+    """D2: Forward without edits after a late mount sends modified None and keeps the original."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-late-unedited", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept_late_mount(
+            app, pilot, monkeypatch, tmp_path, server
+        )
+        await _emit_capture(app, pilot, req)
+        await _settle(pilot, 300, until=lambda: screen._intercept_req is req)
+        assert screen._intercept_req is req
+        await _settle(pilot, 300, until=lambda: _intercept_editor_text(app) is not None)
+        await _settle(pilot, 60)
+
+        update_calls: list[tuple] = []
+        original_update = getattr(service, "update_request", None)
+        if original_update is not None:
+
+            async def spy_update(*args, **kwargs):
+                update_calls.append((args, kwargs))
+                return await original_update(*args, **kwargs)
+
+            monkeypatch.setattr(service, "update_request", spy_update)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_modified = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_modified is None, (
+            f"Forward without typing sent the unsynced editor text as an edit: {forwarded_modified!r}"
+        )
+        assert req.was_modified is False, "an unedited late-mount Forward must not mark the request modified"
+        sent_text = _sent_request_text(app)
+        assert "POST /login HTTP/1.1" in sent_text, (
+            f"the Sent Request panel does not show the original request: {sent_text!r}"
+        )
+        assert PLACEHOLDER_TEXT not in sent_text, "the Sent Request panel shows the placeholder"
+
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected one completed row, got {history}"
+        entry = await service.get_full_entry(history[0]["id"])
+        assert entry is not None
+        assert "user=alice" in (entry.get("request_body") or ""), "the original request body must be kept"
+        assert "user=admin" not in (entry.get("request_body") or "")
+        assert update_calls == [], f"update_request was called for an unedited late-mount forward: {update_calls}"
+        assert app._exception is None
+        await service.close()
+
+
+@pytest.mark.parametrize(
+    "stale_text",
+    [
+        PLACEHOLDER_TEXT,
+        "GET /previous-request HTTP/1.1\r\nHost: old.test\r\n\r\nprevious-body",
+    ],
+)
+async def test_placeholder_or_previous_text_is_never_sent_as_edit(monkeypatch, tmp_path, stale_text) -> None:
+    """D2: an unsynced editor holding placeholder or previous text is never forwarded as an edit."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-stale", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        editor = panel.content_widget
+        editor.load_text(stale_text)
+        await pilot.pause()
+        screen._intercept_editor_synced = False
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_modified = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_modified is None, f"Forward sent the unsynced editor text as an edit: {forwarded_modified!r}"
+        assert req.was_modified is False, "an unsynced editor must not mark the request modified"
+        assert stale_text not in _sent_request_text(app), "the Sent Request panel shows the stale editor text"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_special_toggle_before_mount_does_not_eat_the_request(monkeypatch, tmp_path) -> None:
+    """D2: toggling Special while the editor is unsynced must not replace the request."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-special-late", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, _forwarded, _dropped = await _setup_intercept_late_mount(
+            app, pilot, monkeypatch, tmp_path, server
+        )
+        await _emit_capture(app, pilot, req)
+        await _settle(pilot, 300, until=lambda: screen._intercept_req is req)
+        assert screen._intercept_req is req
+        await _settle(pilot, 300, until=lambda: _intercept_editor_text(app) is not None)
+        await _settle(pilot, 300, until=lambda: _has_visible_header_action(app, "special"))
+        await _settle(pilot, 30)
+
+        await pilot.click(_header_button(app, "special"))
+        await _settle(pilot, 60)
+        text = _intercept_editor_text(app) or ""
+        assert "POST /login HTTP/1.1" in text, f"the Special toggle lost the waiting request in the editor: {text!r}"
+        assert "user=alice" in text, f"the editor lost the body after the Special toggle: {text!r}"
+        assert PLACEHOLDER_TEXT not in text, "the editor shows the placeholder after the Special toggle"
+        raw_full = getattr(screen, "_intercept_raw_full", "")
+        assert "POST /login HTTP/1.1" in raw_full, (
+            f"_intercept_raw_full was overwritten by the Special toggle: {raw_full!r}"
+        )
+        assert PLACEHOLDER_TEXT not in raw_full, "_intercept_raw_full holds the placeholder"
+        assert app._exception is None
+        await service.close()
+
+
+async def test_late_mount_then_edit_still_updates_history(monkeypatch, tmp_path) -> None:
+    """D2: editing after a late mount still forwards the edited request and updates history."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-late-edit", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept_late_mount(
+            app, pilot, monkeypatch, tmp_path, server
+        )
+        await _emit_capture(app, pilot, req)
+        await _settle(pilot, 300, until=lambda: screen._intercept_req is req)
+        assert screen._intercept_req is req
+        await _settle(
+            pilot,
+            300,
+            until=lambda: "POST /login HTTP/1.1" in (_intercept_editor_text(app) or ""),
+        )
+        text = _intercept_editor_text(app) or ""
+        assert "user=alice" in text, f"the late-mounted editor does not show the request body: {text!r}"
+        assert PLACEHOLDER_TEXT not in text, "the late-mounted editor shows the placeholder"
+
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1, f"captured request not stored: {history}"
+        capture_id = history[0]["id"]
+
+        panel = app.query_one("#intercept-panel", ContentPanel)
+        editor = panel.content_widget
+        editor.load_text(editor.text.replace("user=alice", "user=admin&role=admin"))
+        await pilot.pause()
+        assert "user=admin&role=admin" in editor.text
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_raw = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_raw is not None, "Forward sent no modified request text"
+        assert "user=admin&role=admin" in forwarded_raw, (
+            f"the forwarded request lost the edited body: {forwarded_raw!r}"
+        )
+        assert "user=alice" not in forwarded_raw, (
+            f"the original body leaked into the forwarded request: {forwarded_raw!r}"
+        )
+
+        parsed = parse_http_request(forwarded_raw)
+        req.method = parsed.method
+        req.url = parsed.url
+        req.headers = dict(parsed.headers)
+        req.body = parsed.body
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        assert not done.is_alive()
+
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected exactly one history row, got {history}"
+        assert history[0]["id"] == capture_id
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None
+        body = entry.get("request_body") or ""
+        assert "user=admin&role=admin" in body, f"history kept the original request body: {body!r}"
+        assert "user=alice" not in body, f"the original body leaked into history: {body!r}"
+        assert entry.get("status_code") == 200
+        assert app._exception is None
+        await service.close()
