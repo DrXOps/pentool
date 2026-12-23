@@ -18,6 +18,20 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+_MAX_QUERY_VARIANTS = 20
+_MAX_QUERY_LEN = 512
+_MAX_FORM_FIELDS = 50
+
+
+def _json_list(value: object) -> list:
+    if isinstance(value, list):
+        return list(value)
+    try:
+        parsed = json.loads(str(value or "[]"))
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
 
 @dataclass
 class SiteNode:
@@ -30,21 +44,15 @@ class SiteNode:
     last_seen: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     in_scope: bool = False
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    #: Who found this endpoint: "" — real traffic or the spider, "recon" — the AI
-    #: discovery screen. Sticky: once recon claimed a path, later traffic does not
-    #: erase the mark (the tree badges it either way).
     source: str = ""
-    # ── Registry metadata: what a scan/prioritiser needs to know about a URL ──
-    #: First time the URL was registered by any producer (proxy, Recon, crawler).
     first_seen: datetime | None = None
-    #: Evidence of the last observed response (any producer that got one).
     last_status: int | None = None
     last_size: int | None = None
     content_type: str = ""
-    #: Last time the crawler actually fetched the page (crawl cache / TTL).
     last_crawled_at: datetime | None = None
-    #: An HTML form was seen on this page (an input surface, not another URL).
     has_form: bool = False
+    queries: list[str] = field(default_factory=list)
+    form_fields: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -62,6 +70,8 @@ class SiteNode:
             "content_type": self.content_type,
             "last_crawled_at": self.last_crawled_at.isoformat() if self.last_crawled_at else "",
             "has_form": self.has_form,
+            "queries": list(self.queries),
+            "form_fields": list(self.form_fields),
         }
 
     @classmethod
@@ -95,6 +105,8 @@ class SiteNode:
             content_type=str(d.get("content_type") or ""),
             last_crawled_at=_dt(d.get("last_crawled_at")),
             has_form=bool(d.get("has_form", False)),
+            queries=_json_list(d.get("queries")),
+            form_fields=_json_list(d.get("form_fields")),
         )
 
 
@@ -105,32 +117,12 @@ class SiteMap(BaseSqliteStorage):
         super().__init__(db_path=db_path)
         # host -> path -> SiteNode
         self._nodes: dict[str, dict[str, SiteNode]] = {}
-        # Scope is tracked independently of _nodes (normalized, port-stripped
-        # host names) so that adding a host to scope from Proxy works even
-        # if Target hasn't seen any traffic for it yet (or saw it under a
-        # host:port key that doesn't match the port-less host the user/Proxy
-        # refers to). Previously set_in_scope() was a no-op unless the exact
-        # host string already existed as a node — a host added to scope
-        # before any matching traffic arrived (or under a different
-        # host:port key) silently never got flagged, with no error raised.
         self._scope_hosts: set[str] = set()
-        # Wildcard scope: list of suffixes like ".example.com" — any host
-        # ending with one of these is considered in scope.
         self._scope_wildcards: list[str] = []
-        #: Serialises the async save/load cycles of this map. Request handlers
-        #: add nodes synchronously between the awaits of a write; the lock keeps
-        #: two writers (or a read and a write) from interleaving the cycles.
         self._lock = asyncio.Lock()
 
     async def init_db(self, path: str) -> None:
         """Open/create the connection and ensure the `site_map` table exists."""
-        # BaseSqliteStorage._connect() opens self._db and applies the shared
-        # PRAGMAs (WAL/busy_timeout) common to every storage class. Schema is
-        # applied on the SAME persistent connection (not a second get_db()),
-        # reusing the shared DDL from core.db_schema so `site_map` and its
-        # unique index stay defined in one place. All statements are
-        # idempotent (CREATE TABLE/INDEX IF NOT EXISTS), so this is safe to
-        # run against an already-initialized project DB.
         await self._connect(path)
         from pentool.core.db_schema import _SCHEMA
 
@@ -147,9 +139,7 @@ class SiteMap(BaseSqliteStorage):
             # "duplicate column name" on every launch after the first — expected, hence
             # debug; anything else would be a broken schema and shows up on save/load.
             logger.debug("target: site_map.source already present: %s", exc)
-        # Registry metadata (2026-12-17): what a scan/prioritiser needs to know about
-        # a URL besides "it exists". Same explicit ALTER: the shared DDL creates the
-        # table for new projects, these lines upgrade the older ones in place.
+        # Registry metadata ALTERs for older projects: expand-only, idempotent.
         for column, definition in (
             ("first_seen", "TEXT NOT NULL DEFAULT ''"),
             ("last_status", "INTEGER"),
@@ -157,6 +147,8 @@ class SiteMap(BaseSqliteStorage):
             ("content_type", "TEXT NOT NULL DEFAULT ''"),
             ("last_crawled_at", "TEXT NOT NULL DEFAULT ''"),
             ("has_form", "INTEGER NOT NULL DEFAULT 0"),
+            ("queries", "TEXT NOT NULL DEFAULT '[]'"),
+            ("form_fields", "TEXT NOT NULL DEFAULT '[]'"),
         ):
             try:
                 await self._db.execute(f"ALTER TABLE site_map ADD COLUMN {column} {definition}")
@@ -186,34 +178,16 @@ class SiteMap(BaseSqliteStorage):
         return host
 
     def add_request(self, req: "ParsedRequest", count: bool = True, source: str = "") -> None:
-        """Add a discovered URL to the tree.
-
-        Args:
-            req: parsed request to register (host + path).
-            count: when True (default), a re-addition of an existing path bumps
-                its request_count by one. Pass count=False for "discovery" sources
-                (spider crawl, AI-suggested endpoints) so re-crawling the same
-                target does NOT inflate the node counter — that counter should
-                track real HTTP requests, not how many times the crawler re-found
-                an already-known page. Real proxy traffic always uses count=True.
-            source: who found it — `"recon"` for the AI discovery screen, `""` for
-                traffic and the spider. Sticky: a later visit does not clear the mark,
-                because "recon found this endpoint" stays true.
-        """
+        """Add a discovered URL (host + base path + query variant) to the tree."""
         try:
             parsed = urlparse(req.url)
             host = parsed.netloc or parsed.hostname or req.url
             path = parsed.path or "/"
-            if not path:
-                path = "/"
+            query = parsed.query.strip()
         except Exception:
             return
 
         now = datetime.now(timezone.utc)
-        # Merge the browser-CONNECT host ("host:443") and a seed host ("host")
-        # into ONE tree node, but only strip the DEFAULT ports (80/443) — a
-        # non-standard port (e.g. :8443) is a genuinely separate endpoint and
-        # must stay its own host.
         host_key = self._strip_default_port(host)
         host_map = self._nodes.setdefault(host_key, {})
         in_scope = self._norm_host(host_key) in self._scope_hosts
@@ -227,7 +201,7 @@ class SiteMap(BaseSqliteStorage):
             if source:
                 node.source = source
         else:
-            host_map[path] = SiteNode(
+            node = SiteNode(
                 host=host_key,
                 path=path,
                 methods={req.method},
@@ -237,6 +211,14 @@ class SiteMap(BaseSqliteStorage):
                 source=source,
                 first_seen=now,
             )
+            host_map[path] = node
+        if (
+            query
+            and len(query) <= _MAX_QUERY_LEN
+            and query not in node.queries
+            and len(node.queries) < _MAX_QUERY_VARIANTS
+        ):
+            node.queries.append(query)
 
     def record_metadata(
         self,
@@ -248,13 +230,9 @@ class SiteMap(BaseSqliteStorage):
         content_type: str = "",
         crawled: bool = False,
         has_form: bool = False,
+        form_fields: list[dict] | None = None,
     ) -> SiteNode | None:
-        """Attach response/crawl evidence to an existing node (registry metadata).
-
-        Used by Recon (verified endpoints), the crawler (crawled pages, forms) and
-        the scanner (probe results). Returns the node, or None when the path is
-        unknown (call add_request first — the registry is the single writer).
-        """
+        """Attach response/crawl evidence to a known node (or None)."""
         host_key = self._strip_default_port(host)
         node = self._nodes.get(host_key, {}).get(path)
         if node is None:
@@ -269,17 +247,23 @@ class SiteMap(BaseSqliteStorage):
             node.last_crawled_at = datetime.now(timezone.utc)
         if has_form:
             node.has_form = True
+        if form_fields:
+            node.form_fields = [
+                {
+                    "name": str(f.get("name") or "")[:512],
+                    "type": str(f.get("type") or "text")[:512],
+                    "value": str(f.get("value") or "")[:512],
+                }
+                for f in form_fields[:_MAX_FORM_FIELDS]
+                if isinstance(f, dict)
+            ]
+            if node.form_fields:
+                node.has_form = True
+                node.methods.add("POST")
         return node
 
     def get_tree(self) -> dict[str, list[SiteNode]]:
-        # Start with hosts that have real traffic (nodes registered via add_request).
         tree = {host: sorted(paths.values(), key=lambda n: n.path) for host, paths in self._nodes.items()}
-        # Include scope-only hosts that have NO traffic node yet. set_in_scope()
-        # tracks these in _scope_hosts independently of _nodes, but get_tree()
-        # previously omitted them — so a host added to scope from the Proxy
-        # history never appeared in the Target tree ("scope didn't sync").
-        # Only emit a bare (empty) host when no existing node shares its
-        # normalized host, so host:port nodes aren't duplicated.
         for host in self._scope_hosts:
             if any(self._norm_host(h) == host for h in self._nodes):
                 continue
@@ -351,11 +335,7 @@ class SiteMap(BaseSqliteStorage):
         try:
             if not await self.ensure_open():
                 return
-            # Snapshot the live map BEFORE the first await. Rows are written from
-            # a stable copy: a request that arrives while the write is in flight
-            # mutates the live dicts (it used to cross the loop's iteration and
-            # raise "dictionary changed size during iteration") and stays in
-            # memory for the next flush instead of being lost.
+            # Snapshot rows before the first await (live dicts may mutate).
             rows = [
                 (
                     node.id,
@@ -372,6 +352,8 @@ class SiteMap(BaseSqliteStorage):
                     node.content_type or "",
                     node.last_crawled_at.isoformat() if node.last_crawled_at else "",
                     1 if node.has_form else 0,
+                    json.dumps(node.queries),
+                    json.dumps(node.form_fields),
                 )
                 for paths in self._nodes.values()
                 for node in paths.values()
@@ -384,8 +366,9 @@ class SiteMap(BaseSqliteStorage):
                         """
                         INSERT INTO site_map
                             (id, host, path, methods, request_count, last_seen, in_scope, source,
-                             first_seen, last_status, last_size, content_type, last_crawled_at, has_form)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             first_seen, last_status, last_size, content_type, last_crawled_at, has_form,
+                             queries, form_fields)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(host, path) DO UPDATE SET
                             methods = excluded.methods,
                             request_count = excluded.request_count,
@@ -400,16 +383,15 @@ class SiteMap(BaseSqliteStorage):
                                                 ELSE site_map.content_type END,
                             last_crawled_at = CASE WHEN excluded.last_crawled_at != '' THEN excluded.last_crawled_at
                                                    ELSE site_map.last_crawled_at END,
-                            has_form = MAX(excluded.has_form, site_map.has_form)
+                            has_form = MAX(excluded.has_form, site_map.has_form),
+                            queries = CASE WHEN excluded.queries != '[]' THEN excluded.queries
+                                           ELSE site_map.queries END,
+                            form_fields = CASE WHEN excluded.form_fields != '[]' THEN excluded.form_fields
+                                               ELSE site_map.form_fields END
                         """,
                         row,
                     )
-                # Save wildcard scope rules on the SAME persistent connection.
-                # `db_schema.set_project_setting()` opens its own aiosqlite
-                # connection to this file — that second connection competes for
-                # the write lock with the transaction opened above and raised
-                # "database is locked" (silently swallowed by the except below,
-                # so nothing was saved at all). One connection, one commit.
+                # Save wildcard scope on the same connection to avoid lock contention.
                 if self._db_path:
                     await db.execute(
                         "INSERT INTO project_settings (key, value) VALUES (?, ?) "
@@ -438,11 +420,7 @@ class SiteMap(BaseSqliteStorage):
                     ) as cur:
                         wildrow = await cur.fetchone()
                     raw_wildcards = wildrow[0] if wildrow else ""
-            # MERGE, never clear: Recon/proxy can add nodes while the read is in
-            # flight (and before the first read finishes — the project may have
-            # been collecting since it opened). A clear here dropped everything
-            # added since the last flush; the read only fills in what memory
-            # does not know yet.
+            # MERGE, never clear: live nodes added during the read must survive.
             for data in rows:
                 host = data["host"]
                 path = data["path"]
@@ -466,6 +444,8 @@ class SiteMap(BaseSqliteStorage):
                 db_last_size = data.get("last_size")
                 db_content_type = str(data.get("content_type") or "")
                 db_has_form = bool(data.get("has_form") or 0)
+                db_queries = [str(q) for q in _json_list(data.get("queries")) if isinstance(q, str)]
+                db_form_fields = [f for f in _json_list(data.get("form_fields")) if isinstance(f, dict)]
 
                 existing = host_map.get(path)
                 if existing is None:
@@ -484,6 +464,8 @@ class SiteMap(BaseSqliteStorage):
                         content_type=db_content_type,
                         last_crawled_at=db_crawled_at,
                         has_form=db_has_form,
+                        queries=list(db_queries[:_MAX_QUERY_VARIANTS]),
+                        form_fields=list(db_form_fields[:_MAX_FORM_FIELDS]),
                     )
                     host_map[path] = node
                 else:
@@ -514,6 +496,10 @@ class SiteMap(BaseSqliteStorage):
                     ):
                         node.last_crawled_at = db_crawled_at
                     node.has_form = node.has_form or db_has_form
+                    node.queries = list(dict.fromkeys([*node.queries, *db_queries]))[:_MAX_QUERY_VARIANTS]
+                    if not node.form_fields and db_form_fields:
+                        node.form_fields = list(db_form_fields[:_MAX_FORM_FIELDS])
+                        node.has_form = True
                 if node.first_seen is None:
                     node.first_seen = node.last_seen
                 if node.in_scope:

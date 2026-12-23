@@ -139,7 +139,9 @@ CREATE TABLE IF NOT EXISTS site_map (
     last_size       INTEGER,
     content_type    TEXT    NOT NULL DEFAULT '',
     last_crawled_at TEXT    NOT NULL DEFAULT '',
-    has_form        INTEGER NOT NULL DEFAULT 0
+    has_form        INTEGER NOT NULL DEFAULT 0,
+    queries         TEXT    NOT NULL DEFAULT '[]',
+    form_fields     TEXT    NOT NULL DEFAULT '[]'
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_site_map_host_path ON site_map (host, path);
@@ -207,25 +209,29 @@ async def init_db(db_path: str) -> None:
             except (OperationalError, ProgrammingError):
                 pass  # Column already exists — expected
 
-        # Migration: add request_number to intruder_results (for old DBs)
+        # Migration: add request_number to intruder_results (old DBs).
         try:
             await db.execute("ALTER TABLE intruder_results ADD COLUMN request_number INTEGER NOT NULL DEFAULT 0")
         except (OperationalError, ProgrammingError):
             pass  # Column already exists — expected
 
-        # Migration: add response_raw to intruder_results (for detail panel)
+        # Migration: add response_raw to intruder_results (old DBs).
         try:
             await db.execute("ALTER TABLE intruder_results ADD COLUMN response_raw TEXT DEFAULT NULL")
         except (OperationalError, ProgrammingError):
             pass  # Column already exists — expected
 
-        # Migration: add scan_tab_uid/scan_session_id to vulnerabilities (for
-        # old DBs) — scopes findings to the scan tab/run that discovered them,
-        # instead of every tab showing every finding ever saved to this DB.
         for col_name, col_def in (
-            ("scan_tab_uid", "TEXT DEFAULT ''"),
-            ("scan_session_id", "TEXT DEFAULT ''"),
+            ("queries", "TEXT NOT NULL DEFAULT '[]'"),
+            ("form_fields", "TEXT NOT NULL DEFAULT '[]'"),
         ):
+            try:
+                await db.execute(f"ALTER TABLE site_map ADD COLUMN {col_name} {col_def}")
+            except (OperationalError, ProgrammingError):
+                pass  # Column already exists — expected
+
+        # Migration: add scan_tab_uid/scan_session_id to vulnerabilities (old DBs).
+        for col_name, col_def in (("scan_tab_uid", "TEXT DEFAULT ''"), ("scan_session_id", "TEXT DEFAULT ''")):
             try:
                 await db.execute(f"ALTER TABLE vulnerabilities ADD COLUMN {col_name} {col_def}")
             except (OperationalError, ProgrammingError):
@@ -244,14 +250,7 @@ async def init_db(db_path: str) -> None:
         except (OperationalError, ProgrammingError):
             pass
 
-        # Migration: add tab_uid to intruder_state/intruder_results (for old
-        # DBs) — Intruder becomes multi-tab (mirrors Scanner's tab_uid
-        # pattern above): a stable identity generated once per tab and kept
-        # for its lifetime, persisted/restored independently of tab_name
-        # (which is cosmetic and user-renameable). Upserting intruder_state
-        # by tab_name alone (the old single-tab behavior) would let two
-        # differently-uid'd tabs sharing a name silently overwrite each
-        # other's saved template/payloads.
+        # Migration: add tab_uid/target_url to intruder tables (old DBs).
         try:
             await db.execute("ALTER TABLE intruder_state ADD COLUMN tab_uid TEXT DEFAULT ''")
         except (OperationalError, ProgrammingError):
