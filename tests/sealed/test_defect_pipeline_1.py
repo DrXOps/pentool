@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import time
 import types
@@ -138,6 +139,18 @@ async def _read_counters(db_path: str) -> dict:
     raw = await project_settings.get_setting(db_path, "oast_counters", None)
     assert raw is not None, "the project DB has no oast_counters setting"
     return json.loads(raw)
+
+
+class _WarningCollector(logging.Handler):
+    """Collect WARNING+ records from the ScanService logger."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.records: list[tuple[str, str]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno >= logging.WARNING and record.name.startswith("pentool.services.scan_service"):
+            self.records.append((record.levelname, record.getMessage()))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -756,3 +769,195 @@ async def test_empty_scope_only_explicit_host(tmp_path, monkeypatch) -> None:
 
     assert url_in_scope("https://evil.test/c", []) is False, "an empty scope must fail closed"
     assert url_in_scope("https://sub.target.test/b", ["target.test"]) is False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PIPE-4 review regressions — fail-closed scope unavailable, crawl-level scope
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_scope_fail_closed_when_scope_unavailable(tmp_path, monkeypatch) -> None:
+    """When the Target scope DB is unavailable the scan falls back to explicit-target rules and warns."""
+    _patch_http(monkeypatch)
+    db_path = str(tmp_path / "scope_unavailable.db")
+    await init_db(db_path)
+    monkeypatch.setattr(SpiderAPI, "_last_results", {})
+    monkeypatch.setattr(TargetAPI, "load", AsyncMock(side_effect=RuntimeError("db locked")))
+
+    captured: dict = {}
+    logs: list[str] = []
+    crawl_result = SpiderResult(
+        base_url="https://target.test",
+        pages=["https://target.test/a", "https://other.test/b", "https://sub.target.test/c"],
+    )
+    service = _service(
+        scanner=_stub_scanner(captured=captured),
+        spider=_spider_mock(crawl_result),
+        logs=logs,
+    )
+    collector = _WarningCollector()
+    root_logger = logging.getLogger()
+    root_logger.addHandler(collector)
+    try:
+        await service.run(ScanConfig(targets=["https://target.test"], db_path=db_path, reuse_sitemap=False))
+    finally:
+        root_logger.removeHandler(collector)
+
+    seed_urls = [req.url for req in captured.get("seed_requests", [])]
+    assert any("target.test/a" in url for url in seed_urls), f"the explicit target page was not scanned: {seed_urls!r}"
+    assert not any("other.test" in url for url in seed_urls), f"an out-of-scope host was scanned: {seed_urls!r}"
+    assert not any("sub.target.test" in url for url in seed_urls), (
+        f"an out-of-scope subdomain was scanned: {seed_urls!r}"
+    )
+    scope_warnings = [msg for _level, msg in collector.records if "scope" in msg.lower()]
+    assert scope_warnings, f"scope-unavailable fallback was not logged as WARNING: {collector.records!r}; logs={logs!r}"
+    assert any("SCOPE" in line and "skipped" in line for line in logs), (
+        f"the out-of-scope skip was not logged: {logs!r}"
+    )
+
+
+async def test_crawl_keeps_wildcard_scoped_subdomain(tmp_path, monkeypatch) -> None:
+    """A wildcard-scoped subdomain returned by the crawl is kept; foreign hosts are dropped."""
+    _patch_http(monkeypatch)
+    db_path = str(tmp_path / "wildcard_crawl.db")
+    await init_db(db_path)
+    api = TargetAPI(db_path=db_path)
+    try:
+        api.set_scope_wildcards(["*.example.com"])
+        api.set_in_scope("example.com", True)
+        await api.save()
+    finally:
+        await api.close()
+
+    monkeypatch.setattr(SpiderAPI, "_last_results", {})
+    captured: dict = {}
+    logs: list[str] = []
+    crawl_result = SpiderResult(
+        base_url="https://example.com",
+        pages=["https://api.example.com/x", "https://other.test/y", "https://example.com/home"],
+    )
+    service = _service(
+        scanner=_stub_scanner(captured=captured),
+        spider=_spider_mock(crawl_result),
+        logs=logs,
+    )
+    await service.run(ScanConfig(targets=["https://example.com"], db_path=db_path, reuse_sitemap=False))
+
+    seed_urls = [req.url for req in captured.get("seed_requests", [])]
+    assert "https://api.example.com/x" in seed_urls, (
+        f"the wildcard-scoped subdomain was dropped by the crawl: {seed_urls!r}"
+    )
+    assert "https://example.com/home" in seed_urls, f"the in-scope target page was dropped: {seed_urls!r}"
+    assert not any("other.test" in url for url in seed_urls), f"a foreign host slipped into seeds: {seed_urls!r}"
+
+
+async def test_ai_endpoint_out_of_scope_not_crawled(tmp_path, monkeypatch) -> None:
+    """AI-discovered endpoints on out-of-scope hosts are not crawled and the skip is logged."""
+    from pentool.core.events import UrlCrawled
+
+    _patch_http(monkeypatch)
+    db_path = str(tmp_path / "ai_scope.db")
+    await init_db(db_path)
+    monkeypatch.setattr(SpiderAPI, "_last_results", {})
+    monkeypatch.setattr(
+        "pentool.services.ai.factory.ensure_backend", AsyncMock(return_value=types.SimpleNamespace(name="fake"))
+    )
+
+    class _FakeAIWorker:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self._waf_bypass_queue = None
+
+        async def run(self):
+            await self.kwargs["on_endpoint"]("https://evil.test/ai-out")
+            await self.kwargs["on_endpoint"]("https://example.com/ai-in")
+            return ["https://example.com/ai-in"]
+
+    monkeypatch.setattr("pentool.modules.scanner.ai_worker.AIWorker", _FakeAIWorker)
+
+    async def fake_crawl(base_url, extra_headers=None, db_path=None, use_cache=True):
+        return SpiderResult(base_url=base_url, pages=[base_url.rstrip("/") + "/p"])
+
+    spider = _spider_mock()
+    spider.crawl = AsyncMock(side_effect=fake_crawl)
+    bus = EventBus()
+    events: list = []
+    bus.subscribe(UrlCrawled, events.append)
+    logs: list[str] = []
+    captured: dict = {}
+    service = ScanService(_stub_scanner(captured=captured), spider, bus, on_log=logs.append)
+    await service.run(ScanConfig(targets=["https://example.com"], db_path=db_path, use_ai=True, reuse_sitemap=False))
+
+    crawled_bases = [
+        call.args[0] if call.args else call.kwargs.get("base_url") for call in spider.crawl.await_args_list
+    ]
+    assert not any("evil.test" in str(base) for base in crawled_bases), (
+        f"an out-of-scope AI endpoint was crawled: {crawled_bases!r}"
+    )
+    assert any("example.com/ai-in" in str(base) for base in crawled_bases), (
+        f"the in-scope AI endpoint was not crawled: {crawled_bases!r}"
+    )
+    assert not any("evil.test" in event.url for event in events), (
+        f"UrlCrawled emitted for an out-of-scope AI endpoint: {[e.url for e in events]!r}"
+    )
+    assert not any("evil.test" in line and "crawling" in line for line in logs), (
+        f"the out-of-scope AI endpoint was logged as crawling: {logs!r}"
+    )
+    assert any("SCOPE" in line and "skipped" in line for line in logs), (
+        f"the out-of-scope AI endpoint skip was not logged: {logs!r}"
+    )
+    seed_urls = [req.url for req in captured.get("seed_requests", [])]
+    assert not any("evil.test" in url for url in seed_urls), f"an out-of-scope AI page entered seeds: {seed_urls!r}"
+
+
+async def test_legacy_cached_pages_are_scope_filtered(tmp_path, monkeypatch) -> None:
+    """The legacy in-memory cache fallback drops out-of-scope cached pages."""
+    _patch_http(monkeypatch)
+    monkeypatch.setattr(SpiderAPI, "_last_results", {})
+    monkeypatch.setattr(SpiderAPI, "has_cached_result", MagicMock(return_value=True))
+    monkeypatch.setattr(SpiderAPI, "get_cached_result", MagicMock(return_value=None))
+    monkeypatch.setattr(
+        SpiderAPI,
+        "get_cached_pages",
+        MagicMock(return_value=["https://target.test/ok", "https://evil.test/bad"]),
+    )
+    captured: dict = {}
+    logs: list[str] = []
+    spider = _spider_mock(crawl_raises=True)
+    service = _service(scanner=_stub_scanner(captured=captured), spider=spider, logs=logs)
+    await service.run(ScanConfig(targets=["https://target.test"], db_path="", reuse_sitemap=False))
+
+    seed_urls = [req.url for req in captured.get("seed_requests", [])]
+    assert "https://target.test/ok" in seed_urls, f"the in-scope cached page was dropped: {seed_urls!r}"
+    assert not any("evil.test" in url for url in seed_urls), f"an out-of-scope cached page was scanned: {seed_urls!r}"
+    assert spider.crawl.await_count == 0, "the legacy cached branch must not crawl"
+
+
+async def test_ipv6_literal_target_scope_matches_itself(tmp_path, monkeypatch) -> None:
+    """An IPv6 literal target is auto-scoped with its authority and matches its own URLs only."""
+    _patch_http(monkeypatch)
+    db_path = str(tmp_path / "ipv6_scope.db")
+    await init_db(db_path)
+    monkeypatch.setattr(SpiderAPI, "_last_results", {})
+    captured: dict = {}
+    logs: list[str] = []
+    crawl_result = SpiderResult(
+        base_url="http://[::1]:8080",
+        pages=["http://[::1]:8080/page", "http://[::1]:9999/other", "http://example.com/x"],
+    )
+    service = _service(
+        scanner=_stub_scanner(captured=captured),
+        spider=_spider_mock(crawl_result),
+        logs=logs,
+    )
+    await service.run(ScanConfig(targets=["http://[::1]:8080/"], db_path=db_path, reuse_sitemap=False))
+
+    seed_urls = [req.url for req in captured.get("seed_requests", [])]
+    assert any("[::1]:8080/page" in url for url in seed_urls), f"the IPv6 target page was not scanned: {seed_urls!r}"
+    assert not any(":9999" in url for url in seed_urls), f"a different IPv6 port was scanned: {seed_urls!r}"
+    assert not any("example.com" in url for url in seed_urls), f"a foreign host was scanned: {seed_urls!r}"
+
+    from pentool.utils.scope import url_in_scope
+
+    assert url_in_scope("http://[::1]:8080/page", ["[::1]:8080"]) is True
+    assert url_in_scope("http://[::1]:9999/other", ["[::1]:8080"]) is False
