@@ -163,4 +163,8 @@ dev = [
     "flake8>=6.1.0",
     "pre-commit>=3.4.0",
     "textual>=8.0.0",
+    "vulture>=2.11",
+    "radon>=6.0",
+    "codespell>=2.3",
+    "deptry>=0.16",
 ]
