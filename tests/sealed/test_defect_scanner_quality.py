@@ -659,3 +659,253 @@ def test_actual_mutated_requests_cookie_path_and_header() -> None:
     get_point = next(p for p in points if p.kind == "get" and p.name == "q")
     mutated_get = mutator.mutate(req, get_point, raw_capture)
     assert f"?q={raw_capture}" in mutated_get.url, f"raw URL payload was re-encoded in the request: {mutated_get.url!r}"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Cycle-2 review regressions: GraphQL finding contract/dedup, engine confirm
+# pass and RCE WAF-bypass confirmation
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _graphql_seed() -> ParsedRequest:
+    return _req(
+        "http://target/graphql",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"query":"{users{id}}"}',
+    )
+
+
+def _graphql_db_error_body() -> str:
+    return json.dumps(
+        {"errors": [{"message": 'PostgreSQL syntax error at or near "\'" — You have an error in your SQL syntax'}]}
+    )
+
+
+def _assert_graphql_finding_contract(findings: list, *, expected_names: tuple[str, ...]) -> None:
+    """Every expected GraphQL finding survives and carries a real request_raw, remediation and parameter."""
+    graphql = [f for f in findings if f.type == "graphql"]
+    assert graphql, "the engine dropped every GraphQL finding"
+    for expected in expected_names:
+        assert any(expected in f.name for f in graphql), (
+            f"the {expected!r} GraphQL finding is missing from the engine result: "
+            f"{[(f.name, f.severity) for f in graphql]!r}"
+        )
+    for finding in graphql:
+        assert (finding.request_raw or "").strip(), (
+            f"GraphQL finding {finding.name!r} has an empty request_raw; the dedup key collapses probes"
+        )
+        assert (finding.remediation or "").strip(), f"GraphQL finding {finding.name!r} lost its remediation"
+        assert (finding.parameter or "").strip(), (
+            f"GraphQL finding {finding.name!r} has an empty parameter discriminator"
+        )
+    params = [f.parameter for f in graphql]
+    assert len(set(params)) == len(params), (
+        f"GraphQL findings share a dedup parameter: {[(f.name, f.parameter) for f in graphql]!r}"
+    )
+
+
+async def test_engine_keeps_graphql_introspection_and_sqli_findings() -> None:
+    """Engine-level: the high GraphQL SQLi finding survives alongside introspection with a real request."""
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    db_error = _graphql_db_error_body()
+
+    class FakeClient:
+        async def send(self, request):
+            body = request.body or ""
+            if "__schema" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"__schema":{"types":[]}}}')
+            if "passwrd" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+            if "'" in body or " OR " in body.upper() or "user(" in body:
+                return ParsedResponse(200, "OK", {}, db_error)
+            return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, "hello")
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, "hello")
+
+    engine = ScanEngine(db_path=":memory:", http_client=FakeClient())
+    engine.register_check(GraphQLCheck())
+    try:
+        findings = await engine.run_active_on_requests(seed_requests=[_graphql_seed()], check_names=["graphql"])
+    finally:
+        await engine.close()
+
+    _assert_graphql_finding_contract(findings, expected_names=("Introspection", "SQL Injection"))
+    graphql = [f for f in findings if f.type == "graphql"]
+    sql = next(f for f in graphql if "SQL Injection" in f.name)
+    assert sql.severity == "high", f"the GraphQL SQLi finding must be high: {sql.severity!r}"
+    assert "89" in (sql.cwe or ""), f"the GraphQL SQLi finding lost CWE-89: {sql.cwe!r}"
+    assert (sql.request_raw or "").upper().startswith("POST"), (
+        f"request_raw must be the actual POST probe request: {(sql.request_raw or '')[:100]!r}"
+    )
+
+
+async def test_engine_keeps_graphql_suggestion_and_sqli_findings() -> None:
+    """Engine-level: suggestion plus SQLi error keeps both findings and the high SQLi contract."""
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    db_error = _graphql_db_error_body()
+
+    class FakeClient:
+        async def send(self, request):
+            body = request.body or ""
+            if "__schema" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+            if "passwrd" in body:
+                return ParsedResponse(200, "OK", {}, '{"errors":[{"message":"Did you mean \\"password\\"?"}]}')
+            if "'" in body or " OR " in body.upper() or "user(" in body:
+                return ParsedResponse(200, "OK", {}, db_error)
+            return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, "hello")
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, "hello")
+
+    engine = ScanEngine(db_path=":memory:", http_client=FakeClient())
+    engine.register_check(GraphQLCheck())
+    try:
+        findings = await engine.run_active_on_requests(seed_requests=[_graphql_seed()], check_names=["graphql"])
+    finally:
+        await engine.close()
+
+    _assert_graphql_finding_contract(findings, expected_names=("Suggestion", "SQL Injection"))
+    graphql = [f for f in findings if f.type == "graphql"]
+    assert not any("Introspection" in f.name for f in graphql), (
+        f"introspection was reported for a clean __schema response: {[f.name for f in graphql]!r}"
+    )
+    sql = next(f for f in graphql if "SQL Injection" in f.name)
+    assert sql.severity == "high", f"the GraphQL SQLi finding must be high: {sql.severity!r}"
+    assert "89" in (sql.cwe or ""), f"the GraphQL SQLi finding lost CWE-89: {sql.cwe!r}"
+
+
+async def test_engine_confirm_pass_honours_confirm_result() -> None:
+    """A needs_verification check is confirmed by the engine: False drops/downgrades, True keeps the finding."""
+    from pentool.modules.scanner.base import BaseCheck, Finding
+    from pentool.modules.scanner.engine import ScanEngine
+
+    class FakeClient:
+        async def send(self, request):
+            return ParsedResponse(200, "OK", {}, "ok")
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, "ok")
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, "ok")
+
+    class ConfirmStubCheck(BaseCheck):
+        name = "confirm_stub"
+        description = "stub check with a verification hook"
+        severity = "high"
+        passive = False
+        uses_scan_pipeline = True
+        uses_analyze_api = False
+        needs_verification = True
+
+        def __init__(self, confirm_result: bool) -> None:
+            self.confirm_result = confirm_result
+            self.confirm_calls: list = []
+
+        async def scan(self, request, response, http_client, **kwargs):
+            return [
+                Finding(
+                    type="confirm_stub",
+                    name="Stub finding",
+                    url=request.url,
+                    severity="high",
+                    parameter="p",
+                    evidence="stub evidence",
+                    request_raw="GET / HTTP/1.1\r\n\r\n",
+                )
+            ]
+
+        async def confirm(self, finding, http_client=None):
+            self.confirm_calls.append(finding)
+            return self.confirm_result
+
+    req = _req("http://target/page?p=1")
+
+    rejected_stub = ConfirmStubCheck(False)
+    engine = ScanEngine(db_path=":memory:", http_client=FakeClient())
+    engine.register_check(rejected_stub)
+    try:
+        rejected = await engine.run_active_on_requests(seed_requests=[req], check_names=["confirm_stub"])
+    finally:
+        await engine.close()
+    assert rejected_stub.confirm_calls, "the engine never called confirm() for a needs_verification check"
+    unconfirmed = []
+    for finding in rejected:
+        if finding.type != "confirm_stub":
+            continue
+        tags = list(getattr(finding, "tags", []) or [])
+        downgraded = _is_downgraded(finding.severity, ConfirmStubCheck)
+        heuristic = _has_heuristic_marker(finding.name, finding.evidence, finding.description, *tags)
+        if not (downgraded or heuristic):
+            unconfirmed.append((finding.name, finding.severity, finding.evidence[:100]))
+    assert unconfirmed == [], f"a confirm()==False finding was kept as confirmed: {unconfirmed!r}"
+
+    confirmed_stub = ConfirmStubCheck(True)
+    engine2 = ScanEngine(db_path=":memory:", http_client=FakeClient())
+    engine2.register_check(confirmed_stub)
+    try:
+        confirmed = await engine2.run_active_on_requests(seed_requests=[req], check_names=["confirm_stub"])
+    finally:
+        await engine2.close()
+    assert confirmed_stub.confirm_calls, "the engine never called confirm() for a confirmed finding"
+    kept = [f for f in confirmed if f.type == "confirm_stub"]
+    assert len(kept) == 1 and kept[0].severity == "high", (
+        f"a confirm()==True finding was not kept as confirmed: {[(f.type, f.severity) for f in confirmed]!r}"
+    )
+
+
+async def test_rce_waf_bypass_echo_requires_confirmation() -> None:
+    """A transient echo on the WAF-bypass branch is dropped/downgraded; a stable bypass echo is reported."""
+    from pentool.modules.scanner.checks.rce import RCECheck
+
+    req = _req("http://target/cmd?cmd=ls")
+    id_body = "root@host:~# id\nuid=1000(user) gid=1000(group)\n"
+
+    def make_client(echo_on_every_bypass: bool):
+        state = {"bypass_hits": 0}
+
+        class WafBypassClient:
+            async def send(self, request):
+                url = request.url or ""
+                if "id" in url and "IFS" in url:
+                    state["bypass_hits"] += 1
+                    if echo_on_every_bypass or state["bypass_hits"] == 1:
+                        return ParsedResponse(200, "OK", {}, id_body)
+                    return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+                return ParsedResponse(403, "Forbidden", {}, "blocked")
+
+        return WafBypassClient(), state
+
+    flaky, flaky_state = make_client(False)
+    findings = await RCECheck().scan(req, None, flaky, point=None)
+    assert flaky_state["bypass_hits"] >= 1, "the RCE WAF-bypass branch was never exercised"
+    unconfirmed = []
+    for finding in findings:
+        if finding.type != "rce":
+            continue
+        tags = list(getattr(finding, "tags", []) or [])
+        downgraded = _is_downgraded(finding.severity, RCECheck)
+        heuristic = _has_heuristic_marker(finding.name, finding.evidence, finding.description, *tags)
+        if not (downgraded or heuristic):
+            unconfirmed.append((finding.name, finding.severity, finding.evidence[:120]))
+    assert unconfirmed == [], f"an unstable WAF-bypass echo was reported as confirmed: {unconfirmed!r}"
+
+    stable, stable_state = make_client(True)
+    stable_findings = await RCECheck().scan(req, None, stable, point=None)
+    assert stable_state["bypass_hits"] >= 1, "the RCE WAF-bypass branch was never exercised in the stable case"
+    assert any(f.type == "rce" for f in stable_findings), (
+        f"a stable WAF-bypass echo is no longer detected: {[(f.name, f.severity) for f in stable_findings]!r}"
+    )
