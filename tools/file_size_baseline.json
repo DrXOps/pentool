@@ -77,7 +77,7 @@
   "pentool/modules/proxy.py": 792,
   "pentool/modules/repeater.py": 321,
   "pentool/modules/sequencer.py": 508,
-  "pentool/modules/spider.py": 1041,
+  "pentool/modules/spider.py": 1040,
   "pentool/modules/target.py": 545,
   "pentool/modules/websocket_handler.py": 341,
   "pentool/plugins/__init__.py": 1,
@@ -118,7 +118,8 @@
   "pentool/t.py": 273,
   "pentool/tui/__init__.py": 5,
   "pentool/tui/ai_gate.py": 31,
-  "pentool/tui/app.py": 3444,
+  "pentool/tui/app.py": 3093,
+  "pentool/tui/app_proxy_feed.py": 456,
   "pentool/tui/constants.py": 26,
   "pentool/tui/dialogs/__init__.py": 11,
   "pentool/tui/dialogs/base_dialog.py": 41,
@@ -179,8 +180,9 @@
   "pentool/tui/screens/intruder/__init__.py": 3,
   "pentool/tui/screens/intruder/attack_runner.py": 357,
   "pentool/tui/screens/intruder/payload_sources.py": 180,
+  "pentool/tui/screens/intruder/results_pipeline.py": 579,
   "pentool/tui/screens/intruder/results_view.py": 113,
-  "pentool/tui/screens/intruder/screen.py": 3283,
+  "pentool/tui/screens/intruder/screen.py": 2928,
   "pentool/tui/screens/intruder/tab_fields.py": 40,
   "pentool/tui/screens/module_screen.py": 144,
   "pentool/tui/screens/proxy/__init__.py": 3,
@@ -318,5 +320,5 @@
   "pro/pentool/tui/screens/recon/__init__.py": 5,
   "pro/pentool/tui/screens/recon/screen.py": 1992,
   "pro/pentool/tui/screens/scanner/__init__.py": 3,
-  "pro/pentool/tui/screens/scanner/screen.py": 3087
+  "pro/pentool/tui/screens/scanner/screen.py": 3086
 }
