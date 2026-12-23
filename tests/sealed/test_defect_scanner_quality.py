@@ -699,6 +699,10 @@ def _assert_graphql_finding_contract(findings: list, *, expected_names: tuple[st
         assert (finding.parameter or "").strip(), (
             f"GraphQL finding {finding.name!r} has an empty parameter discriminator"
         )
+        assert (finding.payload or "").strip(), f"GraphQL finding {finding.name!r} lost its payload"
+        assert (finding.evidence or "").strip(), f"GraphQL finding {finding.name!r} lost its evidence"
+        assert (finding.description or "").strip(), f"GraphQL finding {finding.name!r} lost its description"
+        assert (finding.response_raw or "").strip(), f"GraphQL finding {finding.name!r} lost its response_raw"
     params = [f.parameter for f in graphql]
     assert len(set(params)) == len(params), (
         f"GraphQL findings share a dedup parameter: {[(f.name, f.parameter) for f in graphql]!r}"
@@ -908,4 +912,205 @@ async def test_rce_waf_bypass_echo_requires_confirmation() -> None:
     assert stable_state["bypass_hits"] >= 1, "the RCE WAF-bypass branch was never exercised in the stable case"
     assert any(f.type == "rce" for f in stable_findings), (
         f"a stable WAF-bypass echo is no longer detected: {[(f.name, f.severity) for f in stable_findings]!r}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Cycle-3 review regressions: GraphQL finding evidence contract and SQLi
+# heuristic negative control, SQLi confirm https scheme and boolean confirmation
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_graphql_sqli_requires_db_error_context() -> None:
+    """Clean 200 responses merely containing sql/mysql/sqlite text must not yield GraphQL SQL Injection."""
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+
+    req = _graphql_seed()
+    benign_bodies = [
+        '{"data":{"users":[{"bio":"we support mysql and sqlite databases, not nosql"}]}}',
+        '{"errors":[{"message":"mysql is not enabled on this endpoint; sqlite unavailable"}]}',
+    ]
+
+    for benign in benign_bodies:
+
+        class CleanFake:
+            async def send(self, request):
+                body = request.body or ""
+                if "__schema" in body or "passwrd" in body:
+                    return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+                if "'" in body or " OR " in body.upper() or "user(" in body:
+                    return ParsedResponse(200, "OK", {}, benign)
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+        findings = await GraphQLCheck().scan(req, None, CleanFake())
+        flagged = [f for f in findings if "SQL Injection" in f.name]
+        assert flagged == [], (
+            f"a clean 200 response whose text only mentions databases was flagged as SQL Injection: "
+            f"{[(f.name, f.severity, f.evidence[:100]) for f in flagged]!r}"
+        )
+
+    db_error = _graphql_db_error_body()
+
+    class ErrorFake:
+        async def send(self, request):
+            body = request.body or ""
+            if "__schema" in body or "passwrd" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+            if "'" in body or " OR " in body.upper() or "user(" in body:
+                return ParsedResponse(200, "OK", {}, db_error)
+            return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+    positive = await GraphQLCheck().scan(req, None, ErrorFake())
+    sql_findings = [f for f in positive if "SQL Injection" in f.name]
+    assert len(sql_findings) == 1, (
+        f"a real DB-error response no longer yields the GraphQL SQL Injection finding: "
+        f"{[(f.name, f.severity) for f in positive]!r}"
+    )
+    assert sql_findings[0].severity == "high", f"expected a high SQLi finding: {sql_findings[0].severity!r}"
+    assert "89" in (sql_findings[0].cwe or ""), f"expected CWE-89: {sql_findings[0].cwe!r}"
+
+
+async def test_sqli_confirm_preserves_https_scheme_for_error_findings() -> None:
+    """SQLi error-based confirm re-sends the payload over https with a single request."""
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+
+    mysql_error = (
+        "You have an error in your SQL syntax; check the manual that corresponds "
+        "to your MySQL server version for the right syntax to use near 'x'"
+    )
+
+    def make_scan_client(original_url: str):
+        class ScanFake:
+            async def send(self, request):
+                if request.url == original_url:
+                    return ParsedResponse(200, "OK", {}, "<html>clean baseline</html>")
+                return ParsedResponse(500, "Error", {}, mysql_error)
+
+        return ScanFake()
+
+    for original_url, expected_port in (
+        ("https://target/item?id=1", None),
+        ("https://target:8443/item?id=1", 8443),
+    ):
+        check = SQLiCheck()
+        findings = await check.scan(_req(original_url), None, make_scan_client(original_url))
+        error_findings = [f for f in findings if f.type == "sqli" and "Error-based" in f.name]
+        assert error_findings, (
+            f"the error-based SQLi finding was not produced for {original_url!r}: "
+            f"{[(f.name, f.severity) for f in findings]!r}"
+        )
+        finding = error_findings[0]
+
+        for label, http_status, body, expected in (
+            ("db-error", 500, mysql_error, True),
+            ("clean", 200, "<html>ok</html>", False),
+        ):
+            calls: list = []
+
+            class ConfirmFake:
+                async def send(self, request):
+                    calls.append(request)
+                    return ParsedResponse(
+                        http_status,
+                        "Error" if http_status >= 500 else "OK",
+                        {},
+                        body,
+                    )
+
+            result = await check.confirm(finding, ConfirmFake())
+            assert result is expected, f"confirm() with {label} response returned {result!r} for {original_url!r}"
+            assert len(calls) == 1, (
+                f"confirm() must send a single extra request, got {len(calls)}: {[c.url for c in calls]!r}"
+            )
+            parsed = urlparse(calls[0].url)
+            assert parsed.scheme == "https", (
+                f"confirm() dropped the https scheme: {calls[0].url!r} (expected https for {original_url!r})"
+            )
+            assert parsed.hostname == "target", f"confirm() changed the host: {calls[0].url!r}"
+            if expected_port is None:
+                assert parsed.port in (None, 443), f"confirm() changed the default https port: {calls[0].url!r}"
+            else:
+                assert parsed.port == expected_port, f"confirm() changed the https port: {calls[0].url!r}"
+            assert parsed.path == "/item", f"confirm() changed the path: {calls[0].url!r}"
+            assert "id=" in parsed.query, f"confirm() lost the injected parameter: {calls[0].url!r}"
+
+
+async def test_sqli_boolean_confirm_rejects_unchanged_page() -> None:
+    """SQLi boolean confirm must verify the TRUE/FALSE difference, not just a non-empty body."""
+    from urllib.parse import unquote_plus
+
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+
+    base_body = "A" * 200
+    baseline_url = "https://target/item?id=1"
+
+    def make_bool_client(mode: str):
+        calls: list = []
+
+        class BoolFake:
+            async def send(self, request):
+                calls.append(request)
+                raw = unquote_plus((request.url or "") + " " + (request.body or ""))
+                low = raw.lower()
+                if request.url == baseline_url:
+                    return ParsedResponse(200, "OK", {}, base_body)
+                is_true = any(
+                    token in low
+                    for token in (
+                        "and 1=1",
+                        "and '1'='1",
+                        'and "1"="1',
+                        "or 1=1",
+                        "or '1'='1",
+                        'or "1"="1',
+                    )
+                )
+                is_false = any(
+                    token in low
+                    for token in (
+                        "and 1=2",
+                        "and '1'='2",
+                        'and "1"="2',
+                        "or 1=2",
+                        "or '1'='2",
+                        'or "1"="2',
+                    )
+                )
+                if is_true:
+                    return ParsedResponse(200, "OK", {}, base_body if mode == "same" else base_body + "X" * 80)
+                if is_false:
+                    return ParsedResponse(200, "OK", {}, base_body if mode == "same" else "short")
+                return ParsedResponse(200, "OK", {}, base_body)
+
+        return BoolFake(), calls
+
+    scan_client, _scan_calls = make_bool_client("diff")
+    check = SQLiCheck()
+    findings = await check.scan(_req(baseline_url), None, scan_client)
+    boolean_findings = [f for f in findings if f.type == "sqli" and "Boolean" in f.name]
+    assert boolean_findings, (
+        f"the boolean-blind SQLi finding was not produced: {[(f.name, f.severity) for f in findings]!r}"
+    )
+    finding = boolean_findings[0]
+
+    same_client, same_calls = make_bool_client("same")
+    same_result = await check.confirm(finding, same_client)
+    assert same_result is False, (
+        "boolean confirm() returned True when the TRUE and FALSE probes return the same page body"
+    )
+    assert 1 <= len(same_calls) <= 4, (
+        f"boolean confirm() sent {len(same_calls)} requests (expected a single bounded confirmation, no storm)"
+    )
+    assert all(urlparse(call.url).scheme == "https" for call in same_calls), (
+        f"boolean confirm() dropped the https scheme: {[c.url for c in same_calls]!r}"
+    )
+
+    diff_client, diff_calls = make_bool_client("diff")
+    diff_result = await check.confirm(finding, diff_client)
+    assert diff_result is True, "boolean confirm() returned False for a stable TRUE/FALSE body difference"
+    assert 1 <= len(diff_calls) <= 4, (
+        f"boolean confirm() sent {len(diff_calls)} requests (expected a single bounded confirmation, no storm)"
+    )
+    assert all(urlparse(call.url).scheme == "https" for call in diff_calls), (
+        f"boolean confirm() dropped the https scheme: {[c.url for c in diff_calls]!r}"
     )
