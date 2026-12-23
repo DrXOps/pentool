@@ -10,6 +10,7 @@ is a temporary file via PENTOOL_OAST_CACHE, and project settings live in a temp 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import importlib.util
@@ -108,6 +109,7 @@ def _patch_license(monkeypatch, licence_key: str) -> None:
     for module_name in (
         "pentool.modules.scanner.oob",
         "pentool.services.oast.token_store",
+        "pentool.mcp.handlers.oast_tools",
     ):
         try:
             module = importlib.import_module(module_name)
@@ -141,9 +143,102 @@ class _FakeHTTPClient:
         self.calls += 1
         return ParsedResponse(status=200, reason="OK", headers={}, body="<html>ok</html>")
 
+    async def close(self) -> None:
+        return None
+
 
 def _seed_request() -> ParsedRequest:
     return ParsedRequest(method="GET", url="http://oast-target.test/", headers={}, body="")
+
+
+class _FakeWorker:
+    """Offline OAST worker: answers /token and /interactions based on the `since` cursor."""
+
+    def __init__(self, *, base: str = DEFAULT_OAST_BASE, token: str = "a" * 32) -> None:
+        self.base = base.rstrip("/")
+        self.token = token
+        self.items: list[dict] = []
+        self.calls: list[tuple[str, int]] = []
+        self.next_id = 5
+
+    def add(self, *, query: str = "p=rce", method: str = "GET", path: str | None = None) -> dict:
+        interaction_id = self.next_id
+        self.next_id += 1
+        item = {
+            "id": interaction_id,
+            "ts": 1_700_000_000,
+            "method": method,
+            "path": path or f"/cb{interaction_id}",
+            "query": query,
+            "ip": "1.2.3.4",
+            "ua": "curl/8.4.0",
+        }
+        self.items.append(item)
+        return item
+
+    @staticmethod
+    def _since_from(url: str) -> int:
+        if "since=" not in url:
+            return 0
+        raw = url.split("since=", 1)[1].split("&", 1)[0]
+        try:
+            return int(raw)
+        except ValueError:
+            return 0
+
+    def urlopen(self, request, timeout=None):
+        url = getattr(request, "full_url", str(request))
+        since = self._since_from(url)
+        self.calls.append((url, since))
+        if "/api/collab/oast/token" in url:
+            body = {"token": self.token, "url": f"{self.base}/api/collab/oast/c/{self.token}"}
+        else:
+            items = [item for item in self.items if item["id"] > since]
+            last_id = max([item["id"] for item in items], default=since)
+            body = {"items": items, "last_id": last_id}
+        return _FakeWorkerResponse(json.dumps(body).encode("utf-8"))
+
+
+class _FakeWorkerResponse:
+    def __init__(self, raw: bytes) -> None:
+        self._raw = raw
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _install_worker(monkeypatch, worker: _FakeWorker) -> None:
+    import urllib.request
+
+    monkeypatch.setattr(urllib.request, "urlopen", worker.urlopen)
+
+
+def _setup_live_oast(tmp_path, monkeypatch, *, key: str, token: str) -> None:
+    """Enable the collaborator via a valid cache + licence; no real network."""
+    cache_path = tmp_path / "oast" / "oast_cache.json"
+    _write_cache(cache_path, key, token=token)
+    monkeypatch.setenv("PENTOOL_OAST_CACHE", str(cache_path))
+    monkeypatch.delenv("PENTOOL_OAST_ENDPOINT", raising=False)
+    _patch_license(monkeypatch, key)
+    _patch_config(monkeypatch, _oast_enabled_config())
+
+
+def _patch_shared_http(monkeypatch) -> _FakeHTTPClient:
+    import pentool.utils.http_client as http_module
+
+    fake = _FakeHTTPClient()
+    monkeypatch.setattr(http_module, "get_shared_http_client", lambda *_a, **_k: fake)
+    for module_name in ("pentool.services.scan_service",):
+        module = importlib.import_module(module_name)
+        if hasattr(module, "get_shared_http_client"):
+            monkeypatch.setattr(module, "get_shared_http_client", lambda *_a, **_k: fake)
+    return fake
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -154,7 +249,6 @@ def _seed_request() -> ParsedRequest:
 def test_token_store_roundtrip_and_ttl(tmp_path, monkeypatch) -> None:
     """ensure_token caches the token (0600), reuses it within TTL, refetches on expiry/force and invalidates on 401."""
     import pentool.services.oast.token_store as token_store
-
     from pentool.services.oast import client as client_module
     from pentool.services.oast.client import OastError
 
@@ -394,10 +488,10 @@ async def test_scan_flush_persists_counters(tmp_path, monkeypatch) -> None:
     """ScanService.run writes oast_counters after save_findings (sent from pending, received=last_id)."""
     from unittest.mock import AsyncMock, Mock
 
-    import pentool.services.oast.counters as counters
     from pentool.api.scanner_api import ScannerAPI
     from pentool.modules.scanner import oob as oob_module
 
+    import pentool.services.oast.counters as counters
     import pentool.services.scan_service as scan_service_module
     from pentool.api.spider_api import SpiderAPI
     from pentool.modules.spider import SpiderResult
@@ -718,3 +812,389 @@ def test_oast_gate_is_scanner_pro() -> None:
         assert "scanner_pro" in harness.read_text(encoding="utf-8"), (
             "the worker OAST harness no longer documents the scanner_pro gate"
         )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Review regressions: interaction-id dedupe, cursor persistence, live counters,
+# no-PRO core scan, endpoint override, MCP cache/secret, counters concurrency
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_oast_engine_keeps_two_interactions_with_same_prefix(tmp_path, monkeypatch) -> None:
+    """Two distinct interaction ids with the same p=rce prefix must produce two findings."""
+    key = "lic-key-a"
+    token = "b" * 32
+    _setup_live_oast(tmp_path, monkeypatch, key=key, token=token)
+    worker = _FakeWorker(token=token)
+    _install_worker(monkeypatch, worker)
+    worker.add(query="p=rce&x=1", path="/cb1")
+    worker.add(query="p=rce&x=2", path="/cb2")
+
+    db_path = str(tmp_path / "same_prefix.db")
+    await init_db(db_path)
+    engine = ScanEngine(db_path=db_path, http_client=_FakeHTTPClient())
+    collected: list[Finding] = []
+    try:
+        result = await engine.run_active_on_requests(
+            seed_requests=[_seed_request()],
+            check_names=[],
+            on_finding=collected.append,
+            resume=False,
+        )
+    finally:
+        await engine.close()
+
+    oast = [f for f in result if f.type == "oast"]
+    assert len(oast) == 2, (
+        f"two distinct interactions collapsed into {len(oast)} finding(s): {[f.evidence for f in oast]!r}"
+    )
+    evidence = " ".join(f.evidence for f in oast)
+    assert "id=5" in evidence and "id=6" in evidence, f"missing interaction ids in evidence: {evidence!r}"
+    assert len(collected) == 2, f"on_finding received {len(collected)} OAST findings instead of 2"
+
+    helper = OOBHelper(DEFAULT_OAST_BASE, token=token, licence_key=key)
+    mapped = helper.to_findings(
+        [
+            {"id": 5, "method": "GET", "path": "/cb1", "query": "p=rce&x=1", "ip": "1.2.3.4", "ua": "curl"},
+            {"id": 6, "method": "GET", "path": "/cb2", "query": "p=rce&x=2", "ip": "5.6.7.8", "ua": "wget"},
+        ]
+    )
+    assert len(mapped) == 2 and {f.severity for f in mapped} == {"high"}
+
+
+async def test_oast_second_poll_returns_only_the_new_interaction(tmp_path, monkeypatch) -> None:
+    """A second poll with a new interaction id returns only the new finding."""
+    key = "lic-key-b"
+    token = "c" * 32
+    _setup_live_oast(tmp_path, monkeypatch, key=key, token=token)
+    worker = _FakeWorker(token=token)
+    _install_worker(monkeypatch, worker)
+    worker.add(query="p=rce", path="/cb5")
+
+    db_path = str(tmp_path / "second_poll.db")
+    await init_db(db_path)
+    engine = ScanEngine(db_path=db_path, http_client=_FakeHTTPClient())
+    try:
+        first = await engine.run_active_on_requests(seed_requests=[_seed_request()], check_names=[], resume=False)
+        first_oast = [f for f in first if f.type == "oast"]
+        assert len(first_oast) == 1 and "id=5" in first_oast[0].evidence, (
+            f"first poll did not emit interaction 5: {[f.evidence for f in first_oast]!r}"
+        )
+
+        worker.add(query="p=ssrf", path="/cb6")
+        second = await engine.run_active_on_requests(seed_requests=[_seed_request()], check_names=[], resume=False)
+    finally:
+        await engine.close()
+
+    second_oast = [f for f in second if f.type == "oast"]
+    assert len(second_oast) == 1, (
+        f"second poll returned {len(second_oast)} OAST finding(s): {[f.evidence for f in second_oast]!r}"
+    )
+    assert "id=6" in second_oast[0].evidence and "id=5" not in second_oast[0].evidence, (
+        f"second poll did not return only the new interaction: {second_oast[0].evidence!r}"
+    )
+    assert len(worker.calls) == 2, f"expected two interaction polls, saw {worker.calls!r}"
+
+
+async def test_reopened_engine_does_not_reemit_seen_interaction_ids(tmp_path, monkeypatch) -> None:
+    """A reopened engine does not re-emit interaction ids already seen in a previous run."""
+    key = "lic-key-c"
+    token = "d" * 32
+    _setup_live_oast(tmp_path, monkeypatch, key=key, token=token)
+    worker = _FakeWorker(token=token)
+    _install_worker(monkeypatch, worker)
+    worker.add(query="p=rce", path="/cb5")
+
+    db_path = str(tmp_path / "reopened.db")
+    await init_db(db_path)
+    engine1 = ScanEngine(db_path=db_path, http_client=_FakeHTTPClient())
+    try:
+        first = await engine1.run_active_on_requests(seed_requests=[_seed_request()], check_names=[], resume=False)
+        first_oast = [f for f in first if f.type == "oast"]
+        assert len(first_oast) == 1 and "id=5" in first_oast[0].evidence
+    finally:
+        await engine1.close()
+
+    worker.add(query="p=rce", path="/cb6")
+    engine2 = ScanEngine(db_path=db_path, http_client=_FakeHTTPClient())
+    try:
+        second = await engine2.run_active_on_requests(seed_requests=[_seed_request()], check_names=[], resume=False)
+    finally:
+        await engine2.close()
+
+    second_oast = [f for f in second if f.type == "oast"]
+    assert not any("id=5" in f.evidence for f in second_oast), (
+        f"the reopened engine re-emitted interaction 5: {[f.evidence for f in second_oast]!r}"
+    )
+    assert len(second_oast) == 1 and "id=6" in second_oast[0].evidence, (
+        f"the reopened engine did not emit the new interaction 6: {[f.evidence for f in second_oast]!r}"
+    )
+    assert len(worker.calls) == 2, f"expected two interaction polls across engines, saw {worker.calls!r}"
+
+
+async def test_scan_counters_received_from_real_engine_poll(tmp_path, monkeypatch) -> None:
+    """ScanService persists the received counter equal to the last_id actually polled by the engine."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from pentool.api.scanner_api import ScannerAPI
+
+    from pentool.api.spider_api import SpiderAPI
+    from pentool.modules.spider import SpiderResult
+
+    key = "lic-key-d"
+    token = "e" * 32
+    _setup_live_oast(tmp_path, monkeypatch, key=key, token=token)
+    worker = _FakeWorker(token=token)
+    _install_worker(monkeypatch, worker)
+    worker.add(query="p=ssrf", path="/cb7")
+
+    db_path = str(tmp_path / "real_poll.db")
+    await init_db(db_path)
+    await project_settings.set_setting(db_path, "oast_counters", json.dumps({"sent": 0, "received": 3}))
+    _patch_shared_http(monkeypatch)
+
+    api = ScannerAPI(db_path=db_path)
+    spider = MagicMock(spec=SpiderAPI)
+    spider.crawl = AsyncMock(
+        return_value=SpiderResult(base_url="http://oast-target.test", pages=["http://oast-target.test/"], forms=[])
+    )
+    spider.stop = MagicMock()
+    service = ScanService(api, spider, EventBus())
+    try:
+        await service.run(
+            ScanConfig(
+                targets=["http://oast-target.test"],
+                check_names=[],
+                db_path=db_path,
+                scan_tab_uid="tab-poll",
+                scan_session_id="sess-poll",
+                reuse_sitemap=False,
+            )
+        )
+        raw = await project_settings.get_setting(db_path, "oast_counters", None)
+        stored = json.loads(raw) if raw else {}
+        assert stored.get("received") == 7, (
+            f"received was not persisted from the real engine poll (last_id=7): {stored!r}"
+        )
+        assert getattr(api, "last_oob_interaction_id", None) == 7, (
+            f"ScannerAPI.last_oob_interaction_id is {getattr(api, 'last_oob_interaction_id', 'MISSING')!r}"
+        )
+    finally:
+        await api.close()
+
+
+async def test_scan_service_runs_without_pro_tree_without_warnings(tmp_path, monkeypatch) -> None:
+    """Core ScanService completes cleanly when the PRO scanner tree is absent (no WARNING/traceback)."""
+    import logging
+    from unittest.mock import AsyncMock, MagicMock
+
+    from pentool.api.spider_api import SpiderAPI
+    from pentool.modules.spider import SpiderResult
+
+    db_path = str(tmp_path / "no_pro.db")
+    await init_db(db_path)
+
+    class _StubScanner:
+        def __init__(self) -> None:
+            self.last_oob_interaction_id = 0
+            self.configure_engine = MagicMock()
+            self.save_findings = AsyncMock(return_value=None)
+            self.request_active_stop = MagicMock()
+            self.get_findings = MagicMock(return_value=[])
+
+        async def run_active_on_requests(self, *args, **kwargs):
+            return []
+
+    class _WarningCollector(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__(level=logging.WARNING)
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.WARNING:
+                self.records.append(record)
+
+    spider = MagicMock(spec=SpiderAPI)
+    spider.crawl = AsyncMock(return_value=SpiderResult(base_url="https://e.test", pages=[]))
+    spider.stop = MagicMock()
+    logs: list[str] = []
+    service = ScanService(_StubScanner(), spider, EventBus(), on_log=logs.append)
+
+    real_import = __import__
+
+    def blocked_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "pentool.modules.scanner" or name.startswith("pentool.modules.scanner."):
+            raise ModuleNotFoundError(f"PRO module is not installed: {name}")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr("builtins.__import__", blocked_import)
+    collector = _WarningCollector()
+    root_logger = logging.getLogger()
+    root_logger.addHandler(collector)
+    try:
+        try:
+            result = await service.run(ScanConfig(targets=["https://e.test"], db_path=db_path, reuse_sitemap=False))
+        except Exception as exc:
+            raise AssertionError(f"core ScanService failed without the PRO tree: {type(exc).__name__}: {exc}") from exc
+    finally:
+        root_logger.removeHandler(collector)
+
+    assert result == []
+    assert not any("WARNING" in line or "Traceback" in line for line in logs), (
+        f"the no-PRO scan logged warnings: {logs!r}"
+    )
+    warnings = [
+        record
+        for record in collector.records
+        if record.name.startswith("pentool.services.scan_service") or record.name.startswith("pentool.modules.scanner")
+    ]
+    assert not warnings, f"the no-PRO scan emitted warning records: {[(r.name, r.getMessage()) for r in warnings]!r}"
+
+
+async def test_pentool_oast_endpoint_override_covers_client_and_mcp(tmp_path, monkeypatch) -> None:
+    """PENTOOL_OAST_ENDPOINT drives OastClient token/interactions and both MCP OAST tools."""
+    from pentool.mcp.handlers import oast_tools
+    from pentool.services.oast.client import OastClient
+
+    override = "http://oast-override.test:9999"
+    key = "lic-key-f"
+    token = "f" * 32
+    monkeypatch.setenv("PENTOOL_OAST_ENDPOINT", override)
+    monkeypatch.setenv("PENTOOL_OAST_CACHE", str(tmp_path / "oast" / "mcp_cache.json"))
+    _patch_license(monkeypatch, key)
+    worker = _FakeWorker(base=override, token=token)
+    _install_worker(monkeypatch, worker)
+
+    client = OastClient(key)
+    assert client.endpoint == override, f"OastClient ignored PENTOOL_OAST_ENDPOINT: {client.endpoint!r}"
+    token_data = client.fetch_token()
+    assert token_data.get("token") == token, f"OastClient.fetch_token returned {token_data!r}"
+    client.fetch_interactions(since=3)
+    urls = [url for url, _since in worker.calls]
+    assert any(url.startswith(f"{override}/api/collab/oast/token") for url in urls), (
+        f"token fetch did not use the override base: {urls!r}"
+    )
+    assert any(url.startswith(f"{override}/api/collab/oast/interactions") for url in urls), (
+        f"interactions fetch did not use the override base: {urls!r}"
+    )
+    assert not any(DEFAULT_OAST_BASE in url for url in urls), (
+        f"an OastClient request escaped to the default worker base: {urls!r}"
+    )
+
+    worker.calls.clear()
+    token_result = oast_tools.HANDLERS["oast_token"]({}, None)
+    interactions_result = oast_tools.HANDLERS["oast_interactions"]({"since": 0}, None)
+    assert "error" not in token_result, f"MCP oast_token failed: {token_result!r}"
+    assert "error" not in interactions_result, f"MCP oast_interactions failed: {interactions_result!r}"
+    mcp_urls = [url for url, _since in worker.calls]
+    assert len(mcp_urls) == 2, f"expected two MCP worker requests, saw {mcp_urls!r}"
+    assert all(url.startswith(override) for url in mcp_urls), (
+        f"MCP OAST tools did not use PENTOOL_OAST_ENDPOINT: {mcp_urls!r}"
+    )
+    assert not any(DEFAULT_OAST_BASE in url for url in mcp_urls), (
+        f"an MCP OAST request escaped to the default worker base: {mcp_urls!r}"
+    )
+
+
+async def test_mcp_oast_token_writes_cache_and_marks_secret(tmp_path, monkeypatch) -> None:
+    """MCP oast_token writes the token cache via token_store and marks secret_field."""
+    from pentool.mcp.handlers import oast_tools
+    from pentool.services.oast import client as client_module
+    from pentool.services.oast import token_store
+    from pentool.services.oast.client import OastError
+
+    key = "lic-key-mcp"
+    token = "a" * 32
+    cache_path = tmp_path / "mcp" / "oast_cache.json"
+    monkeypatch.setenv("PENTOOL_OAST_CACHE", str(cache_path))
+    monkeypatch.delenv("PENTOOL_OAST_ENDPOINT", raising=False)
+    _patch_license(monkeypatch, key)
+
+    class _FakeClient:
+        def __init__(self, licence_key, endpoint=None, *args, **kwargs):
+            self.licence_key = licence_key
+
+        def fetch_token(self):
+            return {"token": token, "url": f"{DEFAULT_OAST_BASE}/api/collab/oast/c/{token}"}
+
+    class _ErrClient(_FakeClient):
+        def fetch_token(self):
+            raise OastError(401, "bad_key")
+
+    monkeypatch.setattr(oast_tools, "OastClient", _FakeClient)
+    monkeypatch.setattr(client_module, "OastClient", _FakeClient)
+    if hasattr(token_store, "OastClient"):
+        monkeypatch.setattr(token_store, "OastClient", _FakeClient)
+
+    result = oast_tools.HANDLERS["oast_token"]({}, None)
+    assert "error" not in result, f"oast_token failed: {result!r}"
+    assert result.get("capture_url") or result.get("url"), f"oast_token response has no url: {result!r}"
+    assert cache_path.is_file(), "MCP oast_token did not write the token cache via token_store (AC-D1-9)"
+    data = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert data["licence_hash"] == hashlib.sha256(key.encode()).hexdigest()[:16]
+    assert data["token"] == token
+    assert token in data["url"]
+    assert isinstance(data.get("fetched_at"), (int, float))
+    assert isinstance(data.get("base"), str) and data["base"]
+    assert key not in json.dumps(result)
+
+    assert "secret_field" in result, f"oast_token response is not marked with secret_field: {sorted(result)}"
+    assert result["secret_field"], "the secret_field marking is empty"
+
+    cache_path.unlink()
+    monkeypatch.setattr(oast_tools, "OastClient", _ErrClient)
+    monkeypatch.setattr(client_module, "OastClient", _ErrClient)
+    if hasattr(token_store, "OastClient"):
+        monkeypatch.setattr(token_store, "OastClient", _ErrClient)
+    error_result = oast_tools.HANDLERS["oast_token"]({}, None)
+    assert error_result.get("error") == "oast_failed", f"unexpected error result: {error_result!r}"
+    assert not cache_path.exists(), "a failed MCP oast_token call must not write the token cache"
+
+
+async def test_counters_concurrent_flush_keeps_sent_totals(tmp_path) -> None:
+    """Concurrent counters.flush calls must not lose Sent increments."""
+    import pentool.services.oast.counters as counters
+
+    db_path = str(tmp_path / "concurrent.db")
+    await init_db(db_path)
+    counters.take_pending_sent()
+
+    results = await asyncio.gather(*(counters.flush(db_path, sent_add=1, received=0) for _ in range(20)))
+    assert len(results) == 20
+    total = await counters.read(db_path)
+    assert total == (20, 0), f"concurrent flushes lost Sent increments: {total!r}"
+
+
+async def test_counters_failed_flush_restores_pending_sent(tmp_path, monkeypatch) -> None:
+    """A failed flush restores the pending Sent accumulator (default and explicit sent_add)."""
+    import pentool.services.oast.counters as counters_module
+    from pentool.services import project_settings
+
+    db_path = str(tmp_path / "failed_flush.db")
+    await init_db(db_path)
+    counters_module.take_pending_sent()
+
+    async def _broken_set(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(counters_module, "set_setting", _broken_set)
+    monkeypatch.setattr(project_settings, "set_setting", _broken_set)
+
+    counters_module.bump_sent()
+    counters_module.bump_sent()
+    try:
+        await counters_module.flush(db_path, received=1)
+    except Exception:
+        pass
+    pending_default = counters_module.take_pending_sent()
+    assert pending_default == 2, f"a failed flush lost the pending Sent count: {pending_default!r}"
+    assert await counters_module.read(db_path) == (0, 0), "a failed flush changed the stored counters"
+
+    counters_module.bump_sent()
+    counters_module.bump_sent()
+    try:
+        await counters_module.flush(db_path, sent_add=3, received=2)
+    except Exception:
+        pass
+    pending_explicit = counters_module.take_pending_sent()
+    assert pending_explicit == 2, f"a failed explicit sent_add flush lost the pending Sent count: {pending_explicit!r}"
