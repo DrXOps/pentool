@@ -10,9 +10,10 @@ clients only, no network, no real sleeps except the deterministic fake clients.
 
 from __future__ import annotations
 
+import copy
 import json
 from unittest.mock import MagicMock
-from urllib.parse import urlparse
+from urllib.parse import unquote_plus, urlparse
 
 import pytest
 
@@ -1114,3 +1115,375 @@ async def test_sqli_boolean_confirm_rejects_unchanged_page() -> None:
     assert all(urlparse(call.url).scheme == "https" for call in diff_calls), (
         f"boolean confirm() dropped the https scheme: {[c.url for c in diff_calls]!r}"
     )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Cycle-4 review regressions: boolean confirm for POST/JSON points, unconstructable
+# FALSE probe heuristic, GraphQL per-probe exception isolation and class metadata
+# ══════════════════════════════════════════════════════════════════════════════
+
+_SQL_BOOL_TRUE_TOKENS = (
+    "and 1=1",
+    "and '1'='1",
+    'and "1"="1',
+    "or 1=1",
+    "or '1'='1",
+    'or "1"="1',
+)
+_SQL_BOOL_FALSE_TOKENS = (
+    "and 1=2",
+    "and '1'='2",
+    'and "1"="2',
+    "or 1=2",
+    "or '1'='2",
+    'or "1"="2',
+)
+
+
+def _sql_body_text(kind: str, request) -> str:
+    """Return the unencoded payload text carried by a POST form or JSON request body."""
+    body = request.body or ""
+    if kind == "post":
+        return unquote_plus(body)
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return body
+    if isinstance(parsed, dict):
+        return " ".join(str(value) for value in parsed.values())
+    return str(parsed)
+
+
+def _sql_body_polarity(kind: str, request) -> tuple[bool, bool]:
+    low = _sql_body_text(kind, request).lower()
+    is_true = any(token in low for token in _SQL_BOOL_TRUE_TOKENS)
+    is_false = any(token in low for token in _SQL_BOOL_FALSE_TOKENS)
+    return is_true, is_false
+
+
+def _sql_boolean_post_json_client(kind: str, mode: str):
+    """Fake client for POST-form/JSON boolean-blind probes: TRUE/FALSE responses differ or match."""
+    base_body = "A" * 200
+    original_body = (
+        "username=alice&password=secret" if kind == "post" else '{"username": "alice", "password": "secret"}'
+    )
+    calls: list = []
+
+    class Fake:
+        async def send(self, request):
+            calls.append(request)
+            if (request.body or "") == original_body:
+                return ParsedResponse(200, "OK", {}, base_body)
+            is_true, is_false = _sql_body_polarity(kind, request)
+            if is_true:
+                return ParsedResponse(200, "OK", {}, base_body if mode == "same" else base_body + "X" * 80)
+            if is_false:
+                return ParsedResponse(200, "OK", {}, base_body if mode == "same" else "short")
+            return ParsedResponse(200, "OK", {}, base_body)
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, base_body)
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, base_body)
+
+    return Fake(), calls
+
+
+async def test_sqli_boolean_confirm_post_and_json() -> None:
+    """Boolean confirm builds a real FALSE probe for POST-form and JSON points and keeps confirmed findings."""
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    cases = [
+        (
+            "post",
+            _req(
+                "https://target/login",
+                method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                body="username=alice&password=secret",
+            ),
+        ),
+        (
+            "json",
+            _req(
+                "https://target/api",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body='{"username": "alice", "password": "secret"}',
+            ),
+        ),
+    ]
+
+    for kind, req in cases:
+        scan_client, _scan_calls = _sql_boolean_post_json_client(kind, "diff")
+        check = SQLiCheck()
+        findings = await check.scan(req, None, scan_client)
+        boolean_findings = [
+            f for f in findings if f.type == "sqli" and "Boolean" in f.name and f.parameter == "username"
+        ]
+        assert boolean_findings, (
+            f"the {kind} boolean-blind SQLi finding was not produced: {[(f.name, f.parameter) for f in findings]!r}"
+        )
+        finding = boolean_findings[0]
+
+        diff_client, diff_calls = _sql_boolean_post_json_client(kind, "diff")
+        diff_result = await check.confirm(copy.deepcopy(finding), diff_client)
+        assert diff_result is True, (
+            f"boolean confirm() on a {kind} point returned {diff_result!r} for stable differing TRUE/FALSE responses"
+        )
+        assert 1 <= len(diff_calls) <= 3, (
+            f"boolean confirm() on a {kind} point sent {len(diff_calls)} requests (expected <= 3, no storm)"
+        )
+        assert all(urlparse(call.url).scheme == "https" for call in diff_calls), (
+            f"boolean confirm() on a {kind} point dropped the https scheme: {[c.url for c in diff_calls]!r}"
+        )
+        diff_polarities = [_sql_body_polarity(kind, call) for call in diff_calls]
+        assert any(is_true and not is_false for is_true, is_false in diff_polarities), (
+            f"boolean confirm() on a {kind} point never sent the TRUE probe: {[c.body for c in diff_calls]!r}"
+        )
+        assert any(is_false and not is_true for is_true, is_false in diff_polarities), (
+            f"boolean confirm() on a {kind} point never sent a differing FALSE probe: {[c.body for c in diff_calls]!r}"
+        )
+        assert len({(call.body or "") for call in diff_calls}) >= 2, (
+            f"boolean confirm() on a {kind} point sent identical request bodies for TRUE and FALSE"
+        )
+
+        same_client, same_calls = _sql_boolean_post_json_client(kind, "same")
+        same_result = await check.confirm(copy.deepcopy(finding), same_client)
+        assert same_result is False, (
+            f"boolean confirm() on a {kind} point returned True for identical TRUE/FALSE response bodies"
+        )
+        assert 1 <= len(same_calls) <= 3, (
+            f"boolean confirm() on a {kind} point sent {len(same_calls)} requests on the same-body case"
+        )
+        same_polarities = [_sql_body_polarity(kind, call) for call in same_calls]
+        assert any(is_true and not is_false for is_true, is_false in same_polarities) and any(
+            is_false and not is_true for is_true, is_false in same_polarities
+        ), (
+            f"boolean confirm() on a {kind} point did not test both TRUE and FALSE probes: {[c.body for c in same_calls]!r}"
+        )
+
+        engine_client, _engine_calls = _sql_boolean_post_json_client(kind, "diff")
+        engine = ScanEngine(db_path=":memory:", http_client=engine_client)
+        engine.register_check(SQLiCheck())
+        try:
+            engine_findings = await engine.run_active_on_requests(seed_requests=[req], check_names=["sqli"])
+        finally:
+            await engine.close()
+        kept = [f for f in engine_findings if f.type == "sqli" and "Boolean" in f.name]
+        assert kept, (
+            f"the engine dropped the genuine boolean-blind finding on a {kind} point after confirm: "
+            f"{[(f.name, f.severity, f.parameter) for f in engine_findings]!r}"
+        )
+
+
+def _unconstructable_boolean_finding():
+    from pentool.modules.scanner.base import Finding
+
+    return Finding(
+        type="sqli",
+        name="SQL Injection Boolean Blind (GET)",
+        url="https://target/item?id=1",
+        severity="high",
+        parameter="hdr",
+        payload="TRUE: 1 AND 1=1 / FALSE: 1 AND 1=2",
+        evidence="baseline=200b TRUE=280b FALSE=5b Δ=98%",
+        request_raw="GET /item?id=1 HTTP/1.1\r\nHost: target\r\n\r\n",
+        response_raw="A" * 200,
+    )
+
+
+def _unconstructable_confirm_client():
+    calls: list = []
+
+    class Fake:
+        async def send(self, request):
+            calls.append(request)
+            return ParsedResponse(200, "OK", {}, "A" * 200)
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, "A" * 200)
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, "A" * 200)
+
+    return Fake(), calls
+
+
+async def test_sqli_boolean_confirm_unconstructable_marks_heuristic() -> None:
+    """When the FALSE probe cannot be built, confirm keeps the finding as unverified instead of dropping it."""
+    from pentool.modules.scanner.base import BaseCheck
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    check = SQLiCheck()
+    finding = _unconstructable_boolean_finding()
+    fake_client, calls = _unconstructable_confirm_client()
+    result = await check.confirm(finding, fake_client)
+    assert result is True, (
+        f"confirm() returned {result!r} when the FALSE probe cannot be constructed; it must keep the finding"
+    )
+    assert 1 <= len(calls) <= 4, (
+        f"unconstructable boolean confirm() sent {len(calls)} requests (expected a bounded check, no storm)"
+    )
+    marker_text = " ".join(
+        [
+            finding.name or "",
+            finding.evidence or "",
+            finding.description or "",
+            *(getattr(finding, "tags", []) or []),
+        ]
+    ).lower()
+    assert finding.severity == "medium", (
+        f"the unconstructable boolean finding must be downgraded to medium: {finding.severity!r}"
+    )
+    assert "unverified boolean" in marker_text, (
+        f"the unconstructable boolean finding must be marked '(unverified boolean)': {marker_text!r}"
+    )
+
+    class StubCheck(BaseCheck):
+        name = "sql_boolean_stub"
+        description = "stub for unconstructable boolean confirm"
+        severity = "high"
+        passive = False
+        uses_scan_pipeline = True
+        uses_analyze_api = False
+        needs_verification = True
+
+        def __init__(self) -> None:
+            self.confirm_calls: list = []
+
+        async def scan(self, request, response, http_client, **kwargs):
+            return [_unconstructable_boolean_finding()]
+
+        async def confirm(self, confirmed_finding, http_client=None):
+            self.confirm_calls.append(confirmed_finding)
+            confirm_client, _calls = _unconstructable_confirm_client()
+            return await SQLiCheck().confirm(confirmed_finding, confirm_client)
+
+    stub = StubCheck()
+    engine_client, _engine_calls = _unconstructable_confirm_client()
+    engine = ScanEngine(db_path=":memory:", http_client=engine_client)
+    engine.register_check(stub)
+    try:
+        engine_findings = await engine.run_active_on_requests(
+            seed_requests=[_req("https://target/item?id=1")], check_names=["sql_boolean_stub"]
+        )
+    finally:
+        await engine.close()
+    assert stub.confirm_calls, "the engine never called confirm() for the boolean stub"
+    kept = [f for f in engine_findings if f.type == "sqli" and "Boolean" in f.name]
+    assert kept, (
+        f"the engine dropped the unconstructable boolean finding instead of keeping it: "
+        f"{[(f.name, f.severity) for f in engine_findings]!r}"
+    )
+
+
+async def test_graphql_probe_failure_isolation() -> None:
+    """A failing introspection/suggestion probe must not stop the GraphQL SQLi probe from running."""
+    import logging
+
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    req = _graphql_seed()
+    db_error = _graphql_db_error_body()
+
+    def make_client(fail_probe: str):
+        sent: list[str] = []
+
+        class Fake:
+            async def send(self, request):
+                body = request.body or ""
+                sent.append(body)
+                if fail_probe == "introspection" and "__schema" in body:
+                    raise RuntimeError("introspection transport error")
+                if fail_probe == "suggestion" and "passwrd" in body:
+                    raise RuntimeError("suggestion transport error")
+                if "__schema" in body or "passwrd" in body:
+                    return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+                if "'" in body or " OR " in body.upper() or "user(" in body:
+                    return ParsedResponse(200, "OK", {}, db_error)
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+            async def get(self, url, headers=None):
+                return ParsedResponse(200, "OK", {}, "hello")
+
+            async def post(self, url, body="", headers=None):
+                return ParsedResponse(200, "OK", {}, "hello")
+
+        return Fake(), sent
+
+    class _WarningCollector(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__(level=logging.WARNING)
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.levelno >= logging.WARNING and (
+                record.name.startswith("pentool.modules.scanner")
+                or record.name.startswith("pentool.services.scan_service")
+            ):
+                self.records.append(record)
+
+    for fail_probe in ("introspection", "suggestion"):
+        client, sent = make_client(fail_probe)
+        try:
+            findings = await GraphQLCheck().scan(req, None, client)
+        except Exception as exc:  # noqa: BLE001
+            raise AssertionError(
+                f"GraphQLCheck.scan propagated the {fail_probe} probe failure: {type(exc).__name__}: {exc}"
+            ) from exc
+        sql_findings = [f for f in findings if f.type == "graphql" and "SQL Injection" in f.name]
+        assert len(sql_findings) == 1 and sql_findings[0].severity == "high", (
+            f"the SQLi probe did not run after a {fail_probe} failure: "
+            f"{[(f.name, f.severity) for f in findings]!r}; sent={[b[:120] for b in sent]!r}"
+        )
+        assert any("'" in body or " OR " in body.upper() or "user(" in body for body in sent), (
+            f"the SQLi probe request was not sent after a {fail_probe} failure: {[b[:120] for b in sent]!r}"
+        )
+
+        engine_client, _engine_sent = make_client(fail_probe)
+        collector = _WarningCollector()
+        root_logger = logging.getLogger()
+        root_logger.addHandler(collector)
+        engine = ScanEngine(db_path=":memory:", http_client=engine_client)
+        engine.register_check(GraphQLCheck())
+        try:
+            engine_findings = await engine.run_active_on_requests(seed_requests=[req], check_names=["graphql"])
+        finally:
+            await engine.close()
+            root_logger.removeHandler(collector)
+        engine_sql = [
+            f for f in engine_findings if f.type == "graphql" and "SQL Injection" in f.name and f.severity == "high"
+        ]
+        assert engine_sql, (
+            f"the engine lost the GraphQL SQLi finding after a {fail_probe} failure: "
+            f"{[(f.name, f.severity) for f in engine_findings]!r}"
+        )
+        cascade = [
+            record
+            for record in collector.records
+            if "transport error" in record.getMessage().lower() or "graphql" in record.getMessage().lower()
+        ]
+        assert cascade == [], (
+            f"the isolated {fail_probe} failure produced an engine WARNING cascade: "
+            f"{[(r.levelname, r.getMessage()) for r in cascade]!r}"
+        )
+
+
+def test_graphql_check_metadata_class_attrs() -> None:
+    """GraphQLCheck restores its medium/CWE-285/T1190 metadata for the check registry."""
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+
+    check = GraphQLCheck()
+    assert check.severity == "medium", f"GraphQLCheck severity must be medium: {check.severity!r}"
+    assert check.cwe == "CWE-285", f"GraphQLCheck cwe must be CWE-285: {check.cwe!r}"
+    assert getattr(check, "mitre_attack", "") == "T1190", (
+        f"GraphQLCheck mitre_attack must be T1190: {getattr(check, 'mitre_attack', 'MISSING')!r}"
+    )
+    assert GraphQLCheck.severity == "medium"
+    assert GraphQLCheck.cwe == "CWE-285"
+    assert getattr(GraphQLCheck, "mitre_attack", "") == "T1190"
