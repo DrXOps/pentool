@@ -51,7 +51,7 @@ class ProxyService(BaseService):
             try:
                 self._on_storage_error(f"{context}: {msg}")
             except Exception:
-                pass
+                logger.debug("ProxyService: storage-error callback failed", exc_info=True)
 
     async def init_storage(self) -> None:
         try:
@@ -66,7 +66,7 @@ class ProxyService(BaseService):
                     await self.store_request(queued_req)
                 self._pre_storage_queue.clear()
         except Exception as exc:
-            logger.error("ProxyService: storage init failed: %s", exc)
+            logger.error("ProxyService: storage init failed: %s", exc, exc_info=True)
             self._report_storage_error("Failed to open project database", exc)
 
     async def store_request(self, req: InterceptedRequest) -> int | None:
@@ -178,7 +178,7 @@ class ProxyService(BaseService):
             )
             return rows
         except Exception as exc:
-            logger.warning("ProxyService: get_history failed: %s", exc)
+            logger.warning("ProxyService: get_history failed: %s", exc, exc_info=True)
             return []
 
     async def count_history(self, filters: FilterSpec | None = None) -> int:
@@ -189,7 +189,7 @@ class ProxyService(BaseService):
             effective = self._effective_filters(filters)
             return await self._storage.count(effective if not effective.is_empty else None)
         except Exception as exc:
-            logger.warning("ProxyService: count_history failed: %s", exc)
+            logger.warning("ProxyService: count_history failed: %s", exc, exc_info=True)
             return 0
 
     async def get_request_by_id(self, request_id: int) -> dict | None:
@@ -199,7 +199,7 @@ class ProxyService(BaseService):
         try:
             return await self._storage.get_request_by_id(request_id)
         except Exception as exc:
-            logger.warning("ProxyService: get_request_by_id(%d) failed: %s", request_id, exc)
+            logger.warning("ProxyService: get_request_by_id(%d) failed: %s", request_id, exc, exc_info=True)
             return None
 
     async def get_full_entry(self, row_id: int) -> dict | None:
@@ -209,7 +209,7 @@ class ProxyService(BaseService):
         try:
             return await self._storage.get_full_entry(row_id)
         except Exception as exc:
-            logger.warning("ProxyService: get_full_entry(%d) failed: %s", row_id, exc)
+            logger.warning("ProxyService: get_full_entry(%d) failed: %s", row_id, exc, exc_info=True)
             return None
 
     async def delete_request(self, row_id: int) -> None:
@@ -220,7 +220,7 @@ class ProxyService(BaseService):
             await self._storage.delete(row_id)
             logger.info("ProxyService: deleted request %d", row_id)
         except Exception as exc:
-            logger.warning("ProxyService: delete_request(%d) failed: %s", row_id, exc)
+            logger.warning("ProxyService: delete_request(%d) failed: %s", row_id, exc, exc_info=True)
 
     async def update_response(self, row_id: int, response: object) -> None:
         if not self._storage_ready:
@@ -230,7 +230,7 @@ class ProxyService(BaseService):
             await self._storage.update_response(row_id, response)
             logger.debug("ProxyService: updated response for %d", row_id)
         except Exception as exc:
-            logger.warning("ProxyService: update_response(%d) failed: %s", row_id, exc)
+            logger.warning("ProxyService: update_response(%d) failed: %s", row_id, exc, exc_info=True)
 
     async def update_request(self, row_id: int, req: object) -> None:
         """Persist edited request fields of a history row; best-effort, never raises."""
@@ -262,7 +262,7 @@ class ProxyService(BaseService):
         try:
             await self._storage.update_color(request_id, color)
         except Exception as exc:
-            logger.warning("ProxyService: update_color(%d) failed: %s", request_id, exc)
+            logger.warning("ProxyService: update_color(%d) failed: %s", request_id, exc, exc_info=True)
 
     async def update_tags(self, request_id: int, tags: str) -> None:
         """Set the tags for a request (comma-separated)."""
@@ -271,7 +271,7 @@ class ProxyService(BaseService):
         try:
             await self._storage.update_tags(request_id, tags)
         except Exception as exc:
-            logger.warning("ProxyService: update_tags(%d) failed: %s", request_id, exc)
+            logger.warning("ProxyService: update_tags(%d) failed: %s", request_id, exc, exc_info=True)
 
     async def update_comment(self, request_id: int, comment: str) -> None:
         """Set the comment for a request."""
@@ -280,7 +280,7 @@ class ProxyService(BaseService):
         try:
             await self._storage.update_comment(request_id, comment)
         except Exception as exc:
-            logger.warning("ProxyService: update_comment(%d) failed: %s", request_id, exc)
+            logger.warning("ProxyService: update_comment(%d) failed: %s", request_id, exc, exc_info=True)
 
     async def clear_history(self) -> None:
         if not self._storage_ready:
@@ -290,7 +290,7 @@ class ProxyService(BaseService):
             await self._storage.clear_all()
             logger.info("ProxyService: history cleared")
         except Exception as exc:
-            logger.warning("ProxyService: clear_history failed: %s", exc)
+            logger.warning("ProxyService: clear_history failed: %s", exc, exc_info=True)
 
     def is_storage_ready(self) -> bool:
         return self._storage_ready
@@ -306,7 +306,7 @@ class ProxyService(BaseService):
             await self._storage.close()
             self._storage_ready = False
         except Exception as exc:
-            logger.warning("ProxyService: close failed: %s", exc)
+            logger.warning("ProxyService: close failed: %s", exc, exc_info=True)
 
     async def export_all_requests(self, limit: int = 10000) -> list[dict]:
         """Export the full HTTP history for project save.

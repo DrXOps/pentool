@@ -114,7 +114,7 @@ class ScanService(BaseService):
         try:
             self._scanner.request_active_stop()
         except Exception:
-            pass
+            logger.debug("ScanService: request_active_stop failed", exc_info=True)
 
     async def run(self, config: ScanConfig) -> list[Finding]:
         self._stop_requested = False
@@ -382,6 +382,7 @@ class ScanService(BaseService):
                 self._auth_headers = headers
                 self._log(f"[dim]AUTH[/dim] auto-login established session for {base} ({len(headers)} header(s))")
         except Exception as exc:
+            logger.warning("ScanService: auto-login failed: %s", exc, exc_info=True)
             self._log(f"[yellow]AUTH[/yellow] auto-login failed: {exc}")
 
     # Action-URL substrings that signal a state-mutating/security-relevant
@@ -490,6 +491,7 @@ class ScanService(BaseService):
                         )
                     )
                 except Exception:
+                    logger.debug("ScanService: POST form skipped (bad form data)", exc_info=True)
                     continue
             if _form_reqs:
                 all_reqs = all_reqs + _form_reqs
@@ -561,7 +563,7 @@ class ScanService(BaseService):
                                 if extra_targets:
                                     self._log(f"[green]AI: crawled {len(extra_targets)} page(s) from {url}[/green]")
                             except Exception as exc:
-                                logger.debug("AI endpoint crawl error: %s", exc)
+                                logger.debug("AI endpoint crawl error: %s", exc, exc_info=True)
 
                         worker = AIWorker(
                             target_urls=all_scan_targets,
@@ -577,7 +579,7 @@ class ScanService(BaseService):
                         ai_task = asyncio.create_task(worker.run())
                         logger.info("AIWORKER: task created")
                     except Exception as exc:
-                        logger.warning("AIWorker init failed: %s", exc)
+                        logger.warning("AIWorker init failed: %s", exc, exc_info=True)
                         self._log(f"[red]AIWorker init error: {exc}[/red]")
                 else:
                     logger.info("AIWORKER: skipped — backend not available")
@@ -605,7 +607,7 @@ class ScanService(BaseService):
                     ai_task.cancel()
                     logger.warning("AIWORKER: timed out after 5s, cancelled")
                 except Exception as exc:
-                    logger.warning("AIWORKER: result error: %s", exc)
+                    logger.warning("AIWORKER: result error: %s", exc, exc_info=True)
                 if ai_discovered_urls:
                     self._log(f"[green]AI: added {len(ai_discovered_urls)} discovered URL(s) to scan results[/green]")
             for f in active_findings:
@@ -700,6 +702,7 @@ class ScanService(BaseService):
                         if getattr(js_result, "auth_headers", None):
                             self._auth_headers = dict(js_result.auth_headers)
                 except Exception as exc:
+                    logger.warning("ScanService: hybrid JS crawl failed: %s", exc, exc_info=True)
                     self._log(f"[dim]JS crawl warn:[/dim] {exc}")
 
             base_host = urlparse(base_url).netloc
@@ -771,7 +774,7 @@ class ScanService(BaseService):
             await self._record_sitemap_urls(config, list(all_scan_targets))
 
         except Exception as exc:
-            logger.warning("ScanService._crawl_target error for %s: %s", base_url, exc)
+            logger.warning("ScanService._crawl_target error for %s: %s", base_url, exc, exc_info=True)
             self._log(f"[yellow]CRAWL warn:[/yellow] {exc}")
             if base_url not in all_scan_targets:
                 all_scan_targets.append(base_url)
