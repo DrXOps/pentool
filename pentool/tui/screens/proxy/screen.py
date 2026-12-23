@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
-from urllib.parse import urlparse
 
 from textual import on
 from textual.app import ComposeResult
@@ -21,11 +19,10 @@ from pentool.services.proxy_service import ProxyService
 from pentool.tui.header import HeaderAction, HeaderSpec, HeaderTab
 from pentool.tui.hotkeys.defaults import PROXY_BINDINGS
 from pentool.tui.markup import esc
-from pentool.tui.messages import SendToIntruder, SendToRepeater, SyncScopeToTarget
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.request_context_menu import RequestContextMenuMixin
 from pentool.tui.screens.module_screen import ModuleScreen
-from pentool.tui.screens.proxy import history_pipeline
+from pentool.tui.screens.proxy import history_actions, history_pipeline
 from pentool.tui.screens.proxy.history_tab import HistoryTab
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.context_menu import ContextMenu
@@ -78,27 +75,8 @@ class _LazyTabBody(Vertical):
 
 
 def _raw_request_from_entry(entry: dict) -> str:
-    """Rebuild a request line + headers + body from a stored history row.
-
-    Used when the detail panel is empty: the row is selected, the data is in the database,
-    and refusing to copy it because a widget has no text was the whole bug.
-    """
-    from urllib.parse import urlparse
-
-    method = str(entry.get("method") or "GET").upper()
-    parsed = urlparse(str(entry.get("url") or ""))
-    path = parsed.path or "/"
-    if parsed.query:
-        path = f"{path}?{parsed.query}"
-    headers = entry.get("request_headers") or {}
-    if not isinstance(headers, dict):
-        headers = {}
-    lines = [f"{method} {path} HTTP/1.1"]
-    if parsed.netloc and not any(name.lower() == "host" for name in headers):
-        lines.append(f"Host: {parsed.netloc}")
-    lines.extend(f"{name}: {value}" for name, value in headers.items())
-    body = entry.get("request_body") or ""
-    return "\r\n".join(lines) + "\r\n\r\n" + str(body)
+    """Rebuild a request line + headers + body from a stored history row."""
+    return history_actions.raw_request_from_entry(entry)
 
 
 class ProxyScreen(
@@ -999,220 +977,80 @@ class ProxyScreen(
         self._switch_proxy_tab("tab-ws-history")
 
     def _show_context_menu_at_cursor(self) -> None:
-        try:
-            table = self.query_one("#request-list", DataTable)
-            r = table.region
-            x = r.x + 2
-            y = r.y + 1 + table.cursor_row
-        except NoMatches as exc:
-            # The menu opens in the corner instead of at the row — noticeable, but
-            # without the log entry the cause cannot be reconstructed.
-            logger.debug("proxy: context menu position unknown, using default: %s", exc)
-            x, y = 10, 5
-        self._open_context_menu(x, y)
+        history_actions.show_context_menu_at_cursor(self)
 
     def action_send_to_repeater(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_send_to("repeater"))
+        history_actions.action_send_to_repeater(self)
 
     def action_copy_url(self) -> None:
         """Copy selected request URL to clipboard."""
-        self._copy_selected_url()
+        history_actions.action_copy_url(self)
 
     def action_open_in_browser(self) -> None:
         """Open selected URL in Lightpanda viewer."""
-        logger.info("action_open_in_browser: req_id=%s", self._selected_req_id)
-        try:
-            self._open_in_lightpanda()
-        except Exception as exc:
-            logger.error("action_open_in_browser crashed: %s", exc, exc_info=True)
+        history_actions.action_open_in_browser(self)
 
     def action_context_menu(self) -> None:
         """Show context menu for selected row."""
-        self._show_context_menu_at_cursor()
+        history_actions.action_context_menu(self)
 
     def action_send_to_scanner(self) -> None:
         """Send selected request to Scanner."""
-        host = self._get_selected_host_sync()
-        if host:
-            from pentool.tui.messages import SendHostToScanner
-
-            self.app.post_message(SendHostToScanner(host))
+        history_actions.action_send_to_scanner(self)
 
     def action_hide_detail(self) -> None:
         """Hide/close the request inspector detail panel."""
-        self.action_toggle_inspector()
+        history_actions.action_hide_detail(self)
 
     def _send_to_intruder(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_send_to("intruder"))
+        history_actions.send_to_intruder(self)
 
     async def _do_send_to(self, target: str) -> None:
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready() or self._selected_req_id is None:
-            return
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return
-        from pentool.utils.parser import ParsedRequest, build_http_request
-
-        parsed = ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=entry.get("request_headers") or {},
-            body=entry.get("request_body", "") or "",
-        )
-        raw = build_http_request(parsed)
-        self._auto_add_host_to_target(parsed.url)
-        if target == "repeater":
-            self.app.post_message(SendToRepeater(raw))
-        elif target == "intruder":
-            self.app.post_message(SendToIntruder(raw))
+        await history_actions.do_send_to(self, target)
 
     def _auto_add_host_to_target(self, url: str) -> None:
         """Automatically add the host from a URL to the Target sitemap."""
-        try:
-            from pentool.utils.parser import ParsedRequest
-
-            parsed = ParsedRequest(method="GET", url=url, headers={}, body="")
-            from pentool.tui.messages import SendToTarget
-
-            self.app.post_message(SendToTarget(parsed))  # type: ignore[attr-defined]
-        except Exception as exc:
-            # The host never reached the sitemap — the user does not expect it and
-            # will not see it either; the log entry explains why Target is empty.
-            logger.debug("proxy: host not auto-added to Target: %s", exc)
+        history_actions.auto_add_host_to_target(self, url)
 
     def _open_in_lightpanda(self) -> None:
         """Open selected URL in Lightpanda viewer modal."""
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_lightpanda())
+        history_actions.open_in_lightpanda(self)
 
     async def _do_lightpanda(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None or not parsed.url:
-            return
-        from pentool.tui.dialogs.lightpanda_viewer import LightpandaViewer
-
-        self.app.push_screen(LightpandaViewer(parsed.url))
+        await history_actions.do_lightpanda(self)
 
     def _copy_selected_url(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_copy_url())
+        history_actions.copy_selected_url(self)
 
     async def _do_copy_url(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import copy_to_clipboard
-
-        ok = copy_to_clipboard(parsed.url)
-        if ok:
-            self.notify_user("URL copied", timeout=2)
-        else:
-            self.notify_user("Could not copy to clipboard", severity="warning", timeout=3)
+        await history_actions.do_copy_url(self)
 
     async def _get_selected_parsed(self):
-        if self._selected_req_id is None or self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return None
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return None
-        from pentool.utils.parser import ParsedRequest
-
-        return ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=entry.get("request_headers") or {},
-            body=entry.get("request_body", "") or "",
-        )
+        return await history_actions.get_selected_parsed(self)
 
     def _copy_as(self, action: str) -> None:
-        self.run_worker(self._do_copy_as(action))
+        history_actions.copy_as(self, action)
 
     async def _do_copy_as(self, action: str) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import (
-            copy_as_curl,
-            copy_as_fetch,
-            copy_as_ffuf,
-            copy_as_jwt_tool,
-            copy_as_nmap,
-            copy_as_sqlmap,
-            copy_to_clipboard,
-        )
-
-        if action == "copy_curl":
-            text, label = copy_as_curl(parsed), "curl"
-        elif action == "copy_fetch":
-            text, label = copy_as_fetch(parsed), "fetch()"
-        elif action == "copy_ffuf":
-            text, label = copy_as_ffuf(parsed), "ffuf"
-        elif action == "copy_sqlmap":
-            text, label = copy_as_sqlmap(parsed), "sqlmap"
-        elif action == "copy_nmap":
-            text, label = copy_as_nmap(parsed), "nmap"
-        elif action == "copy_jwt":
-            text, label = copy_as_jwt_tool(parsed), "jwt_tool"
-        else:
-            return
-        ok = copy_to_clipboard(text)
-        if ok:
-            self.notify_user(f"Copied as {label}", timeout=2)
-        else:
-            self.notify_user(f"Clipboard unavailable. {label}:\n{text[:80]}", severity="warning", timeout=5)
+        await history_actions.do_copy_as(self, action)
 
     def _open_in_browser(self) -> None:
-        self.run_worker(self._do_open_in_browser())
+        history_actions.open_in_browser(self)
 
     async def _do_open_in_browser(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import open_in_browser
-
-        url = parsed.url
-        if url:
-            open_in_browser(url)
-            self.notify_user(f"Opening: {url[:60]}", timeout=2)
+        await history_actions.do_open_in_browser(self)
 
     def _save_request_txt(self) -> None:
-        self.run_worker(self._do_save_request_txt())
+        history_actions.save_request_txt(self)
 
     async def _do_save_request_txt(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            self.notify_user("No request selected", severity="warning", timeout=3)
-            return
-        from pentool.utils.copy_as import save_request_txt
-
-        path = os.path.expanduser("~/request.txt")
-        try:
-            save_request_txt(parsed, path)
-            self.notify_user(f"Saved to {path}", timeout=3)
-        except Exception as exc:
-            # The notification shows the reason to the user, but the journal never
-            # had it — and the journal is what people read to find "where did it save".
-            logger.warning("proxy: request not saved to file", exc_info=True)
-            self.notify_user(f"Save failed: {exc}", severity="error", timeout=4)
+        await history_actions.do_save_request_txt(self)
 
     def _delete_selected_request(self) -> None:
-        self.run_worker(self._do_delete_selected())
+        history_actions.delete_selected_request(self)
 
     async def _do_delete_selected(self) -> None:
-        if self._selected_req_id is None or self._proxy_service is None:
-            return
-        try:
-            await self._proxy_service.delete_request(self._selected_req_id)
-            self._selected_req_id = None
-            await self._reload_table(self._http.filters)
-        except Exception as exc:
-            logger.error("Delete failed: %s", exc)
+        await history_actions.do_delete_selected(self)
 
     #: Detail panes per history kind (see `history_pipeline.py`).
     _DETAIL_PANES: dict[str, tuple[str, str, str | None]] = history_pipeline.DETAIL_PANES
@@ -1452,382 +1290,72 @@ class ProxyScreen(
         self._sync_intercept_button()
 
     # IDs of containers belonging to text panels (Request/Response)
-    _TEXT_PANEL_IDS = frozenset(
-        {
-            "req-panel",
-            "resp-panel",
-            "ws-req-panel",
-            "ws-resp-panel",
-            "req-editor",
-            "resp-viewer",
-            "ws-req-editor",
-            "ws-resp-viewer",
-            "intercept-editor",
-            "intercept-sent-req",
-            "intercept-resp-viewer",
-            "intercept-req-area",
-            "intercept-sent-panel",
-            "intercept-resp-panel",
-            # internal HttpView widgets
-            "http-headers",
-            "http-body",
-        }
-    )
+    _TEXT_PANEL_IDS = history_actions.TEXT_PANEL_IDS
 
     def _is_in_text_panel(self, widget) -> bool:
         """Check whether the widget or one of its ancestors is a text panel."""
-        try:
-            from pentool.tui.widgets.request_editor import HttpView
-
-            node = widget
-            while node is not None and node is not self:
-                nid = getattr(node, "id", None) or ""
-                if nid in self._TEXT_PANEL_IDS:
-                    return True
-                # HttpView — always a text panel
-                if isinstance(node, HttpView):
-                    return True
-                node = getattr(node, "parent", None)
-        except Exception as exc:
-            # False means "not a text editor" — so the hotkey goes to the widget
-            # instead of typing a character.
-            logger.debug("proxy: _is_in_text_panel failed: %s", exc)
-        return False
+        return history_actions.is_in_text_panel(self, widget)
 
     def on_proxy_data_table_context_menu_request(self, event: ProxyDataTable.ContextMenuRequest) -> None:
         """Context menu for the HTTP History row under the pointer (Ctrl+click / right-click)."""
-        try:
-            table = self.query_one("#request-list", DataTable)
-            cursor_row = table.cursor_row
-            if 0 <= cursor_row < len(self._http.rows):
-                self._selected_req_id = self._http.rows[cursor_row].get("id")
-        except NoMatches as exc:
-            # The menu opens, but its actions will be applied to the wrong row —
-            # not the one the user clicked: the table is not in the tree (the
-            # history tab is not mounted).
-            logger.debug("proxy: cursor row not resolved for context menu: %s", exc)
-        self._open_context_menu(event.screen_x, event.screen_y)
+        history_actions.on_proxy_data_table_context_menu_request(self, event)
 
     def on__base_http_widget_context_menu_request(self, event) -> None:
         """Ctrl+click / right-click on any _BaseHttpWidget → context menu."""
-        self.cm_open_text_menu(event.screen_x, event.screen_y)
+        history_actions.on_base_http_widget_context_menu_request(self, event)
 
     def on_mouse_down(self, event) -> None:
-        # Right-click (button=3) or Ctrl+left — context menu
-        if not ((event.button == 3) or (event.button == 1 and event.ctrl)):
-            return
-
-        widget = event.widget
-
-        if self._is_in_text_panel(widget):
-            # Click in Request / Response area → text menu
-            self.cm_open_text_menu(event.screen_x, event.screen_y)
-            event.stop()
-            return
-
-        # Click in DataTable (#request-list) — handled via
-        # on_proxy_data_table_context_menu_request, so here
-        # we only open the menu if the event did NOT come from the table
-        try:
-            table = self.query_one("#request-list", DataTable)
-            node = widget
-            while node is not None:
-                if node is table:
-                    # This event is from DataTable — ignore it (ContextMenuRequest handles it)
-                    return
-                node = getattr(node, "parent", None)
-        except NoMatches as exc:
-            # Could not tell whose click this was — the menu opens as a table menu
-            # even over a text panel. `NoMatches` — the table is not in the tree.
-            logger.debug("proxy: click source not resolved: %s", exc)
-        # Click outside text panel and DataTable — open the table context menu
-        self._open_context_menu(event.screen_x, event.screen_y)
-        event.stop()
+        history_actions.on_mouse_down(self, event)
 
     def on_click(self, event) -> None:
-        # Double-click — load details into Request/Response panels
-        if event.chain == 2:
-            try:
-                table = self.query_one("#request-list", DataTable)
-                self._select_row(table.cursor_row)
-            except NoMatches as exc:
-                # Double-clicking a row opened nothing: the user will try again and
-                # it will look like a hang. The cause — the table is not in the tree,
-                # i.e. the History tab is not mounted.
-                logger.debug("proxy: double-click did not open row details: %s", exc)
+        history_actions.on_click(self, event)
 
     def _open_context_menu(self, x: int, y: int) -> None:
         """Context menu for a row in the HTTP History table."""
-        selected_host = self._get_selected_host_sync()
-        proxy = self._get_proxy()
-        in_scope = proxy.is_in_scope(selected_host) if (proxy and selected_host) else False
-        scope_is_empty = not bool(proxy.scope) if proxy else True
-
-        items = [
-            ("send_repeater", "Send to Repeater"),
-            ("send_intruder", "Send to Intruder"),
-            ("send_scanner", "Send to Scanner"),
-            ("-", ""),
-            ("mark_req", "Mark color"),
-            ("edit_comment", "View/Edit Comment"),
-            ("-", ""),
-        ]
-        if selected_host and not in_scope:
-            items.append(("add_scope", f"Add {selected_host} to Scope"))
-        elif selected_host and in_scope and not scope_is_empty:
-            items.append(("remove_scope", f"Remove {selected_host} from Scope"))
-        else:
-            items.append(("add_scope", "Add to Scope"))
-        items += [
-            ("-", ""),
-            ("delete_req", "Delete"),
-        ]
-
-        self.app.show_context_menu(items, x, y, callback=self._on_ctx_action)
+        history_actions.open_context_menu(self, x, y)
 
     # ── RequestContextMenuMixin impl ──────────────────────────────────────────
 
     def _cm_get_raw_request(self) -> str:
-        """Raw HTTP of the selected request, whichever history tab is in front.
-
-        Two sources, in order: the drawn panel (what the user sees) and the selected
-        entry's stored fields. The panel lookup used to go straight to `#http-body`, a
-        textarea id from before the cards refactor — it raised `NoMatches` for every row,
-        so "Copy as …" and "Send to …" answered **"No request"** on a perfectly good
-        selection. The panel's own `get_text()` is the supported way in.
-        """
-        for panel_id in ("#req-editor", "#ws-req-editor"):
-            try:
-                view = self.query_one(panel_id, HttpView)
-            except NoMatches as exc:
-                # That history tab was never opened in this run — the other one may be it.
-                logger.debug("proxy: detail panel %s not mounted: %s", panel_id, exc)
-                continue
-            if not view.content_mounted:
-                continue
-            text = view.get_text()
-            if text.strip():
-                return text
-        if self._rendered_entry:
-            return _raw_request_from_entry(self._rendered_entry)
-        return ""
+        """Raw HTTP of the selected request, whichever history tab is in front."""
+        return history_actions.cm_get_raw_request(self)
 
     def _get_selected_host_sync(self) -> str:
         """Synchronously get the host of the selected request from the cache."""
-        # First search by cursor_row (more up-to-date than _selected_req_id)
-        try:
-            table = self.query_one("#request-list", DataTable)
-            row_idx = table.cursor_row
-            if 0 <= row_idx < len(self._http.rows):
-                host = str(self._http.rows[row_idx].get("host", ""))
-                if host:
-                    return host
-        except Exception as exc:
-            # There is a fallback by _selected_req_id below — silence here would
-            # hide that the primary path stopped working.
-            logger.debug("proxy: host by cursor row unavailable: %s", exc)
-        # Fallback — look up by _selected_req_id
-        if self._selected_req_id is None or not self._http.rows:
-            return ""
-        for row in self._http.rows:
-            if row.get("id") == self._selected_req_id:
-                return str(row.get("host", ""))
-        return ""
+        return history_actions.get_selected_host_sync(self)
 
     def _on_ctx_action(self, action: str) -> None:
-        if action == "send_repeater":
-            self.action_send_to_repeater()
-        elif action == "send_intruder":
-            self._send_to_intruder()
-        elif action == "send_decoder":
-            self.app.action_switch_module("decoder")  # type: ignore[attr-defined]
-        elif action == "send_scanner":
-            host = self._get_selected_host_sync()
-            if host:
-                from pentool.tui.messages import SendHostToScanner
-
-                self.app.post_message(SendHostToScanner(host))
-        elif action == "mark_req":
-            self._mark_dialog()
-        elif action == "edit_comment":
-            self._comment_dialog()
-        elif action == "add_scope":
-            self._scope_action_for_selected(add=True)
-        elif action == "remove_scope":
-            self._scope_action_for_selected(add=False)
-        elif action in ("copy_curl", "copy_ffuf", "copy_sqlmap", "copy_nmap", "copy_jwt"):
-            self._copy_as(action)
-        elif action == "save_req_txt":
-            self._save_request_txt()
-        elif action == "delete_req":
-            self._delete_selected_request()
+        history_actions.on_ctx_action(self, action)
 
     def _scope_action_for_selected(self, add: bool) -> None:
         """Add or remove the selected request's host from scope."""
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_scope_action(add))
+        history_actions.scope_action_for_selected(self, add)
 
     async def _do_scope_action(self, add: bool) -> None:
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready() or self._selected_req_id is None:
-            return
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return
-        url = entry.get("url", "")
-        try:
-            host = urlparse(url).netloc or urlparse(url).path.split("/")[0]
-        except Exception:
-            host = url
-        if not host:
-            return
-        proxy = self._get_proxy()
-        if proxy is None:
-            return
-        scope = list(proxy.scope)
-        if add:
-            if host not in scope:
-                scope.append(host)
-                proxy.set_scope(scope)
-                self.notify_user(f"★ {host} added to scope", severity="information", timeout=2)
-                self._sync_target_host_scope(host, True)
-            else:
-                self.notify_user(f"{host} is already in scope", timeout=2)
-        else:
-            if host in scope:
-                scope.remove(host)
-                proxy.set_scope(scope)
-                self.notify_user(f"{host} removed from scope", severity="information", timeout=2)
-                self._sync_target_host_scope(host, False)
-            else:
-                self.notify_user(f"{host} is not in scope", timeout=2)
-        # Persist per-project (DB) so it survives a project switch, plus
-        # mirror into the global Config as the last-used fallback — same
-        # two writes as action_open_scope._apply.
-        await self._save_scope_setting(list(proxy.scope))
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            cfg.scope = list(proxy.scope)
-            cfg.save()
-        except Exception as e:
-            logger.warning("_do_scope_action: failed to save scope to config: %s", e)
-        # Update ★ Scope button state in FilterBar
-        try:
-            from pentool.tui.widgets.proxy_filter_bar import ProxyFilterBar
-            from pentool.tui.widgets.toolbar_button import ToolbarButton
-
-            st = self.query_one("#filter-bar", ProxyFilterBar).query_one("#fb-scope", ToolbarButton)
-            if scope:
-                st.remove_class("disabled")
-            else:
-                st.add_class("disabled")
-        except Exception as exc:
-            # The Scope button will diverge from the real host list: the host was
-            # just added, yet the button still reads "unavailable".
-            logger.debug("proxy: scope button not synced after action: %s", exc)
+        await history_actions.do_scope_action(self, add)
 
     def _sync_target_host_scope(self, host: str, in_scope: bool) -> None:
-        self.app.post_message(SyncScopeToTarget(host, in_scope))  # type: ignore[attr-defined]
+        history_actions.sync_target_host_scope(self, host, in_scope)
 
     # ── Colors available for marking requests ─────────────────────────────────
 
-    _COLOR_OPTIONS: list[tuple[str, str]] = [
-        ("🔴 Red", "red"),
-        ("🟠 Orange", "orange"),
-        ("🟡 Yellow", "yellow"),
-        ("🟢 Green", "green"),
-        ("🔵 Blue", "blue"),
-        ("🟣 Purple", "purple"),
-        ("⬜ Clear", ""),
-    ]
+    _COLOR_OPTIONS: list[tuple[str, str]] = history_actions.COLOR_OPTIONS
 
     def _mark_dialog(self) -> None:
-        """Show color picker for the selected request.
-
-        Variant A: color IS the tag — picking a color writes both `color`
-        and `tags` (tag name == color name) in one action, so the mark can
-        be filtered on (ColorFilterDots in FilterBar) and shown as a dot.
-        """
-        req_id = self._selected_req_id
-        if not req_id:
-            return
-        from pentool.tui.dialogs.color_pick import ColorPickScreen
-
-        def _on_color(color: str | None) -> None:
-            if color is not None:
-                self.run_worker(self._mark_request(req_id, color))
-
-        self.app.push_screen(ColorPickScreen(), _on_color)
+        """Show color picker for the selected request."""
+        history_actions.mark_dialog(self)
 
     async def _mark_request(self, request_id: int, color: str) -> None:
-        """Set color mark for request — color is written to BOTH `color`
-        and `tags` columns so it doubles as a filterable tag (variant A).
-        """
-        try:
-            if self._proxy_service:
-                await self._proxy_service.update_color(request_id, color)
-                # Color IS the tag: replace any previous color-tag with the
-                # new one, keeping the color name as the sole tag value.
-                await self._proxy_service.update_tags(request_id, color)
-                label = next((name for name, value in self._COLOR_OPTIONS if value == color), color)
-                msg = f"Marked: {label}" if color else "Mark cleared"
-                self.notify(msg, timeout=2)
-                # Update cache
-                for row in self._http.rows:
-                    if row.get("id") == request_id:
-                        row["color"] = color
-                        row["tags"] = color
-                        break
-                # Visual update: rebuild table to show color dot in Host column
-                await self._reload_table(self._http.filters)
-        except Exception as exc:
-            logger.error("Failed to mark request: %s", exc)
+        """Set color mark for request — color is written to BOTH `color` and `tags` columns."""
+        await history_actions.mark_request(self, request_id, color)
 
     def _comment_dialog(self, initial_comment: str | None = None) -> None:
-        """Show comment edit modal (on-demand, context-menu or click).
-
-        Picks the correct req_id depending on the active tab:
-        - HTTP History tab → self._selected_req_id
-        - WS History tab   → self._selected_ws_req_id
-        """
-        from textual.widgets import TabbedContent
-
-        tabs = self.query_one(TabbedContent)
-        req_id = self._selected_ws_req_id if tabs.active == "tab-ws-history" else self._selected_req_id
-        if not req_id:
-            return
-        from pentool.tui.dialogs.comment_dialog import CommentDialog
-
-        initial_comment = initial_comment if initial_comment is not None else self._current_comment
-
-        def _on_comment(comment: str | None) -> None:
-            if comment is not None:
-                self.run_worker(self._save_comment(req_id, comment))
-
-        self.app.push_screen(CommentDialog(initial_comment), _on_comment)
+        """Show comment edit modal (on-demand, context-menu or click)."""
+        history_actions.comment_dialog(self, initial_comment)
 
     async def _save_comment(self, request_id: int, comment: str) -> None:
         """Save comment to database."""
-        try:
-            if self._proxy_service:
-                await self._proxy_service.update_comment(request_id, comment)
-            logger.info("PROXY: Comment saved for request %d", request_id)
-            if request_id == self._selected_req_id:
-                self._current_comment = comment
-            # Keep cache in sync so the list-row indicator (💬) updates
-            # immediately, same as _mark_request does for color/tags.
-            for row in self._http.rows:
-                if row.get("id") == request_id:
-                    row["comment"] = comment
-                    break
-            # Visual update: rebuild table so the 💬 marker in Host shows up
-            # right away instead of only after the next reload/restart.
-            await self._reload_table(self._http.filters)
-            self.notify_user("Comment saved" if comment else "Comment cleared", timeout=2)
-        except Exception:
-            logger.error("proxy: comment not saved", exc_info=True)
+        await history_actions.save_comment(self, request_id, comment)
 
     def on_context_menu_item_selected(self, event: ContextMenu.ItemSelected) -> None:
-        self._on_ctx_action(event.action)
+        history_actions.on_context_menu_item_selected(self, event)
