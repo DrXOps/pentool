@@ -518,32 +518,50 @@ async def test_primary_control_cycles_start_pause_resume_pause() -> None:
         tab = screen._active_tab
         assert tab is not None
         await _set_template(screen, pilot, tab_id, TEMPLATE)
-        await _generate_numeric(app, pilot, screen, tab_id, 20)
-        _install_client(screen, _FakeClient(delay=0.35))
+        # A long attack (60 payloads at 0.5 s, 5 FREE threads = 6 s) keeps the attack alive
+        # across the three clicks even when the test runner is under heavy load.
+        await _generate_numeric(app, pilot, screen, tab_id, 60)
+        _install_client(screen, _FakeClient(delay=0.5))
         table = _table(screen, tab_id)
         start_btn = screen.query_one(f"#btn-tab-start-{tab_id}", ToolbarButton)
 
         await pilot.click(start_btn)
         await _settle(pilot, 300, until=lambda: tab.running and table.row_count >= 1)
+        assert tab.running is True and table.row_count >= 1, "the attack did not start"
         attack_obj = tab.attack
         assert attack_obj is not None, "the running attack is not registered on the tab"
         assert len(screen._live_attacks) == 1, "starting created more than one live attack"
 
         await pilot.click(start_btn)
-        await _settle(pilot, 80, until=lambda: tab.paused is True)
+        await _settle(
+            pilot,
+            200,
+            until=lambda: tab.paused is True and start_btn.label == "▶▶ Resume",
+        )
         assert tab.paused is True, "first click did not pause the running attack"
+        assert start_btn.label == "▶▶ Resume", f"paused label: {start_btn.label!r}"
         assert tab.attack is attack_obj, "pausing replaced the attack object"
         assert len(screen._live_attacks) == 1, "pausing started a second attack"
 
         await pilot.click(start_btn)
-        await _settle(pilot, 80, until=lambda: tab.paused is False)
+        await _settle(
+            pilot,
+            200,
+            until=lambda: tab.paused is False and start_btn.label == "▮▮ Pause",
+        )
         assert tab.paused is False, "second click did not resume the paused attack"
+        assert start_btn.label == "▮▮ Pause", f"resumed label: {start_btn.label!r}"
         assert tab.attack is attack_obj, "resuming replaced the attack object"
         assert len(screen._live_attacks) == 1, "resuming started a second attack"
 
         await pilot.click(start_btn)
-        await _settle(pilot, 80, until=lambda: tab.paused is True)
+        await _settle(
+            pilot,
+            200,
+            until=lambda: tab.paused is True and start_btn.label == "▶▶ Resume",
+        )
         assert tab.paused is True, "third click did not pause the resumed attack"
+        assert start_btn.label == "▶▶ Resume", f"paused label: {start_btn.label!r}"
         assert tab.attack is attack_obj, "the third click replaced the attack object"
         assert len(screen._live_attacks) == 1, "the third click started a second attack"
         assert app._exception is None
