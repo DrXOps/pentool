@@ -1463,6 +1463,104 @@ def _has_visible_header_action(app, action: str) -> bool:
     )
 
 
+async def test_intercept_editor_resets_when_body_unmounts(monkeypatch, tmp_path) -> None:
+    """D2: switching away and back with a waiting request repaints the editor and resets sync."""
+    reset_event_bus()
+    app = PentoolApp()
+    req = _new_request("d2-remount", "POST", "http://target.test/login", body="user=alice")
+    server = ProxyServer()
+    server._add_request(req)
+
+    async with app.run_test(size=(150, 42)) as pilot:
+        await pilot.pause()
+        screen, service, forwarded, _dropped = await _setup_intercept(app, pilot, monkeypatch, tmp_path, server)
+        await _capture_active(app, pilot, screen, req)
+        history = await _wait_history(service, pilot, lambda rows: len(rows) >= 1)
+        assert len(history) == 1, f"captured request not stored: {history}"
+        capture_id = history[0]["id"]
+
+        await _settle(pilot, 200, until=lambda: "POST /login HTTP/1.1" in (_intercept_editor_text(app) or ""))
+        text = _intercept_editor_text(app) or ""
+        assert "POST /login HTTP/1.1" in text, f"the intercept editor was not painted before switching: {text!r}"
+        assert PLACEHOLDER_TEXT not in text, "the intercept editor shows the placeholder before switching"
+        assert screen._intercept_editor_synced is True, "the intercept editor is not synced before switching"
+
+        subtabs = app.query_one("#proxy-subtabs")
+        await pilot.click("#hdr-tab-2")
+        await _settle(pilot, 200, until=lambda: subtabs.active == "tab-http-history")
+        assert subtabs.active == "tab-http-history", "the HTTP History chip did not activate"
+        await _settle(pilot, 30)
+
+        await pilot.click("#hdr-tab-3")
+        await _settle(
+            pilot, 200, until=lambda: subtabs.active == "tab-ws-history" and not app.query("#intercept-panel")
+        )
+        assert subtabs.active == "tab-ws-history", "the WS History chip did not activate"
+        assert not app.query("#intercept-panel"), "the Intercept body was not unmounted after WS History"
+
+        await pilot.click("#hdr-tab-1")
+        await _settle(
+            pilot,
+            200,
+            until=lambda: subtabs.active == "tab-intercept" and _intercept_editor_text(app) is not None,
+        )
+        assert subtabs.active == "tab-intercept", "the Intercept chip did not activate"
+        await _settle(
+            pilot,
+            300,
+            until=lambda: "POST /login HTTP/1.1" in (_intercept_editor_text(app) or ""),
+        )
+        text = _intercept_editor_text(app) or ""
+        assert "POST /login HTTP/1.1" in text, (
+            f"the remounted Intercept editor shows the placeholder instead of the waiting request: {text!r}"
+        )
+        assert "Host:" in text, f"the remounted editor lost the headers: {text!r}"
+        assert "user=alice" in text, f"the remounted editor lost the body: {text!r}"
+        assert PLACEHOLDER_TEXT not in text, "the remounted editor shows the placeholder"
+        assert screen._intercept_editor_synced is True, "the sync flag is inconsistent after the remount"
+
+        update_calls: list[tuple] = []
+        original_update = getattr(service, "update_request", None)
+        if original_update is not None:
+
+            async def spy_update(*args, **kwargs):
+                update_calls.append((args, kwargs))
+                return await original_update(*args, **kwargs)
+
+            monkeypatch.setattr(service, "update_request", spy_update)
+
+        await pilot.click(_header_button(app, "forward"))
+        await _settle(pilot, 120, until=lambda: bool(forwarded))
+        assert forwarded, "Forward did not reach the proxy"
+        forwarded_id, forwarded_modified = forwarded[0]
+        assert forwarded_id == req.id
+        assert forwarded_modified is None, (
+            f"Forward without typing after the remount sent the placeholder as an edit: {forwarded_modified!r}"
+        )
+        assert req.was_modified is False, "an unedited Forward after the remount must not mark the request modified"
+        sent_text = _sent_request_text(app)
+        assert "POST /login HTTP/1.1" in sent_text, f"the Sent Request panel does not show the original: {sent_text!r}"
+        assert PLACEHOLDER_TEXT not in sent_text, "the Sent Request panel shows the placeholder"
+
+        req.set_response(ParsedResponse(status=200, headers={"Content-Type": "text/plain"}, body="ok"))
+        req.set_state("forwarded")
+        done = _emit_from_proxy_thread(
+            ProxyRequestCompleted(source="proxy", request_id=req.id, status_code=200, request=req)
+        )
+        await _settle(pilot, 200, until=lambda: not done.is_alive())
+        done.join(timeout=2)
+        history = await _wait_history(service, pilot, lambda rows: bool(rows) and rows[0].get("status_code") == 200)
+        assert len(history) == 1, f"expected one completed row, got {history}"
+        assert history[0]["id"] == capture_id
+        entry = await service.get_full_entry(capture_id)
+        assert entry is not None
+        assert "user=alice" in (entry.get("request_body") or ""), "the original request body must be kept"
+        assert entry.get("edited") == 0, "an unedited Forward must not mark the row edited"
+        assert update_calls == [], f"update_request was called for an unedited remount Forward: {update_calls}"
+        assert app._exception is None
+        await service.close()
+
+
 async def test_intercept_request_painted_when_body_mounts_late(monkeypatch, tmp_path) -> None:
     """D2: a request captured before the Intercept body mounts appears once it mounts."""
     reset_event_bus()
