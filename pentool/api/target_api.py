@@ -23,9 +23,7 @@ class TargetAPI(ExportableAPI):
     def __init__(self, db_path: str = "") -> None:
         self._db_path = db_path
         self._sitemap = SiteMap(db_path=db_path)
-        #: True once `load()` has read this project's map. The shared instance
-        #: is the live map: reloading from the DB would drop nodes added since
-        #: the last flush (Recon/proxy write straight into memory).
+        #: True once load() has read this project's map.
         self._loaded_from_db = False
 
     @property
@@ -63,6 +61,7 @@ class TargetAPI(ExportableAPI):
         content_type: str = "",
         crawled: bool = False,
         has_form: bool = False,
+        form_fields: list[dict] | None = None,
     ):
         """Attach response/crawl evidence to a registered URL (see SiteMap)."""
         return self._sitemap.record_metadata(
@@ -73,6 +72,7 @@ class TargetAPI(ExportableAPI):
             content_type=content_type,
             crawled=crawled,
             has_form=has_form,
+            form_fields=form_fields,
         )
 
     def get_node(self, host: str, path: str):
@@ -89,12 +89,6 @@ class TargetAPI(ExportableAPI):
         return self._sitemap.get_paths(host)
 
     def set_in_scope(self, host: str, in_scope: bool) -> None:
-        """Set the scope flag for a host.
-
-        Args:
-            host: Host name.
-            in_scope: True — host is in scope, False — out of scope.
-        """
         self._sitemap.set_in_scope(host, in_scope)
 
     def get_scope(self) -> list[str]:

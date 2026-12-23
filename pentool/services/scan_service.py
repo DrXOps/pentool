@@ -19,7 +19,7 @@ from pentool.core.events import (
     UrlCrawled,
 )
 from pentool.core.logging import get_logger
-from pentool.modules.spider import DEFAULT_MAX_DEPTH, DEFAULT_MAX_PAGES
+from pentool.modules.spider import DEFAULT_MAX_DEPTH, DEFAULT_MAX_PAGES, FormField, SpiderForm
 from pentool.services.base_service import BaseService
 from pentool.utils.auth_headers import extract_auth_headers
 from pentool.utils.lightpanda import is_lightpanda_available
@@ -36,34 +36,21 @@ class ScanConfig:
     check_names: list[str] | None = None
     threads: int = 10
     delay_sec: float = 0.0
-    # Hard cap on requests per second for the whole run; 0 = unlimited.
     max_rps: float = 0.0
     max_depth: int = DEFAULT_MAX_DEPTH
     max_pages: int = DEFAULT_MAX_PAGES
     db_path: str = ""
-    resume: bool = False  # True — skip crawling, use seed_requests directly
-    resume_targets: list[str] = field(default_factory=list)  # URLs to scan on resume
-    # on_request_sent(requests_sent, threads_active, check_name, param_name, url)
+    resume: bool = False
+    resume_targets: list[str] = field(default_factory=list)
     on_request_sent: Callable | None = None
-    # Stable identity of the Scanner tab / scan run: persisted on each Finding so a tab
-    # only ever shows findings from its own scans (see ScanEngine.get_findings(tab_uid=...)),
-    # instead of every tab showing every finding ever saved to the project DB.
     scan_tab_uid: str = ""
     scan_session_id: str = ""
-    # Optional CRAWL-level session login (stage 2.3): reuses the shared _auth_headers.
-    # Off by default — never silently log into third-party sites without consent.
     auto_login: bool = False
     login: tuple[str, str] | None = None  # (username, password)
-    # Hybrid JS crawl (stage 2.4): re-crawl thin static pages with Lightpanda JS.
-    # Off by default so scans stay deterministic unless the user opts in.
     hybrid_js: bool = False
-    # Rough estimate of total requests before work starts — drives the progress bar.
     on_total_estimate: Callable[[int], None] | None = None
-    # Enable parallel AI assistant (endpoint discovery, WAF bypass).
     use_ai: bool = False
-    # Called when the AI worker performs an action (bypass, discovery, ...)
     on_ai_action: Callable[[], None] | None = None
-    # Reuse the project's SiteMap as scan seeds instead of crawling from scratch.
     reuse_sitemap: bool = True
 
 
@@ -82,7 +69,6 @@ class ScanService(BaseService):
         self._scanner = scanner_api
         self._spider = spider_api
         self._stop_requested = False
-        # Shared auth headers (Cookie/Authorization) between crawl and active scan.
         self._auth_headers: dict = {}
 
     # ── public API ─────────────────────────────────────────────────────────────
@@ -99,7 +85,6 @@ class ScanService(BaseService):
 
     async def run(self, config: ScanConfig) -> list[Finding]:
         self._stop_requested = False
-        # Load project custom header and per-host request limit before any request.
         from pentool.services.custom_header import load_and_apply
 
         await load_and_apply(config.db_path)
@@ -114,10 +99,7 @@ class ScanService(BaseService):
             )
         )
 
-        # Record targets in SiteMap immediately (Target/Recon see the host).
         await self._record_sitemap_urls(config, list(config.targets), source="scanner")
-
-        # Session baseline from seed request auth headers; crawl may override.
         from pentool.utils.auth_headers import extract_auth_headers as _extract_auth
 
         self._auth_headers = {}
@@ -176,36 +158,42 @@ class ScanService(BaseService):
                     break
                 # Reuse SiteMap when it holds discovered paths; else crawl.
                 if getattr(config, "reuse_sitemap", True):
-                    reused = await self._sitemap_urls_for(config, base_url)
+                    reused, reused_forms = await self._sitemap_targets_for(config, base_url)
                     if any(urlparse(url).path not in ("", "/") for url in reused):
-                        self._log(f"[dim]SiteMap: reusing {len(reused)} discovered URL(s) for {base_url}[/dim]")
+                        self._log(
+                            f"[dim]SiteMap: reusing {len(reused)} URL(s), "
+                            f"{len(reused_forms)} POST form(s) for {base_url}[/dim]"
+                        )
                         self._send_reused_to_target(base_url, reused)
                         for url in reused:
                             if url not in all_scan_targets:
                                 all_scan_targets.append(url)
+                        for form in reused_forms:
+                            if not any(f.action == form.action for f in all_forms):
+                                all_forms.append(form)
                         continue
-                # If Target already crawled this host, reuse its results
-                if SpiderAPI.has_cached_result(base_url):
-                    cached_pages = SpiderAPI.get_cached_pages(base_url)
-                    self._log(f"[dim]Spider: using cached pages from Target crawl ({len(cached_pages)} pages)[/dim]")
-                    for page_url in cached_pages:
-                        if page_url not in all_scan_targets:
-                            all_scan_targets.append(page_url)
-                    continue  # skip fresh crawl
+                # If Target already crawled this host, reuse its results (pages + forms).
+                cached = SpiderAPI.get_cached_result(base_url)
+                if cached is not None and cached.pages:
+                    self._log(
+                        f"[dim]Spider: using cached crawl from Target "
+                        f"({len(cached.pages)} pages, {len(cached.forms)} forms)[/dim]"
+                    )
+                    self._append_result_targets(cached, base_url, all_scan_targets, all_forms)
+                    continue
                 await self._crawl_target(base_url, config, all_scan_targets, all_forms)
 
         return all_scan_targets, all_forms
 
     async def _sitemap_urls_for(self, config: ScanConfig, base_url: str) -> list[str]:
-        """URLs already discovered for the target's authority in the project SiteMap.
+        urls, _forms = await self._sitemap_targets_for(config, base_url)
+        return urls
 
-        Reads a short-lived TargetAPI bound to `config.db_path`. Both the exact
-        authority (host:port) and the bare hostname are considered, so a recon
-        map keyed by `host:443` matches `https://host`. Nothing is written here.
-        """
+    async def _sitemap_targets_for(self, config: ScanConfig, base_url: str) -> tuple[list[str], list[SpiderForm]]:
+        """URLs (base + query variants) and reconstructed POST forms from SiteMap."""
         db_path = getattr(config, "db_path", "") or ""
         if not db_path:
-            return []
+            return [], []
         try:
             from pentool.api.target_api import TargetAPI
             from pentool.utils.urls import host_of
@@ -215,7 +203,7 @@ class ScanService(BaseService):
             authority = (parsed.netloc or "").lower()
             hostname = (parsed.hostname or "").lower()
             if not hostname:
-                return []
+                return [], []
             api = TargetAPI(db_path=db_path)
             try:
                 await api.load()
@@ -223,34 +211,53 @@ class ScanService(BaseService):
             finally:
                 await api.close()
             urls: list[str] = []
+            forms: list[SpiderForm] = []
+            seen_actions: set[str] = set()
             for host, nodes in tree.items():
                 key = str(host).lower()
                 if key != authority and host_of(f"{scheme}://{key}") != hostname:
                     continue
                 for node in nodes:
                     path = getattr(node, "path", "/") or "/"
-                    url = f"{scheme}://{host}{path}"
-                    if url not in urls:
-                        urls.append(url)
-            return urls
+                    base = f"{scheme}://{host}{path}"
+                    for url in [base] + [f"{base}?{q}" for q in getattr(node, "queries", [])]:
+                        if url not in urls:
+                            urls.append(url)
+                    fields = getattr(node, "form_fields", None) or []
+                    if fields and base not in seen_actions:
+                        seen_actions.add(base)
+                        forms.append(
+                            SpiderForm(
+                                action=base,
+                                method="POST",
+                                page_url="",
+                                fields=[
+                                    FormField(
+                                        name=str(f.get("name") or ""),
+                                        type=str(f.get("type") or "text"),
+                                        value=str(f.get("value") or ""),
+                                    )
+                                    for f in fields
+                                    if isinstance(f, dict)
+                                ],
+                            )
+                        )
+            return urls, forms
         except Exception:
             logger.warning("ScanService: project SiteMap not read for %s", base_url, exc_info=True)
-            return []
+            return [], []
 
     def _send_reused_to_target(self, base_url: str, urls: list[str]) -> None:
         """Announce reused SiteMap URLs so the TUI registers them in the scan tab."""
         for url in urls:
             self._emit(UrlCrawled(url=url, base_target=base_url, source="sitemap"))
 
-    async def _record_sitemap_urls(self, config: ScanConfig, urls: list[str], source: str = "spider") -> None:
-        """Write crawl results into the project SiteMap (the shared registry).
-
-        The UI receives the same URLs through `UrlCrawled`; the database write
-        makes them available to Recon, Target and later scans even when no
-        TUI subscriber is listening (headless runs) and after a restart.
-        """
+    async def _record_sitemap_urls(
+        self, config: ScanConfig, urls: list[str], source: str = "spider", forms: list | None = None
+    ) -> None:
+        """Write crawl results (URLs, queries, POST forms) into the project SiteMap."""
         db_path = getattr(config, "db_path", "") or ""
-        if not db_path or not urls:
+        if not db_path or (not urls and not forms):
             return
         try:
             from urllib.parse import urlparse
@@ -272,6 +279,30 @@ class ScanService(BaseService):
                             host,
                             parsed.path or "/",
                             crawled=(source == "spider"),
+                        )
+                for form in forms or []:
+                    action = str(getattr(form, "action", "") or "")
+                    fields = getattr(form, "fields", None) or []
+                    if (
+                        getattr(form, "method", "GET").upper() != "POST"
+                        or not action.startswith(("http://", "https://"))
+                        or not fields
+                    ):
+                        continue
+                    api.add_request(ParsedRequest(method="POST", url=action), count=False, source=source)
+                    parsed = urlparse(action)
+                    if parsed.netloc:
+                        api.record_metadata(
+                            parsed.netloc,
+                            parsed.path or "/",
+                            form_fields=[
+                                {
+                                    "name": str(getattr(f, "name", "") or ""),
+                                    "type": str(getattr(f, "type", "text") or "text"),
+                                    "value": str(getattr(f, "value", "") or ""),
+                                }
+                                for f in fields
+                            ],
                         )
                 await api.save()
             finally:
@@ -403,11 +434,6 @@ class ScanService(BaseService):
             self._emit(ScanProgressEvent(done=done, total=total, scanning=True, source="scanner"))
 
         def on_request(url: str, check_name: str, point_name: str = "") -> None:
-            # Intentionally a no-op for the scan log: printing a line for every
-            # HTTP request flooded the log with hundreds/thousands of lines
-            # ("→ check [param] url"). The live request counter on the status
-            # bar is driven separately via on_request_sent. The scan log only
-            # shows stage summaries (crawl/scan/findings/stage-done).
             pass
 
         _on_request_sent = getattr(config, "on_request_sent", None)
@@ -437,10 +463,7 @@ class ScanService(BaseService):
                     ParsedRequest(method="GET", url=url, headers=auth_headers, body="") for url in all_scan_targets
                 ]
 
-            # Auto-submit POST forms (stage 2.6) with default field values so
-            # POST-only endpoints (e.g. sqli_blind/exec/upload) are reached.
-            # Skip dangerous actions (/logout, /delete, /admin, ...) to avoid
-            # real side-effects.
+            # Auto-submit safe POST forms with default field values.
             _form_reqs: list = []
             for form in post_forms or []:
                 try:
@@ -468,9 +491,7 @@ class ScanService(BaseService):
 
             self._log(f"[bold green]SCAN[/bold green] Running active checks on [bold]{len(all_reqs)}[/bold] requests…")
 
-            # ── Fingerprint capture for AIWorker ─────────────────────────────
-            # The engine runs TechFingerprinter before the worker pool. We
-            # catch it here so the parallel AI worker knows the WAF profile.
+            # Fingerprint capture for the parallel AIWorker.
             _collected_tech: list | None = []
             _tech_ready = asyncio.Event()  # AIWorker waits for this Event before WAF steps
 
@@ -491,9 +512,7 @@ class ScanService(BaseService):
                 config.resume,
             )
 
-            # ── Parallel AIWorker ────────────────────────────────────────────
-            # Starts BEFORE the active scan and passes the generated payloads
-            # through a queue — the engine takes them at runtime.
+            # Parallel AIWorker: generated payloads flow through queues.
             ai_payload_queue: asyncio.Queue | None = None
             waf_bypass_queue: asyncio.Queue | None = None
             ai_discovered_urls = []
@@ -568,7 +587,6 @@ class ScanService(BaseService):
                 waf_bypass_queue=waf_bypass_queue,
             )
 
-            # After the scan, wait for AIWorker (if it is not finished yet)
             if ai_task is not None:
                 try:
                     ai_discovered_urls = await asyncio.wait_for(ai_task, timeout=30.0) or []
@@ -619,6 +637,40 @@ class ScanService(BaseService):
 
     # ── private methods ────────────────────────────────────────────────────────
 
+    def _append_result_targets(self, result, base_url: str, all_scan_targets: list[str], all_forms: list) -> None:
+        """Append base/pages/forms/endpoints from a SpiderResult (crawl or cached)."""
+        base_host = urlparse(base_url).netloc
+        if base_url not in all_scan_targets:
+            all_scan_targets.append(base_url)
+        for page in result.pages:
+            phost = urlparse(page).netloc
+            if (phost == base_host or not phost) and page not in all_scan_targets:
+                all_scan_targets.append(page)
+                self._emit(UrlCrawled(url=page, base_target=base_url, source="spider"))
+        for form in result.forms:
+            form_url = form.action
+            if not form_url.startswith("http"):
+                continue
+            fhost = urlparse(form_url).netloc
+            if fhost != base_host and fhost:
+                continue
+            if form.method.upper() == "GET" and form.fields:
+                params = {f.name: f.value or "test" for f in form.fields}
+                form_target = urlunparse(urlparse(form_url)._replace(query=urlencode(params)))
+                if form_target not in all_scan_targets:
+                    all_scan_targets.append(form_target)
+                    self._emit(UrlCrawled(url=form_target, base_target=base_url, source="spider"))
+            elif form.method.upper() == "POST":
+                all_forms.append(form)
+                if form_url not in all_scan_targets:
+                    all_scan_targets.append(form_url)
+                    self._emit(UrlCrawled(url=form_url, base_target=base_url, source="spider"))
+        for ep in result.endpoints:
+            ep_host = urlparse(ep.url).netloc
+            if ep.url.startswith("http") and (ep_host == base_host or not ep_host) and ep.url not in all_scan_targets:
+                all_scan_targets.append(ep.url)
+                self._emit(UrlCrawled(url=ep.url, base_target=base_url, source="spider"))
+
     async def _crawl_target(
         self,
         base_url: str,
@@ -661,13 +713,7 @@ class ScanService(BaseService):
             if getattr(result, "auth_headers", None):
                 self._auth_headers = dict(result.auth_headers)
 
-            # Hybrid JS crawl (stage 2.4): when the caller opted in (hybrid_js)
-            # and a JS engine (Lightpanda) is available, if the static crawl
-            # surfaced almost nothing (only reached the entry page — typical
-            # for a JS/SPA app whose level-2/3 links are built client-side),
-            # re-crawl with js_render to catch them. Graceful: no-ops if no
-            # engine is installed. Off by default so scans stay
-            # deterministic/fast unless the user explicitly wants JS recovery.
+            # Hybrid JS crawl: optional Lightpanda fallback for thin static pages.
             if (
                 getattr(config, "hybrid_js", False)
                 and is_lightpanda_available()
@@ -698,8 +744,6 @@ class ScanService(BaseService):
                     logger.warning("ScanService: hybrid JS crawl failed: %s", exc, exc_info=True)
                     self._log(f"[dim]JS crawl warn:[/dim] {exc}")
 
-            base_host = urlparse(base_url).netloc
-
             self._log(
                 f"[cyan]CRAWL[/cyan] {base_url} → "
                 f"{len(result.pages)} pages, "
@@ -719,52 +763,8 @@ class ScanService(BaseService):
                 )
             )
 
-            # Always include base URL
-            all_scan_targets.append(base_url)
-
-            # Pages
-            for page in result.pages:
-                phost = urlparse(page).netloc
-                if (phost == base_host or not phost) and page not in all_scan_targets:
-                    all_scan_targets.append(page)
-                    self._emit(UrlCrawled(url=page, base_target=base_url, source="spider"))
-
-            # Forms
-            for form in result.forms:
-                form_url = form.action
-                if not form_url.startswith("http"):
-                    continue
-                fhost = urlparse(form_url).netloc
-                if fhost != base_host and fhost:
-                    continue
-                if form.method.upper() == "GET" and form.fields:
-                    params = {f.name: f.value or "test" for f in form.fields}
-                    query = urlencode(params)
-                    p = urlparse(form_url)
-                    form_target = urlunparse(p._replace(query=query))
-                    if form_target not in all_scan_targets:
-                        all_scan_targets.append(form_target)
-                        self._emit(UrlCrawled(url=form_target, base_target=base_url, source="spider"))
-                elif form.method.upper() == "POST":
-                    all_forms.append(form)
-                    if form_url not in all_scan_targets:
-                        all_scan_targets.append(form_url)
-                        self._emit(UrlCrawled(url=form_url, base_target=base_url, source="spider"))
-
-            # Endpoints
-            for ep in result.endpoints:
-                ep_host = urlparse(ep.url).netloc
-                if (
-                    ep.url.startswith("http")
-                    and (ep_host == base_host or not ep_host)
-                    and ep.url not in all_scan_targets
-                ):
-                    all_scan_targets.append(ep.url)
-                    self._emit(UrlCrawled(url=ep.url, base_target=base_url, source="spider"))
-
-            # The SiteMap is the shared discovery registry: crawl results must be
-            # visible to Recon/Target and to the next scan, not only in this run.
-            await self._record_sitemap_urls(config, list(all_scan_targets))
+            self._append_result_targets(result, base_url, all_scan_targets, all_forms)
+            await self._record_sitemap_urls(config, list(all_scan_targets), forms=result.forms)
 
         except Exception as exc:
             logger.warning("ScanService._crawl_target error for %s: %s", base_url, exc, exc_info=True)

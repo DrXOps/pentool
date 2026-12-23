@@ -180,10 +180,7 @@ class SpiderAPI(ExportableAPI):
         self._stop_requested = False
         cfg = self._config
 
-        # A previous crawl of this host in THIS project may still be fresh: the
-        # result is cached in the project DB (crawl_cache), so a restart does not
-        # force the whole host to be crawled again. Opt-in: callers that want a
-        # guaranteed fresh crawl (Target's recrawl dialog) leave it off.
+        # Reuse a fresh DB crawl cache row when opted in.
         host = host_of(url)
         if use_cache and db_path and host:
             cached = await self._load_cached_result(db_path, host, cache_max_age)
@@ -197,16 +194,7 @@ class SpiderAPI(ExportableAPI):
                 )
                 return cached
 
-        # Auto-discover an already-authenticated session for this host from
-        # Proxy's HTTP History, so Spider doesn't crawl protected areas
-        # "blind" (e.g. DVWA's /vulnerabilities/* redirecting to /login.php
-        # for every request without a valid PHPSESSID cookie). This is
-        # fully automatic — no manual cookie entry: the user just browses
-        # the target through Proxy once, then crawling picks up whatever
-        # Cookie/Authorization/etc. header Proxy last captured for that
-        # host. Explicit `extra_headers` (e.g. from a Scanner seed request)
-        # still wins on key conflicts — this is only a fallback for when
-        # nothing more specific was supplied.
+        # Auto-discover session headers from Proxy History (explicit headers win).
         discovered = await self._discover_auth_headers(url, db_path) if db_path else {}
         merged_headers = {**discovered, **(extra_headers or {})}
 
@@ -354,6 +342,11 @@ class SpiderAPI(ExportableAPI):
 
         host = host_of(url)
         return host in cls._last_results and bool(cls._last_results[host].pages)
+
+    @classmethod
+    def get_cached_result(cls, url: str):
+        """Return the cached SpiderResult for this URL's host, or None."""
+        return cls._last_results.get(host_of(url))
 
     @classmethod
     def get_cached_pages(cls, url: str) -> list[str]:
