@@ -40,8 +40,6 @@ def main() -> int:
     problems: list[str] = []
 
     # 1. docs/ is the published product documentation only
-    for path in DEVELOP.glob("**/*.md"):
-        pass  # (the mirror rule is checked below)
     dev_dirs = {"design", "devops", "marketing", "audits", "plans", "reports"}  # i18n-ok: dev subdirs
     plan_markers = (
         "план работ",
