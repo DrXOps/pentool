@@ -48,6 +48,7 @@ GUARD_COMMANDS: list[list[str]] = [
     ["tools/check_tui_css.py"],
     ["tools/check_lazy_screens.py"],
     ["tools/check_english_comments.py"],
+    ["tools/check_file_size.py"],
     ["tools/check_docs.py"],
     ["tools/verify_facts.py"],
     ["tools/check_test_assertions.py"],
