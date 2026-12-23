@@ -44,12 +44,13 @@ def test_oast_schema_defines_tables_and_index() -> None:
 
 
 def test_oast_routes_are_wired_into_the_worker() -> None:
-    """index.ts must dispatch /api/collab/oast/* to the oast module, before collab."""
+    """index.ts dispatches /api/collab/oast/* to the oast module; rejected rooms router is gone."""
     index = _INDEX.read_text(encoding="utf-8")
     routes = _ROUTES.read_text(encoding="utf-8")
     assert 'from "./oast/routes"' in index, "index.ts must import the oast routes module"
     assert "handleOast(request, env, url)" in index, "index.ts must call handleOast"
-    assert index.index("handleOast(") < index.index("handleCollab("), "oast must be dispatched before the collab router"
+    assert "handleCollab" not in index, "the rejected team_collab rooms handler must be gone"
+    assert "team_collab" not in index, "team_collab must not be granted by the worker plans/features"
     for packet in ("/api/collab/oast/token", "/api/collab/oast/interactions", "/api/collab/oast/c/"):
         assert packet in routes, f"routes.ts must handle {packet}"
 
