@@ -288,13 +288,6 @@ class TestIntruderMarkPayloads:
             assert _render_text(progress) == "2/2", f"progress label: {_render_text(progress)!r}"
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-CLEAR-BUTTON: _IntruderTabState.result_count is never updated "
-        "(_on_result only appends to all_results), so _refresh_tab_actions keeps the "
-        "'⌫ Clear results' (#btn-tab-clear) and Export buttons disabled after an attack; "
-        "clicking Clear results does nothing and markers stay but the table is not emptied",
-    )
     async def test_clear_results_button_empties_table_and_keeps_markers(self) -> None:
         """S8: Clear results empties the table and leaves the §§ markers in the template."""
         reset_event_bus()

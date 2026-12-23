@@ -243,7 +243,8 @@ class _IntruderTabState:
     active_set_idx: int = 0
     all_results: list = field(default_factory=list)
     filtered_results: list = field(default_factory=list)
-    result_count: int = 0
+    # `result_count` is derived from `all_results` (property below) — it used to be a plain
+    # field that nothing wrote, which kept Clear/Export disabled after an attack.
     current_result: "IntruderResult | None" = None
     filter_spec: "FilterSpec | None" = None
     grep_match_patterns: list = field(default_factory=list)
@@ -267,6 +268,11 @@ class _IntruderTabState:
     # This tab's attack — isolated and able to run in parallel (IntruderAttack).
     # attack_task — the asyncio.Task from run(); used for careful cancellation.
     attack: "IntruderAttack | None" = None
+
+    @property
+    def result_count(self) -> int:
+        """Number of results the tab currently holds."""
+        return len(self.all_results)
 
 
 class IntruderScreen(
@@ -1484,6 +1490,15 @@ class IntruderScreen(
 
     # ── AI sync ──────────────────────────────────────────────────────────
 
+    def _ai_tab_ids(self) -> list[str]:
+        """Tab ids that own an AI-gated control (the live panel's states, else the legacy list)."""
+        try:
+            ids = [t.tab_id for t in self._tc_panel.all_states]
+        except Exception as exc:  # noqa: BLE001 - bare screens in unit tests have no panel
+            logger.debug("_sync_ai_ui: tab panel unavailable: %s", exc)
+            ids = []
+        return ids or [t.tab_id for t in getattr(self, "_tabs", [])]
+
     def _sync_ai_ui(self) -> None:
         """Show/hide the AI-gated controls according to ``Config.ai_enabled``.
 
@@ -1498,8 +1513,8 @@ class IntruderScreen(
             from pentool.core.config import get_config
 
             ai_on = bool(get_config().ai_enabled)
-            for tab in self._tabs:
-                self._sync_ai_ui_for_tab(tab.tab_id, ai_on)
+            for tab_id in self._ai_tab_ids():
+                self._sync_ai_ui_for_tab(tab_id, ai_on)
         except Exception as exc:
             logger.debug("_sync_ai_ui: %s", exc)
 
@@ -2772,6 +2787,9 @@ class IntruderScreen(
                 )
             except Exception:
                 logger.error("intruder: results not saved", exc_info=True)
+        # New rows changed result_count: refresh the header counter and the
+        # Clear/Export enabled state while the attack is still producing rows.
+        self.refresh_header()
 
     async def _save_results_batch(self, results: list, tab: _IntruderTabState) -> None:
         """Save a flush's worth of results sequentially in one worker."""
@@ -2832,6 +2850,8 @@ class IntruderScreen(
             # The results are cleared but the progress and the "N/M" counter
             # still show the previous attack — the screen claims data it lacks.
             logger.debug("intruder: progress not reset with results: %s", exc)
+        # result_count dropped to 0: disable Clear/Export and hide the header counter.
+        self.refresh_header()
 
     def _results_table(self) -> DataTable | None:
         tab = self._active_tab

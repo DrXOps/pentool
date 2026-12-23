@@ -321,13 +321,6 @@ class TestIntruderAttack:
             assert _modal(app, SmartPayloadsDialog) is None, "clicking a disabled Smart opened a dialog"
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-AI-SYNC: IntruderScreen._sync_ai_ui iterates the legacy empty "
-        "self._tabs list instead of the tab panel states, so toggling AI in Settings never "
-        "updates the Smart button on a mounted Intruder screen (it stays disabled with the "
-        "AI-off tooltip; only a tab remount applies the current mode)",
-    )
     async def test_enabling_ai_in_settings_activates_smart_and_opens_dialog(self, monkeypatch) -> None:
         """S11: Settings → AI switch on → Smart becomes active and its click opens the dialog."""
         from pentool.core.license import LicenseInfo
