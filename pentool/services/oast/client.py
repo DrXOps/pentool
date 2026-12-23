@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,22 +25,18 @@ class OastError(Exception):
 
 
 class OastClient:
-    """Synchronous client for the OAST API (authenticated with the licence key).
-
-    The licence key only ever travels in the Authorization header; it is never
-    logged. The capture token is the secret in the capture URL, not an API
-    credential (POST /token and GET /interactions both use the licence key).
-    """
+    """Synchronous OAST API client (Bearer licence key; token is the capture secret)."""
 
     def __init__(
         self,
         licence_key: str,
-        endpoint: str = DEFAULT_ENDPOINT,
+        endpoint: str | None = None,
         timeout: float = 5.0,
         machine_id: str = "",
     ) -> None:
         self.licence_key = licence_key
-        self.endpoint = endpoint.rstrip("/")
+        resolved = endpoint or os.environ.get("PENTOOL_OAST_ENDPOINT") or DEFAULT_ENDPOINT
+        self.endpoint = resolved.rstrip("/")
         self.timeout = timeout
         self.machine_id = machine_id
 

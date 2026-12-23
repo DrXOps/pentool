@@ -8,6 +8,7 @@ ids only grow).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -20,6 +21,16 @@ COUNTERS_KEY = "oast_counters"
 
 _lock = threading.Lock()
 _pending_sent = 0
+_flush_locks: dict[tuple[int, str], asyncio.Lock] = {}
+
+
+def _flush_lock(db_path: str) -> asyncio.Lock:
+    key = (id(asyncio.get_running_loop()), db_path)
+    lock = _flush_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _flush_locks[key] = lock
+    return lock
 
 
 def _as_count(value: object) -> int:
@@ -90,22 +101,25 @@ async def flush(
     """Persist the counters: add sent, raise received monotonically."""
     if not db_path:
         return 0, 0
-    old_sent, old_received = await read(db_path)
-    add = take_pending_sent() if sent_add is None else max(0, int(sent_add))
-    new_sent = old_sent + add
-    new_received = old_received if received is None else max(old_received, _as_count(received))
-    try:
-        await set_setting(
-            db_path,
-            COUNTERS_KEY,
-            json.dumps({"sent": new_sent, "received": new_received}),
-        )
-    except Exception:  # noqa: BLE001 - a failed counter write must not fail the scan
-        logger.warning("oast counters: flush failed for %s", db_path, exc_info=True)
-        if sent_add is None:
-            _restore_pending_sent(add)
-        return old_sent, old_received
-    return new_sent, new_received
+    async with _flush_lock(db_path):
+        old_sent, old_received = await read(db_path)
+        took_pending = sent_add is None
+        add = 0
+        try:
+            add = take_pending_sent() if took_pending else max(0, int(sent_add))
+            new_sent = old_sent + add
+            new_received = old_received if received is None else max(old_received, _as_count(received))
+            await set_setting(
+                db_path,
+                COUNTERS_KEY,
+                json.dumps({"sent": new_sent, "received": new_received}),
+            )
+        except Exception:  # noqa: BLE001 - a failed counter write must not fail the scan
+            logger.warning("oast counters: flush failed for %s", db_path, exc_info=True)
+            if took_pending:
+                _restore_pending_sent(add)
+            return old_sent, old_received
+        return new_sent, new_received
 
 
 __all__ = ["COUNTERS_KEY", "bump_sent", "flush", "read", "take_pending_sent"]

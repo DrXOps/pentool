@@ -68,14 +68,7 @@ class ScanConfig:
 
 
 class ScanService(BaseService):
-    """Orchestrates: Spider → URL collection → ScanEngine → EventBus.
-
-    Has no knowledge of Textual. Launched via async @work in ScannerScreen.
-
-    Usage:
-        service = ScanService(scanner_api, spider_api, event_bus)
-        findings = await service.run(config)
-    """
+    """Orchestrates: Spider → URL collection → ScanEngine → EventBus (no Textual)."""
 
     def __init__(
         self,
@@ -106,14 +99,10 @@ class ScanService(BaseService):
 
     async def run(self, config: ScanConfig) -> list[Finding]:
         self._stop_requested = False
-        # The scanner may be started from CLI/headless without the TUI having
-        # opened the project: load this project's custom header before any
-        # crawl or active-scan request is created.
+        # Load project custom header and per-host request limit before any request.
         from pentool.services.custom_header import load_and_apply
 
         await load_and_apply(config.db_path)
-        # Same for the per-host request limit: a CLI/headless run must honour
-        # the project setting even though the TUI has not loaded it.
         from pentool.services.host_limit import load_and_apply as load_host_limit
 
         await load_host_limit(config.db_path)
@@ -125,15 +114,10 @@ class ScanService(BaseService):
             )
         )
 
-        # The target itself is a site-map entry from the very start: a scan that
-        # finds nothing must still leave the host in Target, and Recon must see
-        # the same host ("the host never appears in Target").
+        # Record targets in SiteMap immediately (Target/Recon see the host).
         await self._record_sitemap_urls(config, list(config.targets), source="scanner")
 
-        # Session baseline: if seed requests carry auth headers (Cookie/
-        # Authorization), seed them so the ACTIVE phase can reuse them even
-        # before/without a crawl (e.g. resume). _crawl_target() may override
-        # this with the headers the crawler actually established.
+        # Session baseline from seed request auth headers; crawl may override.
         from pentool.utils.auth_headers import extract_auth_headers as _extract_auth
 
         self._auth_headers = {}
@@ -156,9 +140,7 @@ class ScanService(BaseService):
 
         self._emit(ScanProgressEvent(done=0, total=len(all_scan_targets), scanning=True, source="scanner"))
 
-        # Optional auto-login (stage 2.3): if the caller opted in with creds and
-        # the crawl never learned a session, try to establish one so the active
-        # scan runs against a logged-in context (not redirected to /login.php).
+        # Optional auto-login when crawl never learned a session.
         if config.auto_login and config.login and not self._auth_headers:
             await self._try_auto_login(config)
 
@@ -192,12 +174,7 @@ class ScanService(BaseService):
             for base_url in config.targets:
                 if self._stop_requested:
                     break
-                # The project's SiteMap is the shared discovery registry: Recon,
-                # Target's crawler, the proxy and earlier scans all write there.
-                # Reusing it means Recon-discovered endpoints (wordlist, robots,
-                # JS literals) become scan targets without crawling the host a
-                # second time. A map that holds only the root is not enough —
-                # then the normal crawl still runs (and fills the map).
+                # Reuse SiteMap when it holds discovered paths; else crawl.
                 if getattr(config, "reuse_sitemap", True):
                     reused = await self._sitemap_urls_for(config, base_url)
                     if any(urlparse(url).path not in ("", "/") for url in reused):
@@ -308,7 +285,16 @@ class ScanService(BaseService):
     def _filter_targets(self, all_scan_targets: list[str]) -> list[str]:
         """Phase 2: remove static assets and deduplicate by URL template,
         keeping up to _MAX_VARIANTS_PER_TEMPLATE distinct URLs per template."""
-        from pentool.modules.scanner.helpers import is_scannable_url, path_template
+        try:
+            from pentool.modules.scanner.helpers import is_scannable_url, path_template
+        except ModuleNotFoundError:
+
+            def is_scannable_url(u: str) -> bool:
+                low = urlparse(u).path.lower()
+                return not low.endswith((".png", ".jpg", ".gif", ".svg", ".ico", ".css", ".js", ".pdf", ".zip"))
+
+            def path_template(u: str) -> str:
+                return urlparse(u).path
 
         seen_templates: dict[str, int] = {}
         seen_exact: set[str] = set()
@@ -606,14 +592,25 @@ class ScanService(BaseService):
 
         if config.db_path:
             try:
-                from pentool.modules.scanner import oob as oob_module
                 from pentool.services.oast import counters
 
-                oob_last_id = getattr(oob_module.get_oob_helper(), "last_id", 0)
+                last_oob = getattr(self._scanner, "last_oob_interaction_id", None)
+                if last_oob is None:
+                    try:
+                        from pentool.modules.scanner import oob as oob_module
+
+                        last_oob = getattr(oob_module.get_oob_helper(), "last_id", 0)
+                    except Exception:
+                        logger.debug("ScanService: OOB last_id unavailable", exc_info=True)
+                        last_oob = 0
+                    try:
+                        self._scanner.last_oob_interaction_id = last_oob
+                    except Exception:
+                        logger.debug("ScanService: OOB last_id not attachable", exc_info=True)
                 await counters.flush(
                     config.db_path,
                     sent_add=counters.take_pending_sent(),
-                    received=oob_last_id,
+                    received=int(last_oob or 0),
                 )
             except Exception:
                 logger.warning("ScanService: OAST counters flush failed", exc_info=True)

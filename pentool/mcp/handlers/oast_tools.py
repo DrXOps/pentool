@@ -17,10 +17,7 @@ _MAX_INTERACTIONS = 200
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "oast_token",
-        "description": (
-            "Mint a fresh OAST collaborator capture URL; the capture token is embedded in "
-            "capture_url (the licence key is never returned). " + _UNTRUSTED_NOTE
-        ),
+        "description": "Mint a fresh OAST capture URL; capture_url embeds the capture token. " + _UNTRUSTED_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -30,9 +27,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "oast_interactions",
         "description": (
-            "Active tool: performs an outbound request to the OAST collaborator service and "
-            "polls interactions recorded after the given interaction id "
-            "(at most 200 items plus last_id for the next poll). " + _UNTRUSTED_NOTE
+            "Active tool: polls OAST collaborator interactions after the given id "
+            "(at most 200 items plus last_id). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -46,17 +42,12 @@ TOOLS: list[dict[str, Any]] = [
 
 
 def _licence_key() -> str:
-    """Read the active licence key from the session (never returned or logged)."""
     info = get_session_license()
     return str(getattr(info, "license_key", "") or "")
 
 
 def _oast_error(exc: OastError) -> dict[str, Any]:
-    return {
-        "error": "oast_failed",
-        "status": getattr(exc, "status", None),
-        "code": str(getattr(exc, "code", "") or ""),
-    }
+    return {"error": "oast_failed", "status": getattr(exc, "status", None), "code": str(getattr(exc, "code", "") or "")}
 
 
 def _oast_token(args: dict[str, Any], rt: Any) -> dict[str, Any]:
@@ -68,10 +59,16 @@ def _oast_token(args: dict[str, Any], rt: Any) -> dict[str, Any]:
         data = client.fetch_token()
         if not isinstance(data, dict):
             data = {}
-        return {
-            "capture_url": str(data.get("url") or data.get("capture_url") or ""),
-            "token": str(data.get("token") or ""),
-        }
+        url = str(data.get("url") or data.get("capture_url") or "")
+        token = str(data.get("token") or "")
+        if token and url:
+            try:
+                from pentool.services.oast import token_store
+
+                token_store.store_token(key, token, url)
+            except Exception:
+                logger.debug("mcp oast_token cache write failed", exc_info=True)
+        return {"capture_url": url, "token": token, "secret_field": True}
     except OastError as exc:
         return _oast_error(exc)
     except Exception:

@@ -35,6 +35,7 @@ class OastToken:
     base: str
     licence_hash: str = ""
     fetched_at: float = 0.0
+    last_id: int = 0
 
 
 def _cache_path() -> Path:
@@ -96,24 +97,22 @@ def read_cache() -> OastToken | None:
         fetched_at = float(data.get("fetched_at") or 0.0)
     except (TypeError, ValueError):
         fetched_at = 0.0
+    try:
+        last_id = max(0, int(data.get("last_id") or 0))
+    except (TypeError, ValueError):
+        last_id = 0
     return OastToken(
         token=token,
         url=url,
         base=base,
         licence_hash=str(data.get("licence_hash") or ""),
         fetched_at=fetched_at,
+        last_id=last_id,
     )
 
 
-def _write_cache(licence_key: str, token: str, url: str, base: str) -> None:
+def _write_payload(payload: dict) -> None:
     path = _cache_path()
-    payload = {
-        "licence_hash": _licence_hash(licence_key),
-        "token": token,
-        "url": url,
-        "base": base,
-        "fetched_at": time.time(),
-    }
     tmp_name: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,6 +141,41 @@ def _write_cache(licence_key: str, token: str, url: str, base: str) -> None:
                 os.unlink(tmp_name)
             except OSError:
                 pass
+
+
+def _write_cache(licence_key: str, token: str, url: str, base: str) -> None:
+    payload = {
+        "licence_hash": _licence_hash(licence_key),
+        "token": token,
+        "url": url,
+        "base": base,
+        "fetched_at": time.time(),
+        "last_id": 0,
+    }
+    _write_payload(payload)
+
+
+def store_token(licence_key: str, token: str, url: str, base: str | None = None) -> None:
+    """Persist a token obtained via the MCP tool (AC-D1-9)."""
+    if token and url:
+        _write_cache(licence_key, token, url, _resolve_endpoint(base))
+
+
+def update_cursor(last_id: int) -> None:
+    """Advance the persisted interaction cursor (no-op without a cache file)."""
+    if not isinstance(last_id, int) or isinstance(last_id, bool) or last_id < 0:
+        return
+    data = _read_raw()
+    if data is None:
+        return
+    try:
+        old = int(data.get("last_id") or 0)
+    except (TypeError, ValueError):
+        old = 0
+    if old >= last_id:
+        return
+    data["last_id"] = last_id
+    _write_payload(data)
 
 
 def invalidate() -> None:
@@ -176,12 +210,17 @@ def ensure_token(
             except (TypeError, ValueError):
                 fetched_at = 0.0
             if token and url and (time.time() - fetched_at) < ttl_s:
+                try:
+                    last_id = max(0, int(data.get("last_id") or 0))
+                except (TypeError, ValueError):
+                    last_id = 0
                 return OastToken(
                     token=token,
                     url=url,
                     base=str(data.get("base") or base).rstrip("/"),
                     licence_hash=expected_hash,
                     fetched_at=fetched_at,
+                    last_id=last_id,
                 )
 
     try:
@@ -204,4 +243,4 @@ def ensure_token(
     return OastToken(token=token, url=url, base=base, licence_hash=expected_hash, fetched_at=time.time())
 
 
-__all__ = ["OastToken", "ensure_token", "invalidate", "read_cache"]
+__all__ = ["OastToken", "ensure_token", "invalidate", "read_cache", "store_token", "update_cursor"]
