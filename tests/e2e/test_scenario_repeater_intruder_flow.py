@@ -30,6 +30,20 @@ async def _wait_for(pilot, screen_cls, tries: int = 60):
     raise AssertionError(f"{screen_cls.__name__} did not mount in {tries} pauses")
 
 
+async def _wait_editor_text(editor, pilot, needle: str, tries: int = 120) -> str:
+    """Wait until the Repeater editor text shows the loaded request.
+
+    `load_raw` updates the editor asynchronously; asserting in the same frame read the
+    previous (default) request text and made the full-suite run timing-dependent.
+    """
+    for _ in range(tries):
+        text = editor.get_text()
+        if needle in text:
+            return text
+        await pilot.pause()
+    raise AssertionError(f"Repeater editor did not show {needle!r} after {tries} pauses (text={editor.get_text()!r})")
+
+
 async def _wait_active_editor(screen: RepeaterScreen, pilot, tries: int = 120):
     """Wait until the Repeater has an active tab and its request editor is mounted.
 
@@ -77,6 +91,7 @@ class TestRepeaterIntruderFlow:
             assert app._exception is None
             editor = await _wait_active_editor(screen, pilot)
             editor.load_raw(RAW_REQUEST)
+            await _wait_editor_text(editor, pilot, "/api?x=1")
             await pilot.pause()
             text = editor.get_text()
             assert "/api?x=1" in text, f"editor text lost the target: {text!r}"
@@ -94,6 +109,7 @@ class TestRepeaterIntruderFlow:
             monkeypatch.setattr(SEND_TARGET, fake_send)
             editor = await _wait_active_editor(screen, pilot)
             editor.load_raw(RAW_REQUEST)
+            await _wait_editor_text(editor, pilot, "/api?x=1")
             await pilot.pause()
             tab_id = screen._active_tab_id
             assert tab_id, "Repeater mounted without an active tab"
@@ -137,6 +153,7 @@ class TestRepeaterIntruderFlow:
             monkeypatch.setattr(SEND_TARGET, _fake_ok_send())
             editor = await _wait_active_editor(screen, pilot)
             editor.load_raw(RAW_REQUEST)
+            await _wait_editor_text(editor, pilot, "/api?x=1")
             await pilot.pause()
             assert "/api?x=1" in editor.get_text()
             assert app._exception is None
