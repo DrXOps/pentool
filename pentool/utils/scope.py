@@ -1,16 +1,8 @@
-"""Scope-matching utility shared by Proxy and Spider.
-
-Both modules used to implement their own "is this host in scope" check
-independently (Proxy.is_in_scope / Spider._in_scope), with slightly
-different semantics — Proxy stripped the `:port` suffix from both the
-host and each configured pattern before comparing, Spider compared the
-full `netloc` (host[:port]) as-is. Unified here so scope logic (and any
-future scope feature, e.g. wildcard patterns) is implemented once instead
-of twice, with one agreed-upon default: match by host name only, ignoring
-port, in both Proxy and Spider.
-"""
+"""Scope-matching utility shared by Proxy and Spider (host_in_scope semantics kept)."""
 
 from __future__ import annotations
+
+from pentool.utils.scope_rules import url_authority, url_in_scope  # noqa: F401
 
 
 def host_in_scope(host: str, patterns: list[str], strip_port: bool = True) -> bool:
