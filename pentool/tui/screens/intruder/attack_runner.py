@@ -283,7 +283,12 @@ class AttackRunner:
         self._screen.notify_user("Paused" if should_pause else "Resumed", timeout=2)
 
     def resume(self) -> None:
-        """Resume goes through the screen action, so there is one way to start an attack."""
+        """Resume a paused attack; start a new one only when nothing is running."""
+        tab = self._screen._active_tab
+        if tab is not None and tab.running:
+            if tab.paused:
+                self.toggle_pause()  # attack.resume() + paused=False + header + "Resumed"
+            return
         self._screen.refresh_header()
         self._screen.action_start_attack()
 

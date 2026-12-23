@@ -1121,9 +1121,12 @@ class IntruderScreen(
     }
 
     def _header_start_or_resume(self) -> None:
-        """One button for both: a paused attack resumes, anything else starts."""
+        """The tab's primary control: Start when idle, Pause while running, Resume when paused."""
         tab = self._active_tab
-        self.action_resume() if (tab and tab.paused) else self.action_start_attack()
+        if tab is not None and tab.running:
+            self.action_toggle_pause()  # pauses when running, resumes when paused (attack_runner.toggle_pause)
+            return
+        self.action_start_attack()
 
     def header_tab_selected(self, tab_id: str) -> None:
         """Sub-tabs belong to the tab body (Positions/Payloads/…), not the header."""
