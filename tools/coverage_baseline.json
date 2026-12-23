@@ -1,0 +1,19 @@
+{
+  "overall": 70.0,
+  "packages": {
+    "(root)": 42.0,
+    "api": 88.0,
+    "cli": 79.0,
+    "collections": 98.0,
+    "core": 87.0,
+    "export": 78.5,
+    "mcp": 71.5,
+    "modules": 73.0,
+    "plugins": 80.5,
+    "proxy": 39.5,
+    "services": 56.5,
+    "storage": 82.5,
+    "tui": 68.5,
+    "utils": 75.0
+  }
+}
