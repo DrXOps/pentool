@@ -1,0 +1,661 @@
+"""Sealed acceptance tests for SCANNER-QUALITY-1: Scanner detection quality Phase 1
+(SCANNER-COMMERCIAL §6 SC-7..SC-13 and the SC-14 actual-request contract).
+
+SPEC/audit: pentool/develop/specs/SCANNER-COMMERCIAL.md (§2 SC-D1..SC-D16, §3,
+§6) and develop/audits/2026-12-23-scanner-quality-audit.md (§4, §6, §8).
+
+PRO-gated at module level (skips on a core-only checkout). Offline: fake HTTP
+clients only, no network, no real sleeps except the deterministic fake clients.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock
+from urllib.parse import urlparse
+
+import pytest
+
+pytest.importorskip("pentool.modules.scanner")
+
+from pentool.core.config import Config, override_config  # noqa: E402
+from pentool.utils.parser import ParsedRequest, ParsedResponse  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _scanner_quality_env(tmp_path):
+    """Deterministic config and a scanner_pro session for every test."""
+    import pentool.core.license as lic_mod
+
+    cfg = Config(
+        db_path=str(tmp_path / "sealed.db"),
+        cert_dir=str(tmp_path / "certs"),
+        proxy_port=19090,
+        check_updates=False,
+        recent_projects=[],
+        oast_enabled=False,
+        collaborator_url="",
+    )
+    saved = lic_mod._session_license
+    lic_mod._session_license = lic_mod.LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
+    with override_config(cfg):
+        try:
+            yield
+        finally:
+            lic_mod._session_license = saved
+
+
+def _req(url: str, *, method: str = "GET", headers: dict | None = None, body: str = "") -> ParsedRequest:
+    return ParsedRequest(method=method, url=url, headers=headers or {}, body=body)
+
+
+def _has_heuristic_marker(*texts: str) -> bool:
+    joined = " ".join(texts).lower()
+    markers = ("heuristic", "unverified", "unconfirmed", "verif", "tentative", "suspected", "requires")
+    return any(marker in joined for marker in markers)
+
+
+def _is_downgraded(severity: str, check_cls) -> bool:
+    baseline = str(getattr(check_cls, "severity", "") or "").lower()
+    severity = str(severity or "").lower()
+    if severity in ("low", "info"):
+        return True
+    if baseline == "critical" and severity in ("high", "medium"):
+        return True
+    return baseline == "high" and severity == "medium"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-7 / SC-14 — JSON type-preserving mutations and actual mutated requests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_json_mutation_preserves_payload_types() -> None:
+    """JSON points insert object/array/bool/number/null payloads typed and keep plain strings."""
+    from pentool.modules.scanner.mutator import RequestMutator
+
+    mutator = RequestMutator()
+    req = _req(
+        "https://example.test/api",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"user": "1", "n": 1}',
+    )
+    points = mutator.extract_points(req)
+    point = next((p for p in points if p.kind == "json" and p.name == "user"), None)
+    assert point is not None, f"the JSON user point was not extracted: {[(p.kind, p.name) for p in points]!r}"
+
+    expected_typed = {
+        '{"$ne": null}': {"$ne": None},
+        '{"$gt": ""}': {"$gt": ""},
+        '{"__proto__": {"polluted": true}}': {"__proto__": {"polluted": True}},
+        "[1, 2]": [1, 2],
+        "true": True,
+        "42": 42,
+        "null": None,
+    }
+    for payload, expected in expected_typed.items():
+        mutated = mutator.mutate(req, point, payload)
+        try:
+            parsed = json.loads(mutated.body)
+        except ValueError as exc:
+            raise AssertionError(
+                f"mutating a JSON point with {payload!r} broke the JSON body: {mutated.body!r}"
+            ) from exc
+        actual = parsed.get("user")
+        assert type(actual) is type(expected) and actual == expected, (
+            f"payload {payload!r} must be inserted with its JSON type {type(expected).__name__}, "
+            f"got {actual!r} ({type(actual).__name__}) in body {mutated.body!r}"
+        )
+
+    for plain_payload in ("hello", "<script>alert(1)</script>", '{"broken":'):
+        mutated = mutator.mutate(req, point, plain_payload)
+        parsed = json.loads(mutated.body)
+        actual = parsed.get("user")
+        assert isinstance(actual, str) and actual == plain_payload, (
+            f"a plain/invalid-JSON payload {plain_payload!r} must stay a string, got {actual!r}"
+        )
+
+    nested_req = _req(
+        "https://example.test/api",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"profile": {"user": "1"}}',
+    )
+    nested_point = next((p for p in mutator.extract_points(nested_req) if p.kind == "json" and p.name == "user"), None)
+    assert nested_point is not None, "the nested JSON point was not extracted"
+    nested_mutated = mutator.mutate(nested_req, nested_point, '{"$gt": ""}')
+    nested_parsed = json.loads(nested_mutated.body)
+    nested_value = nested_parsed.get("profile", {}).get("user")
+    assert isinstance(nested_value, dict) and nested_value == {"$gt": ""}, (
+        f"the nested JSON path lost the payload type: {nested_mutated.body!r}"
+    )
+
+
+async def test_nosql_and_prototype_checks_send_typed_json_requests() -> None:
+    """NoSQL and prototype-pollution checks actually send JSON objects in the mutated body."""
+    from pentool.modules.scanner.checks.nosql_injection import NoSQLInjectionCheck
+    from pentool.modules.scanner.checks.prototype_pollution import PrototypePollutionCheck
+    from pentool.modules.scanner.mutator import RequestMutator
+
+    req = _req(
+        "https://example.test/api",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"username": "alice", "password": "secret"}',
+    )
+    point = next((p for p in RequestMutator().extract_points(req) if p.kind == "json" and p.name == "username"), None)
+    assert point is not None, "the JSON username point was not extracted"
+
+    async def _capture_requests(check) -> list[dict]:
+        bodies: list[dict] = []
+
+        class FakeClient:
+            async def send(self, request):
+                try:
+                    parsed = json.loads(request.body or "")
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    bodies.append(parsed)
+                return ParsedResponse(200, "OK", {}, "ok")
+
+        await check.scan(req, None, FakeClient(), point=point)
+        return bodies
+
+    nosql_bodies = await _capture_requests(NoSQLInjectionCheck())
+    assert nosql_bodies, "the NoSQL check sent no JSON request"
+    assert any(
+        isinstance(body.get("username"), dict)
+        and bool(set(body["username"]) & {"$ne", "$gt", "$regex", "$exists", "$where"})
+        for body in nosql_bodies
+    ), f"NoSQL operator payload was sent as a string instead of a JSON object: {nosql_bodies!r}"
+
+    proto_bodies = await _capture_requests(PrototypePollutionCheck())
+    assert proto_bodies, "the prototype-pollution check sent no JSON request"
+    assert any(
+        isinstance(body.get("username"), dict)
+        and ("__proto__" in body["username"] or "constructor" in body["username"])
+        for body in proto_bodies
+    ), f"prototype-pollution payload was sent as a string instead of a JSON object: {proto_bodies!r}"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-8 — GraphQL SQLi phase and honest batching claims
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_graphql_sqli_probe_is_executed() -> None:
+    """GraphQLCheck sends an SQLi argument probe and reports the DB error response."""
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+
+    req = _req(
+        "http://target/graphql",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"query":"{users{id}}"}',
+    )
+    db_error = json.dumps(
+        {"errors": [{"message": 'PostgreSQL syntax error at or near "\'" — You have an error in your SQL syntax'}]}
+    )
+    sent_bodies: list[str] = []
+
+    class FakeClient:
+        async def send(self, request):
+            body = request.body or ""
+            sent_bodies.append(body)
+            if "__schema" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+            if "passwrd" in body:
+                return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+            if "'" in body or " OR " in body.upper() or "user(" in body:
+                return ParsedResponse(200, "OK", {}, db_error)
+            return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+    findings = await GraphQLCheck().scan(req, None, FakeClient())
+    assert any("'" in body or " OR " in body.upper() or "user(" in body for body in sent_bodies), (
+        f"the GraphQL SQLi probe was not sent; bodies: {sent_bodies!r}"
+    )
+    sqli_findings = [
+        finding
+        for finding in findings
+        if finding.type == "graphql"
+        and ("sql" in (finding.name + " " + finding.evidence).lower() or "injection" in finding.name.lower())
+    ]
+    assert sqli_findings, (
+        f"the SQLi DB error response was not reported as a GraphQL finding: "
+        f"{[(f.name, f.evidence[:100]) for f in findings]!r}"
+    )
+
+
+async def test_graphql_batching_claim_is_honest() -> None:
+    """Batching may be advertised in the description/doc only if the scan actually sends it."""
+    import pentool.modules.scanner.checks.graphql as gql_mod
+    from pentool.modules.scanner.checks.graphql import GraphQLCheck
+
+    claim_text = " ".join(
+        [
+            GraphQLCheck.description or "",
+            GraphQLCheck.__doc__ or "",
+            gql_mod.__doc__ or "",
+        ]
+    ).lower()
+    claims_batching = "batch" in claim_text
+
+    req = _req(
+        "http://target/graphql",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body='{"query":"{users{id}}"}',
+    )
+    sent_bodies: list[str] = []
+
+    class FakeClient:
+        async def send(self, request):
+            body = request.body or ""
+            sent_bodies.append(body)
+            return ParsedResponse(200, "OK", {}, '{"data":{"users":[]}}')
+
+    findings = await GraphQLCheck().scan(req, None, FakeClient())
+    assert isinstance(findings, list)
+
+    def _looks_batched(body: str) -> bool:
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return False
+        if isinstance(parsed, list) and len(parsed) >= 2:
+            return True
+        if isinstance(parsed, dict):
+            query = parsed.get("query")
+            if isinstance(query, str) and (query.strip().startswith("[") or query.lower().count("query") >= 2):
+                return True
+        return False
+
+    batch_sent = any(_looks_batched(body) for body in sent_bodies)
+    assert (not claims_batching) or batch_sent, (
+        f"GraphQL description/docstring claims batching but the scan never sent a batched request: {sent_bodies!r}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-9 — dedup key discriminators and the verification skeleton
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_dedup_key_distinguishes_host_and_method() -> None:
+    """Two distinct findings on the same path/parameter but different hosts/methods both survive."""
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+    from pentool.modules.scanner.engine import ScanEngine
+
+    mysql_error = (
+        "You have an error in your SQL syntax; check the manual that corresponds "
+        "to your MySQL server version for the right syntax to use near 'x'"
+    )
+    originals = {"http://a.test/item?id=1", "http://b.test/item?id=1"}
+
+    class FakeClient:
+        async def send(self, request):
+            if request.url in originals:
+                return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+            return ParsedResponse(500, "Error", {}, mysql_error)
+
+        async def get(self, url, headers=None):
+            return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+
+        async def post(self, url, body="", headers=None):
+            return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+
+    seeds = [
+        _req("http://a.test/item?id=1"),
+        _req("http://b.test/item?id=1"),
+        _req("http://a.test/item?id=1", method="POST"),
+    ]
+    engine = ScanEngine(db_path=":memory:", http_client=FakeClient())
+    engine.register_check(SQLiCheck())
+    try:
+        findings = await engine.run_active_on_requests(seed_requests=seeds, check_names=["sqli"])
+    finally:
+        await engine.close()
+
+    sqli = [f for f in findings if f.type == "sqli"]
+    assert sqli, "the deterministic SQLi probe produced no findings"
+    hosts = {urlparse(f.url).hostname for f in sqli}
+    assert hosts == {"a.test", "b.test"}, (
+        f"findings on different hosts with the same path/parameter collapsed: {[(f.url, f.parameter) for f in sqli]!r}"
+    )
+    a_findings = [f for f in sqli if urlparse(f.url).hostname == "a.test"]
+    assert len(a_findings) == 2, (
+        f"the GET and POST findings on a.test collapsed into {len(a_findings)}: "
+        f"{[(f.url, f.request_raw[:20]) for f in a_findings]!r}"
+    )
+    request_methods = {(f.request_raw or "").split(" ", 1)[0] for f in a_findings if f.request_raw}
+    assert request_methods == {"GET", "POST"}, (
+        f"the deduped findings did not preserve the request method discriminator: {request_methods!r}"
+    )
+
+
+def test_base_check_exposes_verification_contract() -> None:
+    """BaseCheck exposes the needs_verification flag and a confirm() verification hook."""
+    from pentool.modules.scanner.base import BaseCheck
+
+    assert hasattr(BaseCheck, "needs_verification"), "BaseCheck must expose needs_verification for the confirm pass"
+    check = BaseCheck()
+    assert isinstance(getattr(check, "needs_verification"), bool), "needs_verification must be a bool flag"
+    assert callable(getattr(check, "confirm", None)), "BaseCheck must expose a confirm() verification hook"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-10 — verification checks (RCE, DOM XSS, OAuth)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_rce_echo_requires_stable_confirmation() -> None:
+    """An echo that disappears on the confirmation repeat is dropped or marked unverified."""
+    from pentool.modules.scanner.checks.rce import RCECheck
+
+    req = _req("http://target/cmd?cmd=ls")
+    id_body = "root@host:~# id\nuid=1000(user) gid=1000(group)\n"
+    state = {"id_hits": 0}
+
+    class FlakyRceClient:
+        async def send(self, request):
+            url = request.url or ""
+            if "id" in url:
+                state["id_hits"] += 1
+                if state["id_hits"] == 1:
+                    return ParsedResponse(200, "OK", {}, id_body)
+                return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+            return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+
+    findings = await RCECheck().scan(req, None, FlakyRceClient(), point=None)
+    unconfirmed = []
+    for finding in findings:
+        if finding.type != "rce":
+            continue
+        downgraded = _is_downgraded(finding.severity, RCECheck)
+        heuristic = _has_heuristic_marker(finding.name, finding.evidence, finding.description)
+        if not (downgraded or heuristic):
+            unconfirmed.append((finding.name, finding.severity, finding.evidence[:120]))
+    assert unconfirmed == [], f"an unstable RCE echo was reported as a confirmed finding: {unconfirmed!r}"
+
+    class StableRceClient:
+        async def send(self, request):
+            if "id" in (request.url or ""):
+                return ParsedResponse(200, "OK", {}, id_body)
+            return ParsedResponse(200, "OK", {}, "<html>ok</html>")
+
+    stable_findings = await RCECheck().scan(req, None, StableRceClient(), point=None)
+    assert any(f.type == "rce" for f in stable_findings), "a stable RCE echo is no longer detected"
+
+
+async def test_dom_xss_safe_js_has_no_finding() -> None:
+    """Safe JS with a source and a sink but no data flow must not be flagged; a real flow must be."""
+    from pentool.modules.scanner.checks.dom_xss import DOMXSSCheck
+
+    req = _req("http://x.test/safe_js")
+    safe_body = "<script>var h = location.hash; document.getElementById('x').innerHTML = 'static';</script>"
+    safe_findings = await DOMXSSCheck().scan(
+        req, ParsedResponse(200, "OK", {"content-type": "text/html"}, safe_body), MagicMock()
+    )
+    assert safe_findings == [], (
+        f"safe JS with source and sink but no data flow was flagged as DOM XSS: "
+        f"{[(f.name, f.evidence[:120]) for f in safe_findings]!r}"
+    )
+
+    flow_body = "<script>var q = location.hash; document.getElementById('x').innerHTML = q;</script>"
+    flow_findings = await DOMXSSCheck().scan(
+        req, ParsedResponse(200, "OK", {"content-type": "text/html"}, flow_body), MagicMock()
+    )
+    assert any(f.type == "dom_xss" for f in flow_findings), "a real source-to-sink DOM XSS flow is no longer detected"
+
+
+def test_oauth_only_real_oauth_parameters() -> None:
+    """OAuth detection triggers only on real OAuth flow parameters, not path substrings."""
+    from pentool.modules.scanner.checks.oauth import _is_oauth
+
+    assert _is_oauth(_req("http://target/oauth/docs")) is False, (
+        "the OAuth check triggered on the path substring /oauth/ without OAuth flow parameters"
+    )
+    assert _is_oauth(_req("http://target/blog?q=oauth")) is False
+    assert _is_oauth(_req("http://target/authorize?client_id=id&response_type=code")) is True
+    assert _is_oauth(_req("http://target/authorize?client_id=id&redirect_uri=https://cb")) is True
+
+
+async def test_oauth_unstable_redirect_is_dropped_or_downgraded() -> None:
+    """An OAuth redirect that disappears on confirmation is dropped or marked unverified."""
+    from pentool.modules.scanner.checks.oauth import _EVIL_REDIRECT, OAuthCheck
+
+    req = _req("http://target/authorize?client_id=id&redirect_uri=https://cb.example")
+    state = {"calls": 0}
+
+    class FlakyOAuthClient:
+        async def send(self, request):
+            state["calls"] += 1
+            if state["calls"] == 1:
+                return ParsedResponse(302, "Found", {"Location": _EVIL_REDIRECT}, "")
+            return ParsedResponse(302, "Found", {"Location": "https://cb.example"}, "")
+
+    findings = [f for f in await OAuthCheck().scan(req, None, FlakyOAuthClient()) if "Open Redirect" in f.name]
+    unconfirmed = []
+    for finding in findings:
+        downgraded = _is_downgraded(finding.severity, OAuthCheck)
+        heuristic = _has_heuristic_marker(finding.name, finding.evidence, finding.description)
+        if not (downgraded or heuristic):
+            unconfirmed.append((finding.name, finding.severity, finding.evidence[:120]))
+    assert unconfirmed == [], f"an unstable OAuth redirect was reported as a confirmed finding: {unconfirmed!r}"
+
+    class StableOAuthClient:
+        async def send(self, request):
+            return ParsedResponse(302, "Found", {"Location": _EVIL_REDIRECT}, "")
+
+    stable_findings = await OAuthCheck().scan(req, None, StableOAuthClient())
+    assert any("Open Redirect" in f.name for f in stable_findings), "a stable OAuth redirect is no longer detected"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-11 — multipart text-field extraction and mutation
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_multipart_fields_are_extracted_and_mutated() -> None:
+    """Multipart text fields become points and mutation replaces the part value keeping the boundary."""
+    from pentool.modules.scanner.mutator import RequestMutator
+
+    boundary = "----PentoolBoundary"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="comment"\r\n\r\n'
+        "hello\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="a.txt"\r\n'
+        "Content-Type: text/plain\r\n\r\n"
+        "filedata\r\n"
+        f"--{boundary}--\r\n"
+    )
+    req = _req(
+        "https://example.test/upload",
+        method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        body=body,
+    )
+    mutator = RequestMutator()
+    points = mutator.extract_points(req)
+    multipart_points = [p for p in points if p.kind == "multipart"]
+    assert multipart_points, f"multipart text fields were not extracted; points: {[(p.kind, p.name) for p in points]!r}"
+    comment_point = next((p for p in multipart_points if p.name == "comment"), None)
+    assert comment_point is not None, (
+        f"the multipart text field 'comment' was not extracted: {[(p.kind, p.name) for p in multipart_points]!r}"
+    )
+
+    mutated = mutator.mutate(req, comment_point, "INJECTED")
+    assert mutated.body.startswith(f"--{boundary}\r\n"), f"the multipart boundary was lost: {mutated.body[:80]!r}"
+    assert mutated.body.rstrip().endswith(f"--{boundary}--"), "the closing multipart boundary was lost"
+    parts = mutated.body.split(f"--{boundary}")
+    comment_part = next((part for part in parts if 'name="comment"' in part), "")
+    file_part = next((part for part in parts if 'name="file"' in part), "")
+    assert "INJECTED" in comment_part, f"the text field value was not mutated: {comment_part!r}"
+    assert "hello" not in comment_part, f"the original text field value was not replaced: {comment_part!r}"
+    assert "filedata" in file_part, f"the file part content was modified: {file_part!r}"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-12 — header points, broken auth baseline, legacy helper
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_header_points_only_present_headers() -> None:
+    """By default only the injectable headers actually present in the request become header points."""
+    from pentool.modules.scanner.mutator import RequestMutator
+
+    mutator = RequestMutator()
+    req_absent = _req("https://example.test/page", headers={"Host": "example.test"})
+    absent_points = [p for p in mutator.extract_points(req_absent) if p.kind == "header"]
+    assert absent_points == [], (
+        f"synthetic header points were created for absent headers: {[p.name for p in absent_points]!r}"
+    )
+
+    req_present = _req(
+        "https://example.test/page",
+        headers={"Host": "example.test", "User-Agent": "ua/1", "Referer": "https://ref.example/"},
+    )
+    present_points = [p for p in mutator.extract_points(req_present) if p.kind == "header"]
+    assert {p.name for p in present_points} == {"User-Agent", "Referer"}, (
+        f"header points must be exactly the present injectable headers: {[p.name for p in present_points]!r}"
+    )
+    ua_point = next(p for p in present_points if p.name == "User-Agent")
+    mutated = mutator.mutate(req_present, ua_point, "INJ")
+    assert mutated.headers.get("User-Agent") == "INJ", "header mutation did not update the request header"
+    assert mutated.headers.get("Host") == "example.test", "header mutation changed an unrelated header"
+
+
+async def test_broken_auth_compares_with_original_response() -> None:
+    """Broken-auth strip must not flag a stripped response identical to the original baseline."""
+    from pentool.modules.scanner.checks.broken_auth import BrokenAuthCheck
+
+    req = _req(
+        "http://target/admin",
+        headers={"Authorization": "Bearer real-token"},
+    )
+    identical_body = "public page body content " * 5
+    original_public = ParsedResponse(200, "OK", {}, identical_body)
+
+    class IdenticalClient:
+        async def get(self, url, headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, identical_body)
+
+        async def post(self, url, body="", headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, identical_body)
+
+    findings = await BrokenAuthCheck().scan(req, original_public, IdenticalClient())
+    flagged = [f.name for f in findings if "No Credentials Required" in f.name]
+    assert flagged == [], f"a stripped response identical to the original was reported as broken auth: {flagged!r}"
+
+    original_protected = ParsedResponse(401, "Unauthorized", {}, "login required " * 5)
+
+    class DifferentClient:
+        async def get(self, url, headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, "admin dashboard secret content " * 5)
+
+        async def post(self, url, body="", headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, "admin dashboard secret content " * 5)
+
+    positive = await BrokenAuthCheck().scan(req, original_protected, DifferentClient())
+    assert any(f.type == "broken_auth" and "No Credentials Required" in f.name for f in positive), (
+        f"a real strip-auth bypass was not reported: {[f.name for f in positive]!r}"
+    )
+
+
+async def test_legacy_detect_injection_is_not_production_contract() -> None:
+    """The legacy body-reflection helper is removed or test-only; the check ignores body reflection."""
+    import pentool.modules.scanner.checks.header_injection as header_mod
+    from pentool.modules.scanner.checks.header_injection import HeaderInjectionCheck
+
+    legacy = getattr(header_mod, "_detect_injection", None)
+    if legacy is not None:
+        doc = (legacy.__doc__ or "").lower()
+        test_only = getattr(legacy, "__test__", None) is False or "test" in doc or "legacy" in doc
+        assert test_only, "the legacy _detect_injection helper is still exported as a production contract"
+
+    class ReflectingClient:
+        async def get(self, url, headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, "X-Injected: header_injected")
+
+        async def post(self, url, body="", headers=None, **kwargs):
+            return ParsedResponse(200, "OK", {}, "X-Injected: header_injected")
+
+    findings = await HeaderInjectionCheck().scan(
+        _req("https://example.test/?q=test"), None, http_client=ReflectingClient()
+    )
+    assert findings == [], f"body reflection alone must not produce a header-injection finding: {findings!r}"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-13 — noisy regexes and heuristics
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+async def test_sensitive_data_requires_key_context() -> None:
+    """A 40-char base64 token without key context must not be reported; real key context is."""
+    from pentool.modules.scanner.checks.sensitive_data import SensitiveDataCheck
+
+    token40 = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/ab"
+    assert len(token40) == 40
+    check = SensitiveDataCheck()
+    req = _req("http://target/page")
+
+    negative = await check.scan(
+        req,
+        ParsedResponse(200, "OK", {}, f"<html><script>var t = '{token40}';</script></html>"),
+        MagicMock(),
+    )
+    assert negative == [], (
+        f"a context-free 40-char base64 token was reported as sensitive data: {[f.name for f in negative]!r}"
+    )
+
+    positive = await check.scan(
+        req,
+        ParsedResponse(200, "OK", {}, f'AWS_SECRET_ACCESS_KEY = "{token40}"'),
+        MagicMock(),
+    )
+    assert any("AWS" in f.name or "Secret" in f.name for f in positive), (
+        f"a real AWS secret with key context was not reported: {[f.name for f in positive]!r}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# SC-14 — actual mutated requests (cookie / path / header / raw URL)
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def test_actual_mutated_requests_cookie_path_and_header() -> None:
+    """Mutated requests preserve method/URL while replacing cookie, path, header and raw URL values."""
+    from pentool.modules.scanner.mutator import RequestMutator
+
+    mutator = RequestMutator()
+    req = _req(
+        "https://example.test/api/123?q=hello",
+        headers={"Host": "example.test", "Cookie": "sid=abc; theme=dark", "User-Agent": "ua/1"},
+    )
+    points = mutator.extract_points(req)
+
+    cookie_point = next(p for p in points if p.kind == "cookie" and p.name == "sid")
+    mutated_cookie = mutator.mutate(req, cookie_point, "INJ")
+    assert mutated_cookie.headers.get("Cookie") == "sid=INJ; theme=dark", (
+        f"cookie mutation did not update only the targeted value: {mutated_cookie.headers!r}"
+    )
+
+    path_point = next(p for p in points if p.kind == "path")
+    mutated_path = mutator.mutate(req, path_point, "999")
+    assert mutated_path.method == "GET"
+    assert "/api/999?q=hello" in mutated_path.url, f"path mutation failed: {mutated_path.url!r}"
+
+    header_point = next((p for p in points if p.kind == "header" and p.name == "User-Agent"), None)
+    assert header_point is not None, "the present User-Agent header did not produce a header point"
+    mutated_header = mutator.mutate(req, header_point, "INJ")
+    assert mutated_header.headers.get("User-Agent") == "INJ"
+
+    raw_capture = "https://collab.pentool.pro/api/collab/oast/c/" + "e" * 32 + "?p=ssrf"
+    get_point = next(p for p in points if p.kind == "get" and p.name == "q")
+    mutated_get = mutator.mutate(req, get_point, raw_capture)
+    assert f"?q={raw_capture}" in mutated_get.url, f"raw URL payload was re-encoded in the request: {mutated_get.url!r}"
