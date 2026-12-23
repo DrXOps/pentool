@@ -166,6 +166,10 @@ class InterceptMixin:
             return
         self._disable_intercept_buttons(hint="✖ Dropped")
         self._intercept_editor_synced = False
+        # No request is waiting anymore: drop the stored raw so a later Special
+        # toggle cannot repaint the discarded request into the cleared editor.
+        self._intercept_raw_full = ""
+        self._intercept_original_raw = ""
         # On Drop: clear the top editor and both bottom panels
         try:
             self.query_one("#intercept-panel", ContentPanel).content_widget.load_text(
@@ -241,7 +245,7 @@ class InterceptMixin:
             # placeholder or a previous request, so never read it into
             # `_intercept_raw_full`. Repaint the waiting request from the stored
             # raw when the panel already exists; otherwise the mount hook paints it.
-            if self._intercept_raw_full:
+            if self._intercept_req is not None and self._intercept_raw_full:
                 if editor is None:
                     try:
                         editor = self.query_one("#intercept-panel", ContentPanel).content_widget

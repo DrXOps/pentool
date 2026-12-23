@@ -452,3 +452,120 @@ class TestInterceptFlow:
             )
             assert app._exception is None
             await service.close()
+
+    async def test_waiting_request_repainted_after_intercept_body_remount(self, monkeypatch, tmp_path) -> None:
+        """D2: Intercept → HTTP History → WS History → Intercept repaints the waiting request."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-remount", "POST", "http://target.test/login", body="user=alice")
+            screen, service, forwarded, dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            await _settle(
+                pilot,
+                300,
+                until=lambda: (
+                    bool(app.query("#intercept-panel"))
+                    and "POST /login HTTP/1.1" in app.query_one("#intercept-panel", ContentPanel).content_widget.text
+                ),
+            )
+            assert screen._intercept_editor_synced is True, "the Intercept editor is not synced before switching"
+            subtabs = app.query_one("#proxy-subtabs")
+
+            await pilot.click("#hdr-tab-2")
+            await _settle(pilot, 200, until=lambda: subtabs.active == "tab-http-history")
+            assert subtabs.active == "tab-http-history", "the HTTP History chip did not activate"
+
+            await pilot.click("#hdr-tab-3")
+            await _settle(
+                pilot,
+                200,
+                until=lambda: subtabs.active == "tab-ws-history" and not app.query("#intercept-panel"),
+            )
+            assert subtabs.active == "tab-ws-history", "the WS History chip did not activate"
+            assert not app.query("#intercept-panel"), "the Intercept body was not unmounted after WS History"
+
+            await pilot.click("#hdr-tab-1")
+            await _settle(
+                pilot,
+                200,
+                until=lambda: subtabs.active == "tab-intercept" and bool(app.query("#intercept-panel")),
+            )
+            await _settle(
+                pilot,
+                300,
+                until=lambda: (
+                    bool(app.query("#intercept-panel"))
+                    and "POST /login HTTP/1.1" in app.query_one("#intercept-panel", ContentPanel).content_widget.text
+                ),
+            )
+            text = app.query_one("#intercept-panel", ContentPanel).content_widget.text
+            assert "POST /login HTTP/1.1" in text, (
+                f"the remounted Intercept editor shows the placeholder instead of the waiting request: {text!r}"
+            )
+            assert "Host:" in text, f"the remounted editor lost the headers: {text!r}"
+            assert "user=alice" in text, f"the remounted editor lost the body: {text!r}"
+            assert "(No requests waiting for intercept)" not in text, "the remounted editor shows the placeholder"
+            assert screen._intercept_editor_synced is True, "the sync flag is inconsistent after the remount"
+
+            await pilot.click(_header_button(app, "forward"))
+            await _settle(pilot, 120, until=lambda: bool(forwarded))
+            assert forwarded, "Forward did not reach the proxy"
+            assert dropped == [], "Forward must not drop the request"
+            forwarded_id, forwarded_modified = forwarded[0]
+            assert forwarded_id == req.id
+            assert forwarded_modified is None, (
+                f"Forward without typing after the remount sent the placeholder as an edit: {forwarded_modified!r}"
+            )
+            assert req.was_modified is False, "an unedited Forward after the remount must not mark the request modified"
+            sent_text = str(app.query_one("#intercept-sent-req").get_text())
+            assert "POST /login HTTP/1.1" in sent_text, (
+                f"the Sent Request panel does not show the original request: {sent_text!r}"
+            )
+            assert "(No requests waiting for intercept)" not in sent_text, (
+                "the Sent Request panel shows the placeholder"
+            )
+            assert app._exception is None
+            await service.close()
+
+    async def test_special_toggle_after_drop_keeps_the_placeholder(self, monkeypatch, tmp_path) -> None:
+        """D2/security: after Drop with no queue, Special must not repaint the dropped request."""
+        reset_event_bus()
+        app = PentoolApp()
+        async with app.run_test(size=(150, 42)) as pilot:
+            await pilot.pause()
+            req = _new_request("req-drop-special", "POST", "http://target.test/login", body="user=alice")
+            screen, service, forwarded, dropped = await _intercept_a_request(app, pilot, monkeypatch, tmp_path, req)
+            await _settle(
+                pilot,
+                300,
+                until=lambda: (
+                    bool(app.query("#intercept-panel"))
+                    and "POST /login HTTP/1.1" in app.query_one("#intercept-panel", ContentPanel).content_widget.text
+                ),
+            )
+            await _click_drop(app, pilot, screen, dropped, forwarded, req)
+            await _settle(
+                pilot,
+                100,
+                until=lambda: (
+                    bool(app.query("#intercept-panel"))
+                    and app.query_one("#intercept-panel", ContentPanel).content_widget.text
+                    == "(No requests waiting for intercept)"
+                ),
+            )
+            assert screen._intercept_req is None, "the dropped request stayed as the waiting request"
+            assert screen._intercept_editor_synced is False, "the cleared editor is still marked synced"
+
+            await pilot.click(_header_button(app, "special"))
+            await _settle(pilot, 60)
+            text = app.query_one("#intercept-panel", ContentPanel).content_widget.text
+            assert text == "(No requests waiting for intercept)", (
+                f"Special repainted the dropped request into the cleared editor: {text!r}"
+            )
+            assert "POST /login" not in text and "user=alice" not in text, (
+                f"the dropped request leaked into the editor after Special: {text!r}"
+            )
+            assert screen._intercept_editor_synced is False, "the editor was marked synced after Drop + Special"
+            assert app._exception is None
+            await service.close()

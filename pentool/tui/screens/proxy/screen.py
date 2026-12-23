@@ -340,6 +340,10 @@ class ProxyScreen(
         if pane.children:
             return
         builder = getattr(self, self._TAB_BUILDERS[tab_id])
+        if tab_id == "tab-intercept":
+            # A fresh Intercept body starts with the placeholder: the editor is no
+            # longer synced with any waiting request until the mount hook repaints it.
+            self._intercept_editor_synced = False
         try:
             # The builder is a `compose()`-style generator (`with Horizontal(...)`
             # blocks and all). It can only run inside a widget's own compose pass,
@@ -456,6 +460,11 @@ class ProxyScreen(
             await pane.remove_children()
         except Exception:
             logger.debug("proxy: sub-tab %s body not unmounted", tab_id, exc_info=True)
+            return
+        if tab_id == "tab-intercept":
+            # The editor widget is gone; a rebuilt body starts with the placeholder,
+            # so the waiting request must be painted again by the mount hook.
+            self._intercept_editor_synced = False
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
     def _subtab_ids(self) -> tuple[tuple[str, str], ...]:
