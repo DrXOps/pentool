@@ -33,12 +33,22 @@ def _pro_license(monkeypatch):
 async def _open_scanner(pilot) -> ScannerScreen:
     await pilot.pause()
     pilot.app.action_switch_module("scanner")
+    screen = None
     for _ in range(120):
         await pilot.pause()
-        screen = pilot.app.module_screen("scanner")
-        if screen is not None and screen._active_tab_id is not None:
+        candidate = pilot.app.module_screen("scanner")
+        if candidate is not None and candidate._active_tab_id is not None:
+            screen = candidate
+            break
+    assert screen is not None, "Scanner screen did not mount with an active tab"
+    # The tab body mounts asynchronously after the active tab id exists; wait for
+    # the target input instead of querying it in the same frame.
+    for _ in range(200):
+        await pilot.pause()
+        tab_id = screen._active_tab_id
+        if tab_id and screen.query(f"#target-input-{tab_id}"):
             return screen
-    raise AssertionError("Scanner screen did not mount with an active tab")
+    raise AssertionError(f"Scanner tab body did not mount (no #target-input-{screen._active_tab_id})")
 
 
 async def _settle(pilot, frames: int = 120, until=None) -> None:
