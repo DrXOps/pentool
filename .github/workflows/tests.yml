@@ -137,6 +137,31 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
+  # BLOCKING (Q8): real security guardrail tests (tests/security, 3 tests) —
+  # export path safety, secret masking in MCP output/audit/logs, licence gate
+  # fails closed. Replaces the former empty `security` job (removed in P0-4).
+  security:
+    name: Security Guardrail Tests (blocking)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run security guardrail tests
+        run: uv run python -m pytest tests/security -q --no-header
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+
   e2e:
     name: E2E Tests (Textual Pilot)
     runs-on: ubuntu-latest
