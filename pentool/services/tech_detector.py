@@ -6,7 +6,7 @@ suggestion.
 
 Detection strategies:
 1. HTTP GET — parse headers + body (basic)
-2. JS rendering (optional) — headless Chromium via SpiderAPI for SPA apps
+2. JS rendering (optional) — Lightpanda headless browser via SpiderAPI for SPA apps
 3. GraphQL introspection probe — POST /graphql with schema query
 4. WordPress version probe — GET /wp-json/wp/v2/ or /readme.html
 """

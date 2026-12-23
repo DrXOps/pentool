@@ -86,7 +86,7 @@ machine — the CA is generated locally in `~/.config/pentool/certs/ca.crt`.
      Certificates → **Authorities** tab (not "Your Certificates") → Import →
      select `ca.crt` → check "Trust this CA to identify websites" → restart
      Firefox.
-   - **Chrome/Chromium:** `chrome://settings/certificates` → Authorities →
+   - **Chrome:** `chrome://settings/certificates` → Authorities →
      Import → select `ca.crt` → check "Trust for identifying websites" →
      restart Chrome.
    - **System-wide (Linux):** commands are shown directly in the dialog for

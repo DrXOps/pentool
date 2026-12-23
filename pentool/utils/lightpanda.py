@@ -1,9 +1,9 @@
 """Lightpanda integration for headless JS rendering (spider crawl / tech detect).
 
 Lightpanda (https://lightpanda.io) is a lightweight browser built in Zig: it
-executes JavaScript and renders the DOM without pulling in a full Chromium +
-Node-driver stack. This is the "invisible-task" engine for pentool — cheap
-(measured ~23 MB RSS/run vs ~456 MB for Playwright+Chromium) and fast.
+executes JavaScript and renders the DOM without pulling in a full browser +
+Node-driver stack. It is the "invisible-task" engine for pentool — cheap
+(measured ~23 MB RSS/run) and fast.
 
 We drive it through its stable CLI (`lightpanda fetch --dump html <url>`), which
 executes JS and prints the serialized post-JS DOM. This gives the rendered HTML
