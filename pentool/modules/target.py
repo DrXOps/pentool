@@ -289,8 +289,8 @@ class SiteMap(BaseSqliteStorage):
         return sorted(node_hosts | explicit_hosts)
 
     def get_scope_rules(self) -> list[str]:
-        """Return all scope rules (exact hosts + wildcards) for display / editing."""
-        return sorted(self._scope_hosts) + sorted(f"*{s}" for s in self._scope_wildcards)
+        """Return all scope rules (exact hosts + normalized wildcards)."""
+        return sorted(self._scope_hosts) + sorted("*" + s.lstrip("*") for s in self._scope_wildcards)
 
     def get_request_count(self, host: str) -> int:
         return sum(n.request_count for n in self._nodes.get(host, {}).values())
@@ -324,9 +324,9 @@ class SiteMap(BaseSqliteStorage):
         norm = self._norm_host(host)
         if norm in self._scope_hosts:
             return True
-        # Check wildcards: host ends with one of the wildcard suffixes.
         for suffix in self._scope_wildcards:
-            if norm.endswith(suffix):
+            suffix = suffix.lstrip("*")
+            if norm.endswith(suffix) or norm == suffix.lstrip("."):
                 return True
         paths = self._nodes.get(host, {})
         return any(n.in_scope for n in paths.values())

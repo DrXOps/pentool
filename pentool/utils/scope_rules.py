@@ -19,6 +19,23 @@ def url_authority(url: str) -> tuple[str, int | None]:
     return host, port
 
 
+def _split_rule(rule: str) -> tuple[str, int | None]:
+    if rule.startswith("["):
+        end = rule.find("]")
+        if end == -1:
+            return rule, None
+        host = rule[1:end]
+        rest = rule[end + 1 :]
+        if rest.startswith(":"):
+            port = rest[1:]
+            return host, int(port) if port.isdigit() else -1
+        return host, None
+    host, sep, port = rule.partition(":")
+    if not sep:
+        return host, None
+    return host, int(port) if port.isdigit() else -1
+
+
 def url_in_scope(url: str, rules: list[str]) -> bool:
     """True when url matches an explicit scope rule; empty rules fail closed."""
     host, port = url_authority(url)
@@ -35,11 +52,11 @@ def url_in_scope(url: str, rules: list[str]) -> bool:
             if host == rest or host.endswith("." + rest):
                 return True
             continue
-        rule_host, sep, rule_port = rule.partition(":")
+        rule_host, rule_port = _split_rule(rule)
         if rule_host != host:
             continue
-        if not sep:
+        if rule_port is None:
             return True
-        if rule_port.isdigit() and port == int(rule_port):
+        if rule_port >= 0 and port == rule_port:
             return True
     return False

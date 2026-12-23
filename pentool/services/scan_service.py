@@ -103,7 +103,6 @@ class ScanService(BaseService):
         self._auth_headers = {}
         if config.seed_requests and config.seed_requests[0].headers:
             self._auth_headers = _extract_auth(dict(config.seed_requests[0].headers))
-
         all_scan_targets, all_forms = await self._collect_targets(config)
         if self._stop_requested:
             self._log("[yellow]STOP[/yellow] Scan stopped after crawl.")
@@ -142,6 +141,8 @@ class ScanService(BaseService):
     async def _collect_targets(self, config: ScanConfig) -> tuple[list[str], list]:
         all_scan_targets: list[str] = []
         all_forms: list = []
+        if not self._scope_rules:
+            self._scope_rules = list({(urlparse(u).netloc or "").lower() for u in config.targets} - {""})
 
         if config.resume and config.resume_targets:
             all_scan_targets = list(config.resume_targets)
@@ -160,13 +161,13 @@ class ScanService(BaseService):
                         )
                         self._send_reused_to_target(base_url, reused)
                         for url in reused:
-                            if self._scope_rules and not url_in_scope(url, self._scope_rules):
+                            if not url_in_scope(url, self._scope_rules):
                                 self._scope_skipped += 1
                                 continue
                             if url not in all_scan_targets:
                                 all_scan_targets.append(url)
                         for form in reused_forms:
-                            if self._scope_rules and not url_in_scope(form.action, self._scope_rules):
+                            if not url_in_scope(form.action, self._scope_rules):
                                 self._scope_skipped += 1
                                 continue
                             if not any(f.action == form.action for f in all_forms):
@@ -184,6 +185,9 @@ class ScanService(BaseService):
                     cached_pages = SpiderAPI.get_cached_pages(base_url)
                     self._log(f"[dim]Spider: using cached pages from Target crawl ({len(cached_pages)} pages)[/dim]")
                     for page_url in cached_pages:
+                        if not url_in_scope(page_url, self._scope_rules):
+                            self._scope_skipped += 1
+                            continue
                         if page_url not in all_scan_targets:
                             all_scan_targets.append(page_url)
                     continue
@@ -236,7 +240,6 @@ class ScanService(BaseService):
                             SpiderForm(
                                 action=base,
                                 method="POST",
-                                page_url="",
                                 fields=[
                                     FormField(
                                         name=str(f.get("name") or ""),
@@ -293,7 +296,7 @@ class ScanService(BaseService):
                         or not fields
                     ):
                         continue
-                    if self._scope_rules and not url_in_scope(action, self._scope_rules):
+                    if not url_in_scope(action, self._scope_rules):
                         continue
                     api.add_request(ParsedRequest(method="POST", url=action), count=False, source=source)
                     parsed = urlparse(action)
@@ -318,9 +321,11 @@ class ScanService(BaseService):
 
     async def _prepare_scope(self, config: ScanConfig) -> list[str]:
         urls = list(config.targets) + [r.url for r in config.seed_requests or [] if getattr(r, "url", None)]
+        fallback = [r for r in dict.fromkeys((urlparse(u).netloc or "").lower() for u in urls) if r]
         db_path = getattr(config, "db_path", "") or ""
         if not db_path:
-            return []
+            logger.warning("ScanService: project scope unavailable — using explicit target scope")
+            return fallback
         try:
             from pentool.api.target_api import TargetAPI
 
@@ -332,17 +337,16 @@ class ScanService(BaseService):
                     host = parsed.netloc or parsed.hostname or ""
                     if not host:
                         continue
-                    before = set(api.get_scope_rules())
                     api.set_in_scope(host, True)
-                    if host not in before and host.split(":")[0].lower() not in before:
-                        self._log(f"[dim]AUTO-SCOPE[/dim] {host}")
+                    self._log(f"[dim]AUTO-SCOPE[/dim] {host}")
                 await api.save()
-                return api.get_scope_rules()
+                rules = api.get_scope_rules()
+                return rules + [r for r in fallback if r not in rules]
             finally:
                 await api.close()
         except Exception:
-            logger.debug("ScanService: scope rules unavailable", exc_info=True)
-            return []
+            logger.warning("ScanService: project scope unavailable — using explicit target scope", exc_info=True)
+            return fallback
 
     _MAX_VARIANTS_PER_TEMPLATE = 5
 
@@ -364,9 +368,10 @@ class ScanService(BaseService):
         skipped_static = 0
         skipped_dedup = 0
         skipped_scope = 0
+        rules = self._scope_rules or list({(urlparse(u).netloc or "").lower() for u in all_scan_targets} - {""})
 
         for t in all_scan_targets:
-            if self._scope_rules and not url_in_scope(t, self._scope_rules):
+            if not url_in_scope(t, rules):
                 skipped_scope += 1
                 continue
             if not is_scannable_url(t):
@@ -472,7 +477,8 @@ class ScanService(BaseService):
             request_delay=config.delay_sec,
             max_rps=config.max_rps,
         )
-
+        if not self._scope_rules:
+            self._scope_rules = list({(urlparse(u).netloc or "").lower() for u in config.targets} - {""})
         try:
             if config.seed_requests:
                 crawled_reqs = [
@@ -485,7 +491,6 @@ class ScanService(BaseService):
                 all_reqs = [
                     ParsedRequest(method="GET", url=url, headers=auth_headers, body="") for url in all_scan_targets
                 ]
-
             _form_reqs: list = []
             for form in post_forms or []:
                 try:
@@ -510,9 +515,7 @@ class ScanService(BaseService):
                     continue
             if _form_reqs:
                 all_reqs = all_reqs + _form_reqs
-
             self._log(f"[bold green]SCAN[/bold green] Running active checks on [bold]{len(all_reqs)}[/bold] requests…")
-
             _collected_tech: list | None = []
             _tech_ready = asyncio.Event()  # AIWorker waits for this Event before WAF steps
 
@@ -562,6 +565,10 @@ class ScanService(BaseService):
                         async def _on_ai_endpoint(url: str) -> None:
                             if url in _discovered_for_scan:
                                 return
+                            if not url_in_scope(url, self._scope_rules):
+                                self._scope_skipped += 1
+                                self._log(f"[dim]SCOPE[/dim] skipped out-of-scope AI endpoint {url}")
+                                return
                             _discovered_for_scan.append(url)
                             self._log(f"[dim]AI endpoint: {url} — crawling[/dim]")
                             try:
@@ -605,7 +612,6 @@ class ScanService(BaseService):
                 ai_payload_queue=ai_payload_queue,
                 waf_bypass_queue=waf_bypass_queue,
             )
-
             if ai_task is not None:
                 try:
                     ai_discovered_urls = await asyncio.wait_for(ai_task, timeout=30.0) or []
@@ -646,26 +652,22 @@ class ScanService(BaseService):
         return all_findings
 
     def _append_result_targets(self, result, base_url: str, all_scan_targets: list[str], all_forms: list) -> None:
-        base_host = urlparse(base_url).netloc
+        scope_rules = self._scope_rules or [(urlparse(base_url).netloc or "").lower()]
         if base_url not in all_scan_targets:
             all_scan_targets.append(base_url)
         for page in result.pages:
-            if self._scope_rules and not url_in_scope(page, self._scope_rules):
+            if urlparse(page).netloc and not url_in_scope(page, scope_rules):
                 self._scope_skipped += 1
                 continue
-            phost = urlparse(page).netloc
-            if (phost == base_host or not phost) and page not in all_scan_targets:
+            if page not in all_scan_targets:
                 all_scan_targets.append(page)
                 self._emit(UrlCrawled(url=page, base_target=base_url, source="spider"))
         for form in result.forms:
             form_url = form.action
             if not form_url.startswith("http"):
                 continue
-            if self._scope_rules and not url_in_scope(form_url, self._scope_rules):
+            if not url_in_scope(form_url, scope_rules):
                 self._scope_skipped += 1
-                continue
-            fhost = urlparse(form_url).netloc
-            if fhost != base_host and fhost:
                 continue
             if form.method.upper() == "GET" and form.fields:
                 params = {f.name: f.value or "test" for f in form.fields}
@@ -679,11 +681,12 @@ class ScanService(BaseService):
                     all_scan_targets.append(form_url)
                     self._emit(UrlCrawled(url=form_url, base_target=base_url, source="spider"))
         for ep in result.endpoints:
-            if self._scope_rules and not url_in_scope(ep.url, self._scope_rules):
+            if not ep.url.startswith("http"):
+                continue
+            if not url_in_scope(ep.url, scope_rules):
                 self._scope_skipped += 1
                 continue
-            ep_host = urlparse(ep.url).netloc
-            if ep.url.startswith("http") and (ep_host == base_host or not ep_host) and ep.url not in all_scan_targets:
+            if ep.url not in all_scan_targets:
                 all_scan_targets.append(ep.url)
                 self._emit(UrlCrawled(url=ep.url, base_target=base_url, source="spider"))
 
@@ -719,7 +722,6 @@ class ScanService(BaseService):
                 return
             if getattr(result, "auth_headers", None):
                 self._auth_headers = dict(result.auth_headers)
-
             if (
                 getattr(config, "hybrid_js", False)
                 and is_lightpanda_available()
@@ -748,7 +750,6 @@ class ScanService(BaseService):
                 except Exception as exc:
                     logger.warning("ScanService: hybrid JS crawl failed: %s", exc, exc_info=True)
                     self._log(f"[dim]JS crawl warn:[/dim] {exc}")
-
             self._log(
                 f"[cyan]CRAWL[/cyan] {base_url} → "
                 f"{len(result.pages)} pages, "
@@ -766,7 +767,6 @@ class ScanService(BaseService):
                     source="spider",
                 )
             )
-
             self._append_result_targets(result, base_url, all_scan_targets, all_forms)
             await self._record_sitemap_urls(config, list(all_scan_targets), forms=result.forms)
 
