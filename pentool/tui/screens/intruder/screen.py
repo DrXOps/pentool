@@ -2673,7 +2673,7 @@ class IntruderScreen(
     # ── Results pipeline (see intruder/results_pipeline.py) ──────────────────
 
     def _on_result(self, result: IntruderResult, tab: _IntruderTabState | None = None) -> None:
-        self._results().on_result(result, tab)
+        self._results().handle_result(result, tab)
 
     def _queue_result_row(self, result: IntruderResult, tab: _IntruderTabState) -> None:
         self._results().queue_result_row(result, tab)
@@ -2720,13 +2720,13 @@ class IntruderScreen(
         return self._results().result_at_row(table, row_index)
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        self._results().on_header_selected(event)
+        self._results().handle_header_selected(event)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        self._results().on_row_selected(event)
+        self._results().handle_row_selected(event)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        self._results().on_row_highlighted(event)
+        self._results().handle_row_highlighted(event)
 
     def _show_detail(self, result: IntruderResult) -> None:
         self._results().show_detail(result)

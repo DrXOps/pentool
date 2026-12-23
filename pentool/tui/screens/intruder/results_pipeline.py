@@ -166,7 +166,7 @@ class ResultsPipeline:
 
     # ── Intake and batching ──────────────────────────────────────────────
 
-    def on_result(self, result: IntruderResult, tab: Any | None = None) -> None:
+    def handle_result(self, result: IntruderResult, tab: Any | None = None) -> None:
         """A result from a tab's attack — written into that tab, not into the active one.
 
         With parallel attacks the tab is captured at start and passed in here; without it
@@ -409,7 +409,7 @@ class ResultsPipeline:
             return tab.filtered_results[row_index]
         return None
 
-    def on_header_selected(self, event: Any) -> None:
+    def handle_header_selected(self, event: Any) -> None:
         host = self._host
         tab = host._active_tab
         if tab is None:
@@ -435,7 +435,7 @@ class ResultsPipeline:
             ),
         )
 
-    def on_row_selected(self, event: Any) -> None:
+    def handle_row_selected(self, event: Any) -> None:
         host = self._host
         tab = host._active_tab
         if tab is None:
@@ -448,7 +448,7 @@ class ResultsPipeline:
             return
         host._show_detail(result)
 
-    def on_row_highlighted(self, event: Any) -> None:
+    def handle_row_highlighted(self, event: Any) -> None:
         if not event.data_table.id:
             return
         # Check whether this belongs to our results-table (per-tab)

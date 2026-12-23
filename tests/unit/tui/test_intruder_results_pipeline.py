@@ -183,8 +183,8 @@ def test_on_result_appends_and_arms_one_flush_timer() -> None:
     host, tab = _host()
     pipeline = host.pipeline
 
-    pipeline.on_result(_result(1), tab)
-    pipeline.on_result(_result(2), tab)
+    pipeline.handle_result(_result(1), tab)
+    pipeline.handle_result(_result(2), tab)
 
     assert [r.request_number for r in tab.all_results] == [1, 2]
     assert [r.request_number for r in tab.pending_saves] == [1, 2]
@@ -200,7 +200,7 @@ def test_background_tab_queues_saves_but_no_rows() -> None:
     host, active_tab = _host()
     other = _IntruderTabState(tab_id="t2", tab_uid="uid-2")
 
-    host.pipeline.on_result(_result(1), other)
+    host.pipeline.handle_result(_result(1), other)
 
     assert len(other.all_results) == 1
     assert len(other.pending_saves) == 1
@@ -212,8 +212,8 @@ def test_background_tab_queues_saves_but_no_rows() -> None:
 def test_flush_paints_batch_saves_once_and_refreshes_header() -> None:
     host, tab = _host()
     pipeline = host.pipeline
-    pipeline.on_result(_result(1), tab)
-    pipeline.on_result(_result(2), tab)
+    pipeline.handle_result(_result(1), tab)
+    pipeline.handle_result(_result(2), tab)
 
     pipeline.flush_results(tab)
 
@@ -231,7 +231,7 @@ def test_flush_after_tab_switch_does_not_paint_another_tab() -> None:
     host, tab = _host()
     other = _IntruderTabState(tab_id="t2", tab_uid="uid-2")
     pipeline = host.pipeline
-    pipeline.on_result(_result(1), tab)
+    pipeline.handle_result(_result(1), tab)
 
     host.active = other
     pipeline.flush_results(tab)
@@ -264,7 +264,7 @@ async def test_save_results_batch_saves_each_and_continues_after_error() -> None
 def test_cancel_result_flush_stops_timer_and_clears_rows() -> None:
     host, tab = _host()
     pipeline = host.pipeline
-    pipeline.on_result(_result(1), tab)
+    pipeline.handle_result(_result(1), tab)
     timer = tab.flush_timer
     assert timer is not None
 
@@ -291,7 +291,7 @@ def test_cancel_result_flush_handles_a_dead_timer() -> None:
 def test_clear_results_clears_state_resets_progress_and_refreshes() -> None:
     host, tab = _host()
     pipeline = host.pipeline
-    pipeline.on_result(_result(1), tab)
+    pipeline.handle_result(_result(1), tab)
     timer = tab.flush_timer
     assert timer is not None
     label = host.widgets[f"progress-label-{tab.tab_id}"]
@@ -329,7 +329,7 @@ def test_results_table_returns_none_without_tab_or_on_query_error() -> None:
 def test_rebuild_drops_queued_rows_and_paints_current_results() -> None:
     host, tab = _host()
     pipeline = host.pipeline
-    pipeline.on_result(_result(1), tab)
+    pipeline.handle_result(_result(1), tab)
     timer = tab.flush_timer
     assert timer is not None
 
@@ -443,8 +443,8 @@ def test_screen_delegates_delegate_to_the_pipeline(monkeypatch) -> None:
     calls: list[tuple] = []
 
     class _PipelineSpy:
-        def on_result(self, result, tab=None):  # noqa: ANN001
-            calls.append(("on_result", result, tab))
+        def handle_result(self, result, tab=None):  # noqa: ANN001
+            calls.append(("handle_result", result, tab))
 
         def flush_results(self, tab):  # noqa: ANN001
             calls.append(("flush_results", tab))
@@ -467,5 +467,5 @@ def test_screen_delegates_delegate_to_the_pipeline(monkeypatch) -> None:
     screen._flush_results(tab)
     screen._cancel_result_flush(tab)
 
-    assert [c[0] for c in calls] == ["on_result", "queue_result_row", "flush_results", "cancel_result_flush"]
+    assert [c[0] for c in calls] == ["handle_result", "queue_result_row", "flush_results", "cancel_result_flush"]
     assert calls[0][1] is result and calls[0][2] is tab
