@@ -172,12 +172,6 @@ class TestMouseIntruderControls:
             assert _render_text(progress) == "8/8", f"progress: {_render_text(progress)!r}"
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-PAUSE-BUTTON: clicking the Pause-labelled control "
-        "(#btn-tab-start, data_action='start') calls _header_start_or_resume -> "
-        "action_start_attack, a no-op while tab.running is True; only Ctrl+P pauses",
-    )
     async def test_click_pause_control_pauses_the_attack(self) -> None:
         """M4: clicking the Pause control must set tab.paused and show ▶▶ Resume."""
         reset_event_bus()
@@ -205,13 +199,6 @@ class TestMouseIntruderControls:
             assert start_btn.label == "▶▶ Resume", f"paused label: {start_btn.label!r}"
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-RESUME-BUTTON: clicking the Resume-labelled control "
-        "(#btn-tab-start, data_action='start') while paused calls _header_start_or_resume -> "
-        "action_resume -> action_start_attack, which returns immediately because tab.running "
-        "is still True, so the attack never resumes",
-    )
     async def test_click_resume_control_resumes_the_attack(self) -> None:
         """M4: after a real pause, clicking the Resume control must clear tab.paused."""
         reset_event_bus()

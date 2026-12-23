@@ -268,12 +268,6 @@ class TestIntruderAttack:
             assert _render_text(progress) == f"{done}/40", f"progress after stop: {_render_text(progress)!r}"
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-PAUSE-BUTTON: clicking the tab's Pause-labelled button "
-        "(#btn-tab-start, data_action='start') calls _header_start_or_resume -> action_start_attack, "
-        "which is a no-op while the attack is running; only Ctrl+P pauses",
-    )
     async def test_click_pause_button_pauses_the_attack(self) -> None:
         """S9/M4: clicking ▮▮ Pause must pause the running attack and flip the label to Resume."""
         reset_event_bus()
