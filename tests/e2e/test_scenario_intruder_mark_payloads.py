@@ -361,14 +361,6 @@ class TestIntruderMarkPayloads:
             assert _counter_text(screen, tab_id).strip() == "", _counter_text(screen, tab_id)
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-PAYLOAD-LOAD: clicking Load (#btn-payload-load) raises "
-        "TypeError: '_IntruderTabState' object is not callable (PayloadSources.pick_and_load "
-        "calls the _active_tab property as a method); secondary DEFECT-INTRUDER-PAYLOAD-DEDUPE: "
-        "load_payloads_from_file keeps duplicate lines, so once Load works a 10-line file with "
-        "one duplicate and a blank line would load 9 entries instead of 8",
-    )
     async def test_load_payload_file_drops_duplicates_and_blank_lines(self, tmp_path) -> None:
         """S12: Load a 10-line file with duplicates and a blank line → 8 unique rows and counter 8."""
         reset_event_bus()
@@ -391,13 +383,6 @@ class TestIntruderMarkPayloads:
             assert "8 line(s)" in _counter_text(screen, tab_id), _counter_text(screen, tab_id)
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-PAYLOAD-LOAD: clicking Load (#btn-payload-load) raises "
-        "TypeError: '_IntruderTabState' object is not callable (PayloadSources.pick_and_load "
-        "calls the _active_tab property as a method), so the S12 load → Remove → Clear flow "
-        "cannot start",
-    )
     async def test_load_remove_and_clear_payloads(self, tmp_path) -> None:
         """S12: Load unique payloads (blank dropped) → Remove one → Clear empties the set."""
         reset_event_bus()
@@ -432,13 +417,6 @@ class TestIntruderMarkPayloads:
             assert _counter_text(screen, tab_id).strip() == "", _counter_text(screen, tab_id)
             assert app._exception is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="DEFECT-INTRUDER-PAYLOAD-LOAD: clicking Load (#btn-payload-load) raises "
-        "TypeError: '_IntruderTabState' object is not callable (PayloadSources.pick_and_load "
-        "calls the _active_tab property as a method), so a missing-file load never reaches "
-        "the error notification",
-    )
     async def test_load_missing_file_notifies_and_keeps_payloads(self, tmp_path) -> None:
         """S12: loading a missing file shows an error notification and leaves the list unchanged."""
         reset_event_bus()
