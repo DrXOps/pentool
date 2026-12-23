@@ -100,9 +100,8 @@ def _get_proc_pool() -> ProcessPoolExecutor | None:
 def shutdown_proc_pool() -> None:
     """Stop the shared CPU pool, releasing its workers' inherited fds.
 
-    With fork, workers inherit all parent fds including the proxy's listening
-    socket on 8080. With spawn (current), workers don't inherit fds, but the
-    pool should still be shut down cleanly on exit to avoid orphan processes.
+    With fork, workers inherit the proxy's listening socket on 8080; with spawn
+    they don't, but the pool is still shut down cleanly to avoid orphans.
     """
     global _PROC_POOL
     pool = _PROC_POOL
@@ -111,21 +110,21 @@ def shutdown_proc_pool() -> None:
         try:
             pool.shutdown(wait=False, cancel_futures=True)
         except Exception as exc:
-            logger.debug("shutdown_proc_pool: %s", exc)
+            logger.debug("shutdown_proc_pool: %s", exc, exc_info=True)
 
 
 def _normalize_url_cpu(url: str) -> str:
     """Modular urllib normalization (fragment, trailing slash) — picklizable.
 
-    The same logic is used by the sync path and by pool workers running in
-    separate processes (ProcessPoolExecutor needs a module-level function,
-    not an instance method — otherwise it won't pickle).
+    Used by the sync path and by ProcessPoolExecutor workers (which need a
+    module-level function, not an instance method, to pickle).
     """
     try:
         parsed = urlparse(url)
         normalized = parsed._replace(fragment="")
         return normalized.geturl().rstrip("/")
     except Exception:
+        logger.debug("spider: URL normalization failed, keeping raw url", exc_info=True)
         return url
 
 
@@ -140,6 +139,7 @@ def _link_cpu_work(raw: str, page_url: str, base_domain: str, respect_scope: boo
         abs_url = urljoin(page_url, raw)
         parsed = urlparse(abs_url)
     except Exception:
+        logger.debug("spider: link resolution failed for %r on %s", raw, page_url, exc_info=True)
         return False, "", ""
     if parsed.scheme not in ("http", "https"):
         return False, "", ""
@@ -168,11 +168,11 @@ class _LxmlSoup:
     __slots__ = ("_tree",)
 
     def __init__(self, html: str, lxml_html) -> None:
-        # fromstring raises on empty/junk HTML; be tolerant by parsing into
-        # a fragment: lxml.html.document_fromstring requires a full document.
+        # fromstring raises on empty/junk HTML; parse a fragment (document_fromstring needs a full doc).
         try:
             self._tree = lxml_html.fromstring(html)
         except Exception:
+            logger.debug("spider: lxml parse failed, using empty tree", exc_info=True)
             self._tree = lxml_html.Element("html")
 
     def find_all(self, name):
@@ -262,6 +262,7 @@ def _iter_form_inputs(form):
         try:
             return list(form.find_all(["input", "textarea", "select"]))
         except Exception:
+            logger.debug("spider: form input query failed, falling back to all tags", exc_info=True)
             return list(form.find_all(True))
     # lxml element — iterate tags via iter()
     tags = ("input", "textarea", "select")
@@ -498,9 +499,9 @@ class AsyncSpider:
             )
             return "http", http_url
         except Exception:
-            # Any other failure (timeout, DNS, connection refused, real TLS
-            # cert error, ...) — leave scheme as-is, let the real crawl hit
-            # (and report) the same error itself.
+            # Other failure (timeout/DNS/TLS/refused): leave scheme as-is, the crawl
+            # reports the same error itself; the traceback shows which one it was.
+            logger.debug("spider: HTTPS probe failed for %s", domain, exc_info=True)
             return scheme, start_url
 
     # ── robots.txt + sitemap.xml ─────────────────────────────────────────────
@@ -541,14 +542,14 @@ class AsyncSpider:
                         await self._fetch_sitemap(session, sitemap_url, result, visited, queue, domain)
             result.total_requests += 1
         except Exception as exc:
-            logger.debug("robots.txt fetch error: %s", exc)
+            logger.debug("robots.txt fetch error: %s", exc, exc_info=True)
 
         # sitemap.xml (fallback if not specified in robots)
         try:
             sitemap_url = f"{base}/sitemap.xml"
             await self._fetch_sitemap(session, sitemap_url, result, visited, queue, domain)
         except Exception as exc:
-            logger.debug("sitemap.xml fetch error: %s", exc)
+            logger.debug("sitemap.xml fetch error: %s", exc, exc_info=True)
 
     async def _fetch_sitemap(
         self,
@@ -586,7 +587,7 @@ class AsyncSpider:
                 for nested in nested_sitemap_urls(text):
                     await self._fetch_sitemap(session, nested, result, visited, queue, domain)
         except Exception as exc:
-            logger.debug("sitemap fetch error %s: %s", sitemap_url, exc)
+            logger.debug("sitemap fetch error %s: %s", sitemap_url, exc, exc_info=True)
 
     # ── page fetch ───────────────────────────────────────────────────────────
 
@@ -734,13 +735,9 @@ class AsyncSpider:
                     return []
                 except Exception as exc:
                     # Non-transient errors — no retry
+                    logger.debug("spider: fetch failed for %s", url, exc_info=True)
                     result.errors.append(f"Error {url}: {exc}")
                     return []
-
-            # All retries exhausted
-            if last_error:
-                result.errors.append(f"Error {url}: {last_error} (after {_RETRY_MAX_ATTEMPTS} attempts)")
-            return []
 
             # All retries exhausted
             if last_error:
@@ -977,6 +974,7 @@ class AsyncSpider:
         try:
             parsed = urlparse(url)
         except Exception:
+            logger.debug("spider: URL parse failed for path variants: %s", url, exc_info=True)
             return variants
         if not self._in_scope(url, base_domain):
             return variants
@@ -1026,6 +1024,7 @@ class AsyncSpider:
             parsed = urlparse(url)
             return domain_in_scope(parsed.netloc, base_domain)
         except Exception:
+            logger.debug("spider: scope check parse failed for %s", url, exc_info=True)
             return False
 
 

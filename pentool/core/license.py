@@ -12,10 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-# PRO-package verify/extract/platform helpers now live in
-# core/license_update.py (stage 6) — re-exported here under the same names so
-# existing call sites don't change. The import moved into the top block: it used
-# to sit after the constants, which raised E402 on every edit of this file.
+# Re-exported from core/license_update.py (stage 6) under the same names so existing
+# call sites don't change (the import lives in the top block to avoid E402).
 from pentool.core.license_update import current_platform as _current_platform
 from pentool.core.license_update import safe_extract_tar as _safe_extract_tar
 from pentool.core.license_update import verify_pro_package_signature as _verify_pro_package_signature
@@ -34,7 +32,7 @@ def _base_version(v: str) -> str:
 
         return Version(v).base_version
     except Exception:
-        # Fallback: strip everything from the first non X.Y.Z separator.
+        logger.debug("license: packaging version parse failed, using regex fallback", exc_info=True)
         import re
 
         m = re.match(r"^\d+(\.\d+)*", v)
@@ -62,20 +60,17 @@ def _describe_network_error(exc: BaseException) -> str:
     reason = f"{kind}: {detail}" if detail else kind
     return f"{reason} ({_LICENSE_API_BASE})"
 
+
 # PRO package delivery
 PRO_PACKAGE_DIR = Path.home() / ".pentool" / "pro"
 
-# ed25519 public key (base64) matching pentool-backend's LICENSE_SIGNING_KEY.
-# Every /api/validate and /api/trial/start response is signed server-side —
-# the client verifies the signature (over a canonical payload including
-# machine_id + ts) before trusting valid/plan/features, and persists the
-# signature alongside the cached verdict so ~/.pentool/license.dat itself is
-# tamper-evident: hand-editing it to say {"valid": true, "plan": "pro"} no
-# longer works, because the signature won't match the edited fields.
+# ed25519 public key (base64) matching pentool-backend's LICENSE_SIGNING_KEY. Every
+# /api/validate and /api/trial/start verdict is signed over a canonical payload
+# (machine_id + ts) and the signature is cached with it, so ~/.pentool/license.dat is
+# tamper-evident: hand-editing valid/plan breaks the signature check.
 _LICENSE_SIGNING_PUBLIC_KEY_B64 = "1yrqLbj5Ei2/NpBBAg/mAn2hSZazTKoq909spi8LqT0="
 
-# How long a signed server verdict remains trusted without re-validating
-# online — same value as the previous unsigned last_check grace period.
+# How long a signed server verdict is trusted without re-validating online.
 _SIGNATURE_MAX_AGE_SECONDS = _GRACE_PERIOD_DAYS * 24 * 3600
 
 
@@ -118,14 +113,14 @@ def get_machine_id() -> str:
         if mid and mid != "uninitialized":
             return hashlib.sha256(mid.encode()).hexdigest()[:32]
     except Exception:
-        pass
+        logger.debug("license: /etc/machine-id not readable", exc_info=True)
     # 2. /var/lib/dbus/machine-id — alternative path
     try:
         mid = Path("/var/lib/dbus/machine-id").read_text(encoding="utf-8").strip()
         if mid:
             return hashlib.sha256(mid.encode()).hexdigest()[:32]
     except Exception:
-        pass
+        logger.debug("license: /var/lib/dbus/machine-id not readable", exc_info=True)
     # 3. Fallback: hostname + MAC (as it used to be)
     try:
         import socket
@@ -135,6 +130,7 @@ def get_machine_id() -> str:
         raw = f"{hostname}:{mac}"
         return hashlib.sha256(raw.encode()).hexdigest()[:32]
     except Exception:
+        logger.debug("license: machine-id sources unavailable, using hostname", exc_info=True)
         return hashlib.sha256(platform.node().encode()).hexdigest()[:32]
 
 
@@ -142,11 +138,9 @@ def _load_cached() -> dict | None:
     try:
         if _LICENSE_FILE.exists():
             data = json.loads(_LICENSE_FILE.read_text(encoding="utf-8"))
-            # A cache holding valid JSON that is not an object (`[]`, `"x"`,
-            # `null`) used to reach get_license() and raise AttributeError on
-            # `.get(...)` — an unhandled path out of the license check, which
-            # is exactly the shape that turns into a free pass upstream. Treat
-            # it like an unreadable file: no cached verdict.
+            # A cache holding valid JSON that is not an object (`[]`, `"x"`, `null`) used
+            # to reach get_license() and raise AttributeError on `.get(...)` — an unhandled
+            # path out of the license check. Treat it like an unreadable file: no verdict.
             if not isinstance(data, dict):
                 logger.warning(
                     "license: cached state is not a JSON object (%s) — ignored",
@@ -222,6 +216,7 @@ def _verify_license_signature(
     except InvalidSignature:
         return False
     except Exception:
+        logger.debug("license: signature verification error", exc_info=True)
         return False
 
 
@@ -503,6 +498,7 @@ async def activate_license(key: str) -> LicenseInfo:
             error="" if valid else data.get("message", "Activation failed"),
         )
     except Exception as exc:
+        logger.warning("license: activate request failed", exc_info=True)
         return LicenseInfo(
             valid=False,
             plan="free",
@@ -556,6 +552,7 @@ async def reassign_license(key: str) -> LicenseInfo:
                 # After reassign — activate fully (fetch the signed response)
                 return await activate_license(key)
     except Exception as exc:
+        logger.warning("license: reassign request failed", exc_info=True)
         return LicenseInfo(
             valid=False,
             plan="free",
@@ -585,12 +582,12 @@ async def deactivate_license() -> None:
                     ssl=False,
                 )
         except Exception:
-            pass  # server unreachable — at least reset locally
+            logger.debug("license: deactivate server call failed", exc_info=True)  # reset locally anyway
     try:
         if _LICENSE_FILE.exists():
             _LICENSE_FILE.unlink()
     except Exception:
-        pass
+        logger.debug("license: license cache not removed", exc_info=True)
     invalidate_session_license()
 
 
@@ -671,6 +668,7 @@ async def start_trial() -> LicenseInfo:
                     error=data.get("message", "Trial could not be started."),
                 )
     except Exception as exc:
+        logger.warning("license: trial request failed", exc_info=True)
         return LicenseInfo(
             valid=False,
             plan="free",
@@ -709,12 +707,12 @@ def _read_pro_meta() -> dict:
             if isinstance(data, dict):
                 return data
     except Exception:
-        pass
+        logger.debug("license: PRO meta not readable", exc_info=True)
     try:
         if _PRO_BUILD_MARKER.exists():
             return {"build_id": _PRO_BUILD_MARKER.read_text(encoding="utf-8").strip(), "free_version": ""}
     except Exception:
-        pass
+        logger.debug("license: legacy PRO build marker not readable", exc_info=True)
     return {}
 
 
@@ -763,6 +761,7 @@ def is_pro_package_compatible() -> tuple[bool, str]:
     try:
         from pentool import __version__ as current_version
     except Exception:
+        logger.debug("license: installed version not readable", exc_info=True)
         current_version = ""
 
     meta = _read_pro_meta()
@@ -894,6 +893,7 @@ async def _fetch_pro_build_id(plat: str) -> str | None:
                 data = await resp.json()
                 return data.get("build_id")
     except Exception:
+        logger.debug("license: PRO build_id not fetched", exc_info=True)
         return None
 
 
@@ -937,7 +937,7 @@ async def check_and_update_pro_package() -> "ProSyncResult":
         try:
             _write_pro_meta(local_build_id)
         except Exception:
-            pass
+            logger.debug("license: PRO build meta not refreshed", exc_info=True)
         return ProSyncResult(updated=False, warning="")
 
     updated = await download_pro_package(info.license_key, info.machine_id)
