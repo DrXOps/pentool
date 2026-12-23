@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from textual.app import App
+from textual.widgets import Tree
 
 from pentool.core.event_bus import EventBus, override_event_bus
 from pentool.tui.screens.target import screen as target_module
@@ -475,6 +476,37 @@ class TestAutoDetectTech:
             await screen._auto_detect_tech("example.com")
             assert notify.call_args.args[0] == "⚠️ TechDetect error for example.com: network down"
             assert log.error.called
+
+    @pytest.mark.asyncio
+    async def test_auto_detect_tech_refreshes_tree_leaf(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        api = _FakeTargetApi(tree={"example.com": [_FakeNode("/")]})
+        detect = AsyncMock(return_value={"language": "PHP"})
+        monkeypatch.setattr("pentool.services.tech_detector.detect_tech", detect)
+        monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
+
+        async with _mounted(api) as (_host, screen, _pilot):
+            assert await screen.wait_sitemap_ready(timeout=2.0) is True
+            screen.notify_user = MagicMock()  # type: ignore[method-assign]
+            tree = screen.query_one("#site-tree", Tree)
+            host_node = next(
+                node
+                for node in tree.root.children
+                if isinstance(node.data, dict) and node.data.get("host") == "example.com"
+            )
+
+            def _tech_labels() -> list[str]:
+                return [
+                    str(c.label)
+                    for c in host_node.children
+                    if isinstance(c.data, dict) and c.data.get("type") == "tech"
+                ]
+
+            await screen._auto_detect_tech("example.com")
+            assert _tech_labels() == ["PHP"]
+
+            detect.return_value = {"language": "Ruby"}
+            await screen._auto_detect_tech("example.com")
+            assert _tech_labels() == ["Ruby"], "tech re-detection must replace the old leaf, not stack a second one"
 
 
 class _FakeResponse:

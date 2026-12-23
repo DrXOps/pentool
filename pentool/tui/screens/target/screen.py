@@ -565,8 +565,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         # Walk the segment tree, creating/reusing dir nodes, then add the leaf.
         parent = host_node
         for i, seg in enumerate(segments):
-            if not seg:  # skip empty segments between slashes
-                continue
             is_last = i == len(segments) - 1
             if is_last:
                 methods_str = " ".join(sorted(node.methods)) if node.methods else "GET"
@@ -823,7 +821,8 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             for h in old_hosts:
                 api.set_in_scope(h, False)
             for w in old_wildcards:
-                api.set_in_scope(f"*{w}", False)
+                # SiteMap stores wildcard suffixes without "*"; tolerate a star-prefixed entry too.
+                api.set_in_scope(w if w.startswith("*") else f"*{w}", False)
             # Set new rules
             for h in hosts:
                 api.set_in_scope(h, True)
@@ -860,8 +859,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             await api.save()
             tree_data = api.get_tree()
             self._build_tree(tree_data)
-            display = host if not host.startswith("*") else f"*{host}"
-            msg = f"{'Added' if in_scope else 'Removed'} {display} {'to' if in_scope else 'from'} scope"
+            msg = f"{'Added' if in_scope else 'Removed'} {host} {'to' if in_scope else 'from'} scope"
             self.notify_user(msg, severity="information")
             # Mirror the change into ProxyServer.scope — keep both modules in sync
             # Skip for wildcards (Proxy handles its own scope rules)
@@ -1283,9 +1281,11 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # reported as "never awaited").
             return
         self._sitemap_dirty = False
+        coro = self._do_save_sitemap()
         try:
-            self._start_save_worker(self._do_save_sitemap(), f"target-save-{time.monotonic_ns()}")
+            self._start_save_worker(coro, f"target-save-{time.monotonic_ns()}")
         except Exception:
+            coro.close()
             self._sitemap_dirty = True
             logger.error("target: site map flush not started", exc_info=True)
 
@@ -1319,7 +1319,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                     # Remove old tech node if exists
                     to_remove = [c for c in child.children if isinstance(c.data, dict) and c.data.get("type") == "tech"]
                     for c in to_remove:
-                        child.remove(c)
+                        c.remove()
                     # Add new tech node
                     tech_str = _format_tech_profile(profile)
                     if tech_str:

@@ -590,7 +590,7 @@ class TestScopeActions:
             api.tree = {"*wild.example": [_FakeNode("/", {"GET"}, 1, in_scope=True)]}
             await _unwrap("_set_scope_worker")(screen, "*wild.example", True)
             await asyncio.sleep(0)
-            assert notify.call_args.args[0] == "Added **wild.example to scope"
+            assert notify.call_args.args[0] == "Added *wild.example to scope"
             assert not [m for m in host.posted if isinstance(m, SyncScopeToProxy)]
             assert auto.await_count == 1
 
@@ -620,7 +620,7 @@ class TestScopeActions:
     async def test_scope_rules_dialog_and_sync_worker(self, monkeypatch: pytest.MonkeyPatch) -> None:
         api = _FakeTargetApi(tree={"new.example": [_FakeNode("/", {"GET"}, 1)]})
         api.sitemap._scope_hosts = {"old.example"}
-        api.sitemap._scope_wildcards = {"*.old.example"}
+        api.sitemap._scope_wildcards = {".old.example", "*.legacy.example"}
         monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
         from pentool.core import config as config_mod
 
@@ -663,6 +663,9 @@ class TestScopeActions:
             screen._sync_scope_rules = sync_worker  # type: ignore[method-assign]
             await _unwrap("_sync_scope_rules")(screen, ["new.example", "*.wild.example"])
             assert ("old.example", False) in api.set_scope_calls
+            assert ("*.old.example", False) in api.set_scope_calls, "canonical wildcard suffix must get exactly one *"
+            assert ("*.legacy.example", False) in api.set_scope_calls, "a star-prefixed entry must not become **"
+            assert not [host_arg for host_arg, _value in api.set_scope_calls if host_arg.startswith("**")]
             assert ("*.wild.example", True) in api.set_scope_calls
             assert api.saved == 1
             assert host._proxy.set_scope_calls == [["new.example"]]
@@ -1045,7 +1048,7 @@ class TestShowUnmountAndLifecycleHooks:
 
 class TestTechNodeFlushAndLoadBranches:
     @pytest.mark.asyncio
-    async def test_update_tech_node_adds_leaf_and_replacement_is_broken(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_update_tech_node_replaces_and_removes_leaf(self, monkeypatch: pytest.MonkeyPatch) -> None:
         api = _FakeTargetApi(tree={"example.com": [_FakeNode("/", {"GET"}, 1)]})
         api.sitemap._scope_hosts = {"example.com"}
         log = MagicMock()
@@ -1061,14 +1064,15 @@ class TestTechNodeFlushAndLoadBranches:
             tech_children = [c for c in example.children if isinstance(c.data, dict) and c.data.get("type") == "tech"]
             assert [str(c.label) for c in tech_children] == ["PHP"]
 
-            # Known production defect: TreeNode.remove() takes no argument, so
-            # `child.remove(c)` inside _update_tech_node raises TypeError, which is
-            # swallowed at DEBUG — the old tech leaf is never replaced/removed.
             log.reset_mock()
             screen._update_tech_node("example.com", {"language": "Ruby"})
             tech_children = [c for c in example.children if isinstance(c.data, dict) and c.data.get("type") == "tech"]
-            assert [str(c.label) for c in tech_children] == ["PHP"]
-            assert log.debug.called
+            assert [str(c.label) for c in tech_children] == ["Ruby"], "the new tech leaf must replace the old one"
+            assert not log.debug.called, "replacing the tech leaf must not hit the exception path"
+
+            screen._update_tech_node("example.com", {})
+            tech_children = [c for c in example.children if isinstance(c.data, dict) and c.data.get("type") == "tech"]
+            assert tech_children == [], "an empty profile must remove the stale tech leaf"
 
             screen._update_tech_node("missing.example", {"language": "PHP"})
             assert str(example.label).startswith("★ example.com")
@@ -1112,15 +1116,21 @@ class TestTechNodeFlushAndLoadBranches:
             start_worker.assert_not_called()
 
             screen._sitemap_dirty = True
+            failed_coro = None
 
             def failing_start(coro, name: str) -> None:
-                coro.close()
+                nonlocal failed_coro
+                failed_coro = coro
                 raise RuntimeError("no worker")
 
             screen._start_save_worker = failing_start  # type: ignore[method-assign]
             log.reset_mock()
             screen._flush_sitemap_sync()
             assert screen._sitemap_dirty is True
+            assert failed_coro is not None
+            assert inspect.getcoroutinestate(failed_coro) == "CORO_CLOSED", (
+                "the unscheduled save coroutine must be closed on the error path"
+            )
             assert any("flush not started" in str(c) for c in log.error.call_args_list)
 
             real_save = screen._do_save_sitemap
