@@ -553,10 +553,10 @@ def _do_browser_fetch_sync(app: Any, urls: list[str]) -> bool:
     proxy_port = app._proxy.port or 8080
     proxy_url = f"http://{proxy_host}:{proxy_port}"
 
-    # Lightpanda binary (third-party, not a pip dep) drives --real now. It
+    # Lightpanda binary (third-party, not a pip dep) drives --real capture. It
     # executes JS and, with --http-proxy + --ca-cert, sends the real request
-    # through OUR MITM proxy so it lands in HTTP History + Target (same as
-    # the old Chromium/Playwright path, without the Node/browser stack).
+    # through OUR MITM proxy so it lands in HTTP History + Target, with no
+    # Node/browser stack to install or run.
     import pentool.utils.lightpanda as _lp
 
     # Trust our MITM CA so HTTPS captures work (not just HTTP).
