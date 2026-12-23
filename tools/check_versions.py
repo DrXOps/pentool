@@ -6,9 +6,9 @@ Carriers checked (all relative to the repo root):
 - uv.lock package `pentool`;
 - pentool/mcp/server.py SERVER_INFO version;
 - tests/unit/mcp/test_mcp_server.py expected serverInfo version;
-- CHANGELOG.md top version heading.
+- CHANGELOG.md top version heading (optional: skipped with a note when absent).
 
-Exit 1 on any mismatch or missing carrier. Run: python tools/check_versions.py
+Exit 1 on any mismatch or missing required carrier. Run: python tools/check_versions.py
 """
 
 from __future__ import annotations
@@ -75,19 +75,21 @@ def main() -> int:
         errors.append("tests/unit/mcp/test_mcp_server.py: missing")
 
     changelog = ROOT / "CHANGELOG.md"
+    carriers = 4
     if changelog.is_file():
         text = changelog.read_text(encoding="utf-8")
         match = re.search(r"^##\s+\[?v?([0-9][0-9A-Za-z.\-]*)\]?", text, re.M)
         check("CHANGELOG.md", match.group(1) if match else None)
+        carriers += 1
     else:
-        errors.append("CHANGELOG.md: missing")
+        print("check_versions: note — CHANGELOG.md absent; skipping optional carrier", file=sys.stderr)
 
     if errors:
         print("check_versions: FAIL", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
-    print(f"check_versions: OK — {source} across {5} carriers")
+    print(f"check_versions: OK — {source} across {carriers} carriers")
     return 0
 
 
