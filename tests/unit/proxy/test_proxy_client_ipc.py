@@ -281,16 +281,128 @@ def _install_fake_psutil(monkeypatch, connections=None, process_factory=None, ne
     return mod
 
 
+def _install_fake_probe_sockets(monkeypatch, fail_sequence=None):
+    """Fake TCP probe sockets for _port_is_free; fail_sequence[i] True -> bind raises OSError."""
+    outcomes = list(fail_sequence or [])
+    created = []
+
+    class _ProbeSocket:
+        def __init__(self):
+            self.closed = False
+            self.bound = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.closed = True
+            return False
+
+        def bind(self, addr):
+            fail = outcomes.pop(0) if outcomes else False
+            if fail:
+                raise OSError("address already in use")
+            self.bound = addr
+
+    def _factory(*args):
+        sock = _ProbeSocket()
+        created.append(sock)
+        return sock
+
+    monkeypatch.setattr(client_mod.socket, "socket", _factory)
+    return created
+
+
+def test_port_is_free_true_when_bind_succeeds(monkeypatch):
+    sockets = _install_fake_probe_sockets(monkeypatch)
+    c = _client()
+    assert c._port_is_free() is True
+    assert len(sockets) == 1
+    assert sockets[0].bound == ("127.0.0.1", 1234)
+    assert sockets[0].closed is True
+
+
+def test_port_is_free_false_when_bind_fails(monkeypatch):
+    sockets = _install_fake_probe_sockets(monkeypatch, fail_sequence=[True])
+    c = _client()
+    assert c._port_is_free() is False
+    assert sockets[0].bound is None
+    assert sockets[0].closed is True
+
+
 def test_kill_stale_daemon_kills_matching_proxy_daemon(monkeypatch):
     conn = types.SimpleNamespace(status="LISTEN", laddr=types.SimpleNamespace(port=1234), pid=42)
     proc = types.SimpleNamespace(cmdline=lambda: ["python", "-m", "pentool.proxy.daemon"])
     _install_fake_psutil(monkeypatch, connections=[conn], process_factory=lambda pid: proc)
+    probes = _install_fake_probe_sockets(monkeypatch)
     killed = []
     monkeypatch.setattr(client_mod.os, "kill", lambda pid, sig: killed.append((pid, sig)))
     monkeypatch.setattr(time, "sleep", lambda s: None)
     c = _client()
     c._kill_stale_daemon()
     assert killed == [(42, client_mod.signal.SIGTERM)]
+    # Port became free on the first check, so the wait loop broke immediately.
+    assert len(probes) == 1
+    assert probes[0].closed is True
+
+
+def test_kill_stale_daemon_breaks_when_process_disappears(monkeypatch):
+    conn = types.SimpleNamespace(status="LISTEN", laddr=types.SimpleNamespace(port=1234), pid=42)
+    calls = {"process": 0}
+
+    class _NoSuch(Exception):
+        pass
+
+    class _FakeProcess:
+        def cmdline(self):
+            return ["python", "-m", "pentool.proxy.daemon"]
+
+    def _proc(pid):
+        calls["process"] += 1
+        if calls["process"] == 1:
+            return _FakeProcess()
+        raise _NoSuch("gone")
+
+    mod = _install_fake_psutil(monkeypatch, connections=[conn], process_factory=_proc)
+    mod.NoSuchProcess = _NoSuch
+    probes = _install_fake_probe_sockets(monkeypatch, fail_sequence=[True])
+    killed = []
+    monkeypatch.setattr(client_mod.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    c = _client()
+    c._kill_stale_daemon()
+    assert killed == [42]
+    assert calls["process"] == 2  # scan lookup + one confirmation check
+    assert len(probes) == 1
+    assert probes[0].closed is True
+
+
+def test_kill_stale_daemon_loops_while_port_busy_then_breaks(monkeypatch):
+    conn = types.SimpleNamespace(status="LISTEN", laddr=types.SimpleNamespace(port=1234), pid=42)
+    calls = {"process": 0}
+
+    class _FakeProcess:
+        def cmdline(self):
+            return ["python", "-m", "pentool.proxy.daemon"]
+
+    def _proc(pid):
+        calls["process"] += 1
+        return _FakeProcess()
+
+    _install_fake_psutil(monkeypatch, connections=[conn], process_factory=_proc)
+    probes = _install_fake_probe_sockets(monkeypatch, fail_sequence=[True, True, False])
+    killed = []
+    sleeps = []
+    monkeypatch.setattr(client_mod.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
+    c = _client()
+    c._kill_stale_daemon()
+    assert killed == [42]
+    assert calls["process"] == 3  # scan + two confirmation checks
+    assert len(probes) == 3
+    assert len(sleeps) == 3
+    assert all(s == 0.02 for s in sleeps)
+    assert all(p.closed for p in probes)
 
 
 def test_kill_stale_daemon_ignores_unrelated_and_missing_processes(monkeypatch):

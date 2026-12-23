@@ -1,25 +1,16 @@
 """ProxyClient — TUI-side facade over the isolated proxy daemon (P.3).
 
-The proxy runs in its OWN process (see proxy/daemon.py). This client:
+The proxy runs in its OWN process (see proxy/daemon.py); this client spawns it
+on demand, talks to it over TWO unix sockets (JSON command replies on one,
+push events on the other), mirrors ProxyServer's public API as a drop-in, and
+re-emits daemon events into the TUI-side EventBus via a background reader
+thread so downstream subscribers keep working unchanged.
 
-  * spawns the daemon subprocess on demand;
-  * talks to it over TWO unix sockets (JSON commands/replies on one,
-    push events on the other);
-  * mirrors the public API of ProxyServer (start/stop/is_running/port/host/
-    scope/intercept_*/set_intercept/set_scope/set_enforce_scope) so the TUI can
-    treat it as a drop-in, without holding the ProxyServer object in memory;
-  * runs a background reader thread on the event socket that re-emits proxy
-    lifecycle events (ProxyRequestCaptured / ProxyRequestCompleted) back into
-    the TUI-side EventBus, so downstream subscribers (HTTP History storage,
-    ProxyScreen rows, SiteMap) keep working unchanged.
+Two sockets are deliberate: if push events shared the command socket, an event
+arriving mid-command would be read as the reply and silently corrupt the
+protocol.
 
-Two sockets are deliberate. The command socket is request/reply (one line in,
-one line out). If push events shared that socket, an event arriving mid-
-command would be read by ``_command`` as the reply and silently corrupt the
-protocol. Separating the channels removes that whole class of bug.
-
-Nothing in the TUI shares an asyncio loop or EventBus with the proxy anymore —
-that is what removes the proxy-on-daemon-thread teardown races.
+Nothing in the TUI shares an asyncio loop or EventBus with the proxy.
 """
 
 from __future__ import annotations
@@ -199,6 +190,15 @@ class ProxyClient:
             logger.warning("_kill_stale_daemon: cannot scan connections on this system")
         except Exception as exc:
             logger.debug("_kill_stale_daemon: %s", exc)
+
+    def _port_is_free(self) -> bool:
+        """True when nothing is listening on self.host:self.port."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind((self.host, self.port))
+            return True
+        except OSError:
+            return False
 
     def _wait_socket(self, path: str) -> socket.socket | None:
         """Wait for `path` to appear and be connectable (fast poll, 10 s worst case)."""
