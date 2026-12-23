@@ -23,14 +23,13 @@ from pentool.modules.spider import DEFAULT_MAX_DEPTH, DEFAULT_MAX_PAGES, FormFie
 from pentool.services.base_service import BaseService
 from pentool.utils.auth_headers import extract_auth_headers
 from pentool.utils.lightpanda import is_lightpanda_available
+from pentool.utils.scope import url_in_scope
 
 logger = get_logger(__name__)
 
 
 @dataclass
 class ScanConfig:
-    """Configuration for a single scan run."""
-
     targets: list[str]
     seed_requests: list = field(default_factory=list)  # list[ParsedRequest]
     check_names: list[str] | None = None
@@ -55,8 +54,6 @@ class ScanConfig:
 
 
 class ScanService(BaseService):
-    """Orchestrates: Spider → URL collection → ScanEngine → EventBus (no Textual)."""
-
     def __init__(
         self,
         scanner_api: ScannerAPI,
@@ -70,11 +67,10 @@ class ScanService(BaseService):
         self._spider = spider_api
         self._stop_requested = False
         self._auth_headers: dict = {}
-
-    # ── public API ─────────────────────────────────────────────────────────────
+        self._scope_rules: list[str] = []
+        self._scope_skipped = 0
 
     def request_stop(self) -> None:
-        """Request stop (thread-safe)."""
         self._stop_requested = True
         if self._spider is not None:
             self._spider.stop()
@@ -100,6 +96,8 @@ class ScanService(BaseService):
         )
 
         await self._record_sitemap_urls(config, list(config.targets), source="scanner")
+        self._scope_rules = await self._prepare_scope(config)
+        self._scope_skipped = 0
         from pentool.utils.auth_headers import extract_auth_headers as _extract_auth
 
         self._auth_headers = {}
@@ -122,7 +120,6 @@ class ScanService(BaseService):
 
         self._emit(ScanProgressEvent(done=0, total=len(all_scan_targets), scanning=True, source="scanner"))
 
-        # Optional auto-login when crawl never learned a session.
         if config.auto_login and config.login and not self._auth_headers:
             await self._try_auto_login(config)
 
@@ -143,7 +140,6 @@ class ScanService(BaseService):
         return all_findings
 
     async def _collect_targets(self, config: ScanConfig) -> tuple[list[str], list]:
-        """Phase 1: collect scan targets via crawl or resume."""
         all_scan_targets: list[str] = []
         all_forms: list = []
 
@@ -156,23 +152,26 @@ class ScanService(BaseService):
             for base_url in config.targets:
                 if self._stop_requested:
                     break
-                # Reuse SiteMap when it holds discovered paths; else crawl.
                 if getattr(config, "reuse_sitemap", True):
                     reused, reused_forms = await self._sitemap_targets_for(config, base_url)
                     if any(urlparse(url).path not in ("", "/") for url in reused):
                         self._log(
-                            f"[dim]SiteMap: reusing {len(reused)} URL(s), "
-                            f"{len(reused_forms)} POST form(s) for {base_url}[/dim]"
+                            f"[dim]SiteMap: reusing {len(reused)} URL(s), {len(reused_forms)} POST form(s) for {base_url}[/dim]"
                         )
                         self._send_reused_to_target(base_url, reused)
                         for url in reused:
+                            if self._scope_rules and not url_in_scope(url, self._scope_rules):
+                                self._scope_skipped += 1
+                                continue
                             if url not in all_scan_targets:
                                 all_scan_targets.append(url)
                         for form in reused_forms:
+                            if self._scope_rules and not url_in_scope(form.action, self._scope_rules):
+                                self._scope_skipped += 1
+                                continue
                             if not any(f.action == form.action for f in all_forms):
                                 all_forms.append(form)
                         continue
-                # If Target already crawled this host, reuse its results (pages + forms).
                 cached = SpiderAPI.get_cached_result(base_url)
                 if cached is not None and cached.pages:
                     self._log(
@@ -180,6 +179,13 @@ class ScanService(BaseService):
                         f"({len(cached.pages)} pages, {len(cached.forms)} forms)[/dim]"
                     )
                     self._append_result_targets(cached, base_url, all_scan_targets, all_forms)
+                    continue
+                if SpiderAPI.has_cached_result(base_url):
+                    cached_pages = SpiderAPI.get_cached_pages(base_url)
+                    self._log(f"[dim]Spider: using cached pages from Target crawl ({len(cached_pages)} pages)[/dim]")
+                    for page_url in cached_pages:
+                        if page_url not in all_scan_targets:
+                            all_scan_targets.append(page_url)
                     continue
                 await self._crawl_target(base_url, config, all_scan_targets, all_forms)
 
@@ -190,7 +196,6 @@ class ScanService(BaseService):
         return urls
 
     async def _sitemap_targets_for(self, config: ScanConfig, base_url: str) -> tuple[list[str], list[SpiderForm]]:
-        """URLs (base + query variants) and reconstructed POST forms from SiteMap."""
         db_path = getattr(config, "db_path", "") or ""
         if not db_path:
             return [], []
@@ -216,6 +221,7 @@ class ScanService(BaseService):
             for host, nodes in tree.items():
                 key = str(host).lower()
                 if key != authority and host_of(f"{scheme}://{key}") != hostname:
+                    self._scope_skipped += 1
                     continue
                 for node in nodes:
                     path = getattr(node, "path", "/") or "/"
@@ -248,14 +254,12 @@ class ScanService(BaseService):
             return [], []
 
     def _send_reused_to_target(self, base_url: str, urls: list[str]) -> None:
-        """Announce reused SiteMap URLs so the TUI registers them in the scan tab."""
         for url in urls:
             self._emit(UrlCrawled(url=url, base_target=base_url, source="sitemap"))
 
     async def _record_sitemap_urls(
         self, config: ScanConfig, urls: list[str], source: str = "spider", forms: list | None = None
     ) -> None:
-        """Write crawl results (URLs, queries, POST forms) into the project SiteMap."""
         db_path = getattr(config, "db_path", "") or ""
         if not db_path or (not urls and not forms):
             return
@@ -289,6 +293,8 @@ class ScanService(BaseService):
                         or not fields
                     ):
                         continue
+                    if self._scope_rules and not url_in_scope(action, self._scope_rules):
+                        continue
                     api.add_request(ParsedRequest(method="POST", url=action), count=False, source=source)
                     parsed = urlparse(action)
                     if parsed.netloc:
@@ -310,12 +316,37 @@ class ScanService(BaseService):
         except Exception:
             logger.warning("ScanService: crawl results not stored in SiteMap", exc_info=True)
 
-    # Cap variants per path template (?id=1 and ?id=2 share it) to avoid explosion.
+    async def _prepare_scope(self, config: ScanConfig) -> list[str]:
+        urls = list(config.targets) + [r.url for r in config.seed_requests or [] if getattr(r, "url", None)]
+        db_path = getattr(config, "db_path", "") or ""
+        if not db_path:
+            return []
+        try:
+            from pentool.api.target_api import TargetAPI
+
+            api = TargetAPI(db_path=db_path)
+            try:
+                await api.load()
+                for url in urls:
+                    parsed = urlparse(url)
+                    host = parsed.netloc or parsed.hostname or ""
+                    if not host:
+                        continue
+                    before = set(api.get_scope_rules())
+                    api.set_in_scope(host, True)
+                    if host not in before and host.split(":")[0].lower() not in before:
+                        self._log(f"[dim]AUTO-SCOPE[/dim] {host}")
+                await api.save()
+                return api.get_scope_rules()
+            finally:
+                await api.close()
+        except Exception:
+            logger.debug("ScanService: scope rules unavailable", exc_info=True)
+            return []
+
     _MAX_VARIANTS_PER_TEMPLATE = 5
 
     def _filter_targets(self, all_scan_targets: list[str]) -> list[str]:
-        """Phase 2: remove static assets and deduplicate by URL template,
-        keeping up to _MAX_VARIANTS_PER_TEMPLATE distinct URLs per template."""
         try:
             from pentool.modules.scanner.helpers import is_scannable_url, path_template
         except ModuleNotFoundError:
@@ -332,12 +363,15 @@ class ScanService(BaseService):
         unique: list[str] = []
         skipped_static = 0
         skipped_dedup = 0
+        skipped_scope = 0
 
         for t in all_scan_targets:
+            if self._scope_rules and not url_in_scope(t, self._scope_rules):
+                skipped_scope += 1
+                continue
             if not is_scannable_url(t):
                 skipped_static += 1
                 continue
-            # Exact duplicates are always collapsed regardless of template.
             if t in seen_exact:
                 skipped_dedup += 1
                 continue
@@ -356,16 +390,12 @@ class ScanService(BaseService):
                 f"[bold]{skipped_dedup}[/bold] duplicate templates (cap "
                 f"{self._MAX_VARIANTS_PER_TEMPLATE} variants/template)"
             )
+        total_scope = skipped_scope + self._scope_skipped
+        if total_scope:
+            self._log(f"[dim]SCOPE[/dim] skipped {total_scope} out-of-scope URL(s)")
         return unique
 
     async def _try_auto_login(self, config: ScanConfig) -> None:
-        """Best-effort session login against the first target (stage 2.3).
-
-        Uses pentool.utils.auth_login.build_session_headers() to submit a
-        CSRF-protected login form, then stores the resulting Cookie in
-        self._auth_headers so the active phase reuses it. Off by default and
-        only runs when the crawl didn't already learn a session.
-        """
         if not config.targets or not config.login:
             return
         try:
@@ -386,9 +416,6 @@ class ScanService(BaseService):
             logger.warning("ScanService: auto-login failed: %s", exc, exc_info=True)
             self._log(f"[yellow]AUTH[/yellow] auto-login failed: {exc}")
 
-    # Action-URL substrings that signal a state-mutating/security-relevant
-    # endpoint. Auto-submitting these as POST could log the user out, delete
-    # data, or hit admin panels — so ScanService skips them (stage 2.6 safety).
     _RISKY_FORM_MARKERS = (
         "/logout",
         "/signout",
@@ -413,12 +440,8 @@ class ScanService(BaseService):
         auth_headers: dict | None = None,
         post_forms: list | None = None,
     ) -> list[Finding]:
-        """Phase 3: run active checks on collected targets, return findings."""
         from pentool.utils.parser import ParsedRequest
 
-        # Reuse any auth/session headers the crawl established, so active
-        # probes (and the TechFingerprinter baseline) target the SAME
-        # authenticated context instead of being redirected to a login page.
         auth_headers = auth_headers or {}
 
         findings: list[Finding] = []
@@ -463,7 +486,6 @@ class ScanService(BaseService):
                     ParsedRequest(method="GET", url=url, headers=auth_headers, body="") for url in all_scan_targets
                 ]
 
-            # Auto-submit safe POST forms with default field values.
             _form_reqs: list = []
             for form in post_forms or []:
                 try:
@@ -491,7 +513,6 @@ class ScanService(BaseService):
 
             self._log(f"[bold green]SCAN[/bold green] Running active checks on [bold]{len(all_reqs)}[/bold] requests…")
 
-            # Fingerprint capture for the parallel AIWorker.
             _collected_tech: list | None = []
             _tech_ready = asyncio.Event()  # AIWorker waits for this Event before WAF steps
 
@@ -512,7 +533,6 @@ class ScanService(BaseService):
                 config.resume,
             )
 
-            # Parallel AIWorker: generated payloads flow through queues.
             ai_payload_queue: asyncio.Queue | None = None
             waf_bypass_queue: asyncio.Queue | None = None
             ai_discovered_urls = []
@@ -537,7 +557,6 @@ class ScanService(BaseService):
                             if _on_ai_action:
                                 _on_ai_action()
 
-                        # AIWorker found a new endpoint → re-crawl + scan
                         _discovered_for_scan: list[str] = []
 
                         async def _on_ai_endpoint(url: str) -> None:
@@ -605,44 +624,35 @@ class ScanService(BaseService):
         finally:
             await http_client.close()
 
-        if not self._stop_requested:
-            await self._scanner.save_findings(all_findings)
+        await self._scanner.save_findings(all_findings)
 
         if config.db_path:
             try:
                 from pentool.services.oast import counters
 
                 last_oob = getattr(self._scanner, "last_oob_interaction_id", None)
-                if last_oob is None:
-                    try:
-                        from pentool.modules.scanner import oob as oob_module
+                fallback = 0
+                try:
+                    from pentool.modules.scanner import oob as oob_module
 
-                        last_oob = getattr(oob_module.get_oob_helper(), "last_id", 0)
-                    except Exception:
-                        logger.debug("ScanService: OOB last_id unavailable", exc_info=True)
-                        last_oob = 0
-                    try:
-                        self._scanner.last_oob_interaction_id = last_oob
-                    except Exception:
-                        logger.debug("ScanService: OOB last_id not attachable", exc_info=True)
-                await counters.flush(
-                    config.db_path,
-                    sent_add=counters.take_pending_sent(),
-                    received=int(last_oob or 0),
-                )
+                    fallback = int(getattr(oob_module.get_oob_helper(), "last_id", 0) or 0)
+                except Exception:
+                    logger.debug("ScanService: OOB cursor unavailable", exc_info=True)
+                fresh = max(int(last_oob or 0), fallback)
+                await counters.flush(config.db_path, received=fresh if fresh > 0 else None)
             except Exception:
                 logger.warning("ScanService: OAST counters flush failed", exc_info=True)
 
         return all_findings
 
-    # ── private methods ────────────────────────────────────────────────────────
-
     def _append_result_targets(self, result, base_url: str, all_scan_targets: list[str], all_forms: list) -> None:
-        """Append base/pages/forms/endpoints from a SpiderResult (crawl or cached)."""
         base_host = urlparse(base_url).netloc
         if base_url not in all_scan_targets:
             all_scan_targets.append(base_url)
         for page in result.pages:
+            if self._scope_rules and not url_in_scope(page, self._scope_rules):
+                self._scope_skipped += 1
+                continue
             phost = urlparse(page).netloc
             if (phost == base_host or not phost) and page not in all_scan_targets:
                 all_scan_targets.append(page)
@@ -650,6 +660,9 @@ class ScanService(BaseService):
         for form in result.forms:
             form_url = form.action
             if not form_url.startswith("http"):
+                continue
+            if self._scope_rules and not url_in_scope(form_url, self._scope_rules):
+                self._scope_skipped += 1
                 continue
             fhost = urlparse(form_url).netloc
             if fhost != base_host and fhost:
@@ -666,6 +679,9 @@ class ScanService(BaseService):
                     all_scan_targets.append(form_url)
                     self._emit(UrlCrawled(url=form_url, base_target=base_url, source="spider"))
         for ep in result.endpoints:
+            if self._scope_rules and not url_in_scope(ep.url, self._scope_rules):
+                self._scope_skipped += 1
+                continue
             ep_host = urlparse(ep.url).netloc
             if ep.url.startswith("http") and (ep_host == base_host or not ep_host) and ep.url not in all_scan_targets:
                 all_scan_targets.append(ep.url)
@@ -678,17 +694,13 @@ class ScanService(BaseService):
         all_scan_targets: list[str],
         all_forms: list,
     ) -> None:
-        """Crawl a single target, populate all_scan_targets and all_forms."""
         try:
             parsed = urlparse(base_url)
-            # Strip standard ports from netloc
             if parsed.port == 443 and parsed.scheme == "https":
                 base_url = urlunparse(parsed._replace(netloc=parsed.hostname))
             elif parsed.port == 80 and parsed.scheme == "http":
                 base_url = urlunparse(parsed._replace(netloc=parsed.hostname))
 
-            # Pass auth headers (Cookie, Authorization) from seed_requests — explicit
-            # ones win; Proxy-discovered sessions are a fallback in utils/auth_headers.py.
             auth_headers: dict = {}
             if config.seed_requests:
                 raw_hdrs = dict(config.seed_requests[0].headers or {})
@@ -699,21 +711,15 @@ class ScanService(BaseService):
                 db_path=config.db_path,
                 use_cache=True,
             )
-            # Guard against an unexpected return shape (older spiders could
-            # return a bare list instead of a SpiderResult). Fail silently but
-            # stop here — a crawl returning a list has no pages/endpoints to use.
             if not hasattr(result, "pages"):
                 logger.warning(
                     "ScanService._crawl_target: unexpected crawl return type %s — skipping target",
                     type(result).__name__,
                 )
                 return
-            # Carry the headers the crawler actually used (Proxy-discovered
-            # session + seed) into the active phase via _auth_headers.
             if getattr(result, "auth_headers", None):
                 self._auth_headers = dict(result.auth_headers)
 
-            # Hybrid JS crawl: optional Lightpanda fallback for thin static pages.
             if (
                 getattr(config, "hybrid_js", False)
                 and is_lightpanda_available()
@@ -737,7 +743,6 @@ class ScanService(BaseService):
                         result.endpoints = list(result.endpoints) + [
                             e for e in js_result.endpoints if not any(x.url == e.url for x in result.endpoints)
                         ]
-                        # JS crawl may have learned a session too.
                         if getattr(js_result, "auth_headers", None):
                             self._auth_headers = dict(js_result.auth_headers)
                 except Exception as exc:
@@ -752,7 +757,6 @@ class ScanService(BaseService):
                 f"{len(result.js_files)} JS files"
             )
 
-            # Emit SpiderFinished for subscribers
             self._emit(
                 SpiderFinished(
                     base_url=base_url,
