@@ -175,24 +175,38 @@ class AttackRunner:
         from textual.css.query import NoMatches
         from textual.widgets import Input
 
-        try:
-            threads = int(self._screen.query_one("#intruder-threads", Input).value or "10")
-        except (NoMatches, ValueError) as exc:
-            # The field is missing or not a number — the attack would silently run on a
-            # different thread count than the screen shows.
-            logger.debug("intruder: thread count not usable, falling back: %s", exc)
+        tab = self._screen._active_tab
+        if tab is None:
             return 10 if is_pro else 5
+        try:
+            threads = int(
+                self._screen.query_one(
+                    f"#{self._screen._wid(tab.tab_id, self._screen._TabId.THREADS_INPUT)}", Input
+                ).value
+                or "10"
+            )
+        except (NoMatches, ValueError) as exc:
+            threads = tab.thread_count or 10  # the state's last known value, then the default
+            logger.debug("intruder: thread count not usable, using state/default: %s", exc)
         return max(1, min(threads, 200)) if is_pro else max(1, min(threads, 5))
 
     def _delay_limit(self, is_pro: bool) -> int:
         from textual.css.query import NoMatches
         from textual.widgets import Input
 
-        try:
-            delay_ms = int(self._screen.query_one("#intruder-delay", Input).value or "0")
-        except (NoMatches, ValueError) as exc:
-            logger.debug("intruder: delay not usable, falling back: %s", exc)
+        tab = self._screen._active_tab
+        if tab is None:
             return 0 if is_pro else 100
+        try:
+            delay_ms = int(
+                self._screen.query_one(
+                    f"#{self._screen._wid(tab.tab_id, self._screen._TabId.DELAY_INPUT)}", Input
+                ).value
+                or "0"
+            )
+        except (NoMatches, ValueError) as exc:
+            delay_ms = tab.delay_ms or 0  # the state's last known value, then the default
+            logger.debug("intruder: delay not usable, using state/default: %s", exc)
         return max(0, delay_ms) if is_pro else max(100, delay_ms)
 
     # ── Run ───────────────────────────────────────────────────────────────
