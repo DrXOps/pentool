@@ -99,7 +99,7 @@ def test_normalize_url_branches():
 
 def test_host_of_branches():
     assert host_of("https://EXAMPLE.com:8443/path") == "example.com"
-    assert host_of("http://user:pass@host.test/") == "host.test"
+    assert host_of("http://user:pass@host.test/") == "host.test"  # pragma: allowlist secret
     assert host_of("http://[::1]:8080/") == "::1"
     assert host_of("/relative/path") == ""
     assert host_of("http://[broken") == ""

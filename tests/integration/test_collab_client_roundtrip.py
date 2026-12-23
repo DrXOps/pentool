@@ -39,7 +39,7 @@ RAW_PAYLOAD: dict[str, Any] = {
     "cookie": "session=abc",
     "authorization": "Bearer nope",
     "x-api-key": "leak",
-    "password": "hunter2",
+    "password": "hunter2",  # pragma: allowlist secret
     "request_body": "password=hunter2",
     "unknown": "dropped",  # pragma: allowlist secret
 }

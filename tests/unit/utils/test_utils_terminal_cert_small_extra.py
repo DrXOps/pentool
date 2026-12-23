@@ -168,7 +168,7 @@ def test_cert_disk_cache_load_private_key_sep2_and_no_sep(monkeypatch, tmp_path)
     path = cert_mod._domain_cache_path(domain, str(tmp_path))
     path.parent.mkdir(parents=True, exist_ok=True)
     cert_pem = b"-----BEGIN CERTIFICATE-----\nCERT\n"
-    key_pem = b"-----BEGIN PRIVATE KEY-----\nKEY\n"
+    key_pem = b"-----BEGIN PRIVATE KEY-----\nKEY\n"  # pragma: allowlist secret
     path.write_bytes(cert_pem + key_pem)
 
     expires = datetime.now(timezone.utc) + timedelta(days=60)
@@ -188,7 +188,7 @@ def test_cert_disk_cache_expired_and_corrupt(monkeypatch, tmp_path):
     domain = "expired.test"
     path = cert_mod._domain_cache_path(domain, str(tmp_path))
     path.parent.mkdir(parents=True, exist_ok=True)
-    pem = b"-----BEGIN CERTIFICATE-----\nC\n-----BEGIN PRIVATE KEY-----\nK\n"
+    pem = b"-----BEGIN CERTIFICATE-----\nC\n-----BEGIN PRIVATE KEY-----\nK\n"  # pragma: allowlist secret
     path.write_bytes(pem)
 
     soon = datetime.now(timezone.utc) + timedelta(days=1)

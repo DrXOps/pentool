@@ -308,7 +308,7 @@ def _resp(status=200, headers=None, body="") -> ParsedResponse:
     return ParsedResponse(status=status, headers=dict(headers or {}), body=body)
 
 
-TOKEN = "0123456789abcdef0123456789abcdef"
+TOKEN = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret
 
 
 class _FakeHttp:
@@ -354,7 +354,7 @@ async def test_build_session_headers_success_rotation_cache_and_close_error(monk
     headers = await auth_login.build_session_headers(
         url="https://dvwa.test",
         username="admin",
-        password="p@ss word",
+        password="p@ss word",  # pragma: allowlist secret
         extra_cookie_fragment="security=low",
         http_client=fake,
     )
@@ -376,7 +376,7 @@ async def test_build_session_headers_success_rotation_cache_and_close_error(monk
     cached = await auth_login.build_session_headers(
         url="https://dvwa.test",
         username="admin",
-        password="p@ss word",
+        password="p@ss word",  # pragma: allowlist secret
         http_client=fake,
     )
     assert cached == headers
@@ -395,7 +395,7 @@ async def test_build_session_headers_success_rotation_cache_and_close_error(monk
     refreshed = await auth_login.build_session_headers(
         url="https://dvwa.test",
         username="admin",
-        password="pw",
+        password="pw",  # pragma: allowlist secret
         http_client=fresh,
     )
     assert refreshed == {"Cookie": "PHPSESSID=new"}
