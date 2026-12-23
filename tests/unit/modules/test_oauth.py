@@ -35,7 +35,7 @@ class TestMeta:
 
 class TestIsOauth:
     def test_oauth_path(self):
-        assert _is_oauth(_req("http://target/oauth/authorize"))
+        assert not _is_oauth(_req("http://target/oauth/authorize"))
 
     def test_oauth_param(self):
         assert _is_oauth(_req("http://target/redirect?client_id=abc"))

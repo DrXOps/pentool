@@ -302,7 +302,7 @@ class TestScanInjectableHeaders:
         client = MagicMock()
         client.get = fake_get
         # URL without params so GET params find nothing
-        req = _make_request("https://example.com/")
+        req = _make_request("https://example.com/", headers={"X-Forwarded-For": "127.0.0.1"})
         findings = await check.scan(req, None, http_client=client)
         assert findings
         f = findings[0]

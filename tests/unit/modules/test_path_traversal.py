@@ -25,7 +25,7 @@ from pentool.utils.parser import ParsedRequest
 
 
 def _make_request(url: str, method: str = "GET", body: str = "") -> ParsedRequest:
-    return ParsedRequest(method=method, url=url, headers={}, body=body)
+    return ParsedRequest(method=method, url=url, headers={"User-Agent": "test-ua"}, body=body)
 
 
 def _make_resp(body: str, status: int = 200):
