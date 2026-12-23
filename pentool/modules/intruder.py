@@ -149,12 +149,15 @@ def extract_marker_defaults(template: str) -> list[str]:
 
 
 def load_payloads_from_file(path: str) -> list[str]:
-    result = []
+    """Load payload lines, dropping blanks, # comments and duplicate values (first seen wins)."""
+    result: list[str] = []
+    seen: set[str] = set()
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         for line in text.splitlines():
             stripped = line.strip()
-            if stripped and not stripped.startswith("#"):
+            if stripped and not stripped.startswith("#") and stripped not in seen:
+                seen.add(stripped)
                 result.append(stripped)
     except Exception:
         # The file was not read — the payload set stays empty and the attack runs
