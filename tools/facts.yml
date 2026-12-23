@@ -121,10 +121,10 @@ facts:
     since: "2026-11-25"
 
   - id: intruder.results_view
-    claim: "Рендер результатов Интрудера вынесен: одна сборка Arrow-таблицы и один маппер строк"
+    claim: "Рендер результатов Интрудера вынесен: ResultsPipeline ведёт жизненный цикл/фильтр, одна сборка Arrow-таблицы и один маппер строк в results_view"
     kind: code
     check: intruder_results_view
-    since: "2026-11-25"
+    since: "2026-12-23"
 
   - id: intruder.tab_fields
     claim: "Поля активной вкладки Интрудера — один дескриптор вместо восьми пар property/setter"

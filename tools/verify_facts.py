@@ -358,20 +358,46 @@ def intruder_tab_fields() -> tuple[bool, str]:
 
 def intruder_results_view() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/intruder/results_view.py")
+    pipeline_module = _exists("pentool/tui/screens/intruder/results_pipeline.py")
+    view = _read("pentool/tui/screens/intruder/results_view.py")
+    pipeline = _read("pentool/tui/screens/intruder/results_pipeline.py")
     screen = _read("pentool/tui/screens/intruder/screen.py")
-    delegates = "build_results_arrow(" in screen and "def _paint_results" in screen
-    single_mapper = "def _row_from_result" not in screen
-    no_inline_arrow = "pa.array(" not in screen
-    # The table repaint and the live result handler must share the visibility rule;
-    # a third inline copy in `_on_result` was found and removed in step 5.5.
-    shared_filter = screen.count("result_is_visible(") >= 2
-    # The worker prefix lives in attack_runner.py (fact `intruder.attack_runner`); the
-    # results view only needs to know that no second spelling crept into the screen.
-    single_prefix = '"intruder-attack-' not in screen
-    ok = module and delegates and single_mapper and no_inline_arrow and shared_filter and single_prefix
+    # Q4 moved the results lifecycle into ResultsPipeline: the screen keeps thin
+    # delegates to `_results()`, while results_view.py still owns the row mapper,
+    # the Arrow table builder and the visibility rule.
+    delegates = all(
+        marker in screen
+        for marker in (
+            "ResultsPipeline(self)",
+            "def _paint_results",
+            "self._results().on_result(",
+            "self._results().apply_and_display(",
+            "self._results().paint_results(",
+            "self._results().redraw_results(",
+        )
+    )
+    single_mapper = (
+        "def row_from_result(" in view
+        and "def row_from_result(" not in screen
+        and "def row_from_result(" not in pipeline
+    )
+    single_arrow = (
+        "def build_results_arrow(" in view
+        and "build_results_arrow(" in pipeline
+        and "pa.array(" not in screen
+        and "pa.array(" not in pipeline
+    )
+    # The live result handler and the table repaint must share the visibility rule:
+    # the pipeline calls result_is_visible() on both paths; the screen only re-exports
+    # it for existing tests and no longer filters results on its own.
+    shared_filter = pipeline.count("result_is_visible(") >= 2 and screen.count("result_is_visible(") == 0
+    # The worker prefix lives in attack_runner.py (fact `intruder.attack_runner`); no
+    # second spelling may creep into the screen or the extracted pipeline.
+    single_prefix = '"intruder-attack-' not in screen and '"intruder-attack-' not in pipeline
+    ok = module and pipeline_module and delegates and single_mapper and single_arrow and shared_filter and single_prefix
     return ok, (
-        f"модуль: {module}; экран делегирует: {delegates}; "
-        f"маппер один: {single_mapper}; Arrow в одном месте: {no_inline_arrow}; "
+        f"модуль: {module}; пайплайн: {pipeline_module}; экран делегирует: {delegates}; "
+        f"маппер один: {single_mapper}; Arrow в одном месте: {single_arrow}; "
         f"фильтр общий: {shared_filter}; префикс воркера один: {single_prefix}"
     )
 
