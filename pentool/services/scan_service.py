@@ -50,29 +50,20 @@ class ScanConfig:
     # instead of every tab showing every finding ever saved to the project DB.
     scan_tab_uid: str = ""
     scan_session_id: str = ""
-    # Optional automatic session-login (stage 2.3). When True and `login` is
-    # set, ScanService tries to establish a cookie session against the first
-    # target (CSRF-protected form, e.g. DVWA) before the active scan, and
-    # reuses it via the shared _auth_headers. Off by default — the crawler
-    # should never silently log into third-party sites without an explicit opt-in.
+    # Optional CRAWL-level session login (stage 2.3): reuses the shared _auth_headers.
+    # Off by default — never silently log into third-party sites without consent.
     auto_login: bool = False
     login: tuple[str, str] | None = None  # (username, password)
-    # Hybrid JS crawl (stage 2.4): when True and Lightpanda is installed, if the
-    # static crawl only reaches the entry page, re-crawl with js_render to pull
-    # client-side-built links (levels 3+). Off by default.
+    # Hybrid JS crawl (stage 2.4): re-crawl thin static pages with Lightpanda JS.
+    # Off by default so scans stay deterministic unless the user opts in.
     hybrid_js: bool = False
-    # Called once, before active-scan work starts, with a rough estimate of
-    # the total number of HTTP requests the scan will make — drives a
-    # progress bar off request volume instead of (req, point, check) task
-    # count, since one pipeline-check task (e.g. XSS) can be hundreds of
-    # real requests.
+    # Rough estimate of total requests before work starts — drives the progress bar.
     on_total_estimate: Callable[[int], None] | None = None
     # Enable parallel AI assistant (endpoint discovery, WAF bypass).
     use_ai: bool = False
     # Called when the AI worker performs an action (bypass, discovery, ...)
     on_ai_action: Callable[[], None] | None = None
-    # Reuse the project's SiteMap (Recon/Spider/proxy findings) as scan seeds
-    # instead of crawling a host from scratch when that map already knows paths.
+    # Reuse the project's SiteMap as scan seeds instead of crawling from scratch.
     reuse_sitemap: bool = True
 
 
@@ -98,9 +89,7 @@ class ScanService(BaseService):
         self._scanner = scanner_api
         self._spider = spider_api
         self._stop_requested = False
-        # Auth headers (Cookie/Authorization) shared across phases — the
-        # crawler may establish/learn a session that the active scan must
-        # reuse (DVWA would redirect to /login.php for unauthenticated probes).
+        # Shared auth headers (Cookie/Authorization) between crawl and active scan.
         self._auth_headers: dict = {}
 
     # ── public API ─────────────────────────────────────────────────────────────
@@ -313,9 +302,7 @@ class ScanService(BaseService):
         except Exception:
             logger.warning("ScanService: crawl results not stored in SiteMap", exc_info=True)
 
-    # Cap distinct parameter-value variants per path template: ?id=1 and ?id=2 collapse
-    # to the SAME template, but the values may reflect differently — keep a small bundle
-    # (not one representative) without an unbounded request explosion.
+    # Cap variants per path template (?id=1 and ?id=2 share it) to avoid explosion.
     _MAX_VARIANTS_PER_TEMPLATE = 5
 
     def _filter_targets(self, all_scan_targets: list[str]) -> list[str]:
@@ -617,6 +604,20 @@ class ScanService(BaseService):
         if not self._stop_requested:
             await self._scanner.save_findings(all_findings)
 
+        if config.db_path:
+            try:
+                from pentool.modules.scanner import oob as oob_module
+                from pentool.services.oast import counters
+
+                oob_last_id = getattr(oob_module.get_oob_helper(), "last_id", 0)
+                await counters.flush(
+                    config.db_path,
+                    sent_add=counters.take_pending_sent(),
+                    received=oob_last_id,
+                )
+            except Exception:
+                logger.warning("ScanService: OAST counters flush failed", exc_info=True)
+
         return all_findings
 
     # ── private methods ────────────────────────────────────────────────────────
@@ -637,10 +638,8 @@ class ScanService(BaseService):
             elif parsed.port == 80 and parsed.scheme == "http":
                 base_url = urlunparse(parsed._replace(netloc=parsed.hostname))
 
-            # Pass auth headers (Cookie, Authorization) from seed_requests —
-            # explicit ones win; SpiderAPI.crawl() also auto-discovers a
-            # session from Proxy History via db_path as a fallback when no
-            # seed_requests were supplied (see utils/auth_headers.py).
+            # Pass auth headers (Cookie, Authorization) from seed_requests — explicit
+            # ones win; Proxy-discovered sessions are a fallback in utils/auth_headers.py.
             auth_headers: dict = {}
             if config.seed_requests:
                 raw_hdrs = dict(config.seed_requests[0].headers or {})
