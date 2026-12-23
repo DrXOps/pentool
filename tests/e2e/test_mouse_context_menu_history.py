@@ -126,8 +126,10 @@ class TestHistoryContextMenu:
             await _settle(
                 pilot,
                 300,
-                until=lambda: app.module_screen("repeater") is not None
-                and app.query_one(ContentSwitcher).current == "screen-repeater",
+                until=lambda: (
+                    app.module_screen("repeater") is not None
+                    and app.query_one(ContentSwitcher).current == "screen-repeater"
+                ),
             )
             assert app.query_one(ContentSwitcher).current == "screen-repeater"
             repeater = app.module_screen("repeater")
@@ -210,8 +212,7 @@ class TestHistoryContextMenu:
             await _settle(
                 pilot,
                 300,
-                until=lambda: app.query_one(ContentSwitcher).current == "screen-repeater"
-                and len(repeater._tabs) >= 2,
+                until=lambda: app.query_one(ContentSwitcher).current == "screen-repeater" and len(repeater._tabs) >= 2,
             )
             assert app.query_one(ContentSwitcher).current == "screen-repeater"
             assert len(repeater._tabs) == 2, f"expected the user tab + a new tab, got {len(repeater._tabs)}"
@@ -246,8 +247,10 @@ class TestHistoryContextMenu:
             await _settle(
                 pilot,
                 300,
-                until=lambda: app.module_screen("intruder") is not None
-                and app.query_one(ContentSwitcher).current == "screen-intruder",
+                until=lambda: (
+                    app.module_screen("intruder") is not None
+                    and app.query_one(ContentSwitcher).current == "screen-intruder"
+                ),
             )
             assert app.query_one(ContentSwitcher).current == "screen-intruder"
             intruder = app.module_screen("intruder")
@@ -290,8 +293,10 @@ class TestHistoryContextMenu:
             await _settle(
                 pilot,
                 350,
-                until=lambda: app.module_screen("scanner") is not None
-                and app.query_one(ContentSwitcher).current == "screen-scanner",
+                until=lambda: (
+                    app.module_screen("scanner") is not None
+                    and app.query_one(ContentSwitcher).current == "screen-scanner"
+                ),
             )
             assert app.query_one(ContentSwitcher).current == "screen-scanner"
             scanner = app.module_screen("scanner")

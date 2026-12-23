@@ -55,9 +55,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "decoder_op",
-        "description": (
-            "Apply one decoder/encoder operation to text, in the chosen direction. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Apply one decoder/encoder operation to text, in the chosen direction. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -101,9 +99,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "comparer_diff",
-        "description": (
-            "Compare two texts line by line and return diff statistics and diff lines. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Compare two texts line by line and return diff statistics and diff lines. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -132,8 +128,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "license_status",
         "description": (
-            "Report the session license state: validity, plan, features and expiry (never the key). "
-            + _UNTRUSTED_NOTE
+            "Report the session license state: validity, plan, features and expiry (never the key). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -155,9 +150,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "config_get",
-        "description": (
-            "Read a safe, allowlisted subset of the application configuration. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Read a safe, allowlisted subset of the application configuration. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -22,17 +22,53 @@ _REPO = Path(__file__).resolve().parents[3]
 _TMP = Path(__file__).resolve().parent / "_live_tmp"
 
 _DESIGN_TOOLS = {
-    "project_info", "proxy_status", "proxy_start", "proxy_stop", "proxy_history",
-    "proxy_request_get", "proxy_intercept_list", "proxy_intercept_forward",
-    "proxy_intercept_drop", "proxy_intercept_set", "proxy_match_replace",
-    "repeater_send", "repeater_history", "repeater_tabs", "intruder_start",
-    "intruder_status", "intruder_control", "intruder_results", "intruder_payloads",
-    "intruder_export", "scan_start", "scan_status", "scan_stop", "findings_list",
-    "scan_stats", "scan_report", "spider_crawl", "spider_status", "spider_stop",
-    "target_tree", "target_node", "target_scope", "decoder_operations", "decoder_op",
-    "decoder_chain", "decoder_smart", "comparer_diff", "sequencer_analyze",
-    "oast_token", "oast_interactions", "license_status", "ai_status", "config_get",
-    "docs_list", "docs_search", "docs_read", "plugins_list",
+    "project_info",
+    "proxy_status",
+    "proxy_start",
+    "proxy_stop",
+    "proxy_history",
+    "proxy_request_get",
+    "proxy_intercept_list",
+    "proxy_intercept_forward",
+    "proxy_intercept_drop",
+    "proxy_intercept_set",
+    "proxy_match_replace",
+    "repeater_send",
+    "repeater_history",
+    "repeater_tabs",
+    "intruder_start",
+    "intruder_status",
+    "intruder_control",
+    "intruder_results",
+    "intruder_payloads",
+    "intruder_export",
+    "scan_start",
+    "scan_status",
+    "scan_stop",
+    "findings_list",
+    "scan_stats",
+    "scan_report",
+    "spider_crawl",
+    "spider_status",
+    "spider_stop",
+    "target_tree",
+    "target_node",
+    "target_scope",
+    "decoder_operations",
+    "decoder_op",
+    "decoder_chain",
+    "decoder_smart",
+    "comparer_diff",
+    "sequencer_analyze",
+    "oast_token",
+    "oast_interactions",
+    "license_status",
+    "ai_status",
+    "config_get",
+    "docs_list",
+    "docs_search",
+    "docs_read",
+    "plugins_list",
 }
 
 
@@ -87,9 +123,25 @@ def test_live_protocol_tools_list_and_readonly(live_env):
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {}}),
         json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
-        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "docs_list", "arguments": {}}}),
-        json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "decoder_operations", "arguments": {}}}),
-        json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "scan_start", "arguments": {"target": "https://example.com"}}}),
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "docs_list", "arguments": {}}}
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "decoder_operations", "arguments": {}},
+            }
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "scan_start", "arguments": {"target": "https://example.com"}},
+            }
+        ),
         json.dumps({"jsonrpc": "2.0", "id": 7, "method": "nope/nope"}),
         "this is not json",
     ]
@@ -114,9 +166,30 @@ def test_live_protocol_tools_list_and_readonly(live_env):
 def test_live_active_mode_license_and_scope_denies(live_env):
     lines = [
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
-        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "scan_start", "arguments": {"target": "https://example.com"}}}),
-        json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "proxy_status", "arguments": {}}}),
-        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "repeater_send", "arguments": {"raw_request": "GET / HTTP/1.1\r\nHost: example.invalid\r\nAuthorization: Bearer FAKE-SECRET-VALUE\r\nCookie: session=abc123\r\n\r\n"}}}),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "scan_start", "arguments": {"target": "https://example.com"}},
+            }
+        ),
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "proxy_status", "arguments": {}}}
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "repeater_send",
+                    "arguments": {
+                        "raw_request": "GET / HTTP/1.1\r\nHost: example.invalid\r\nAuthorization: Bearer FAKE-SECRET-VALUE\r\nCookie: session=abc123\r\n\r\n"
+                    },
+                },
+            }
+        ),
     ]
     responses = {m.get("id"): m for m in _run_live(["--allow-active"], lines, live_env) if "id" in m}
 

@@ -29,10 +29,19 @@ POST_ROUTES = {
 STORED_EVENT = {"seq": 1, "type": "proxy_entry", "payload": {"method": "GET", "host": "example.com"}}
 # Extra secret-ish keys and a `?token=1` path the client must scrub before sending.
 RAW_PAYLOAD: dict[str, Any] = {
-    "method": "POST", "host": "example.com", "path": "/api/login?token=1",
-    "status": 200, "size": 512, "duration_ms": 12, "source": "proxy",
-    "cookie": "session=abc", "authorization": "Bearer nope", "x-api-key": "leak",
-    "password": "hunter2", "request_body": "password=hunter2", "unknown": "dropped",  # pragma: allowlist secret
+    "method": "POST",
+    "host": "example.com",
+    "path": "/api/login?token=1",
+    "status": 200,
+    "size": 512,
+    "duration_ms": 12,
+    "source": "proxy",
+    "cookie": "session=abc",
+    "authorization": "Bearer nope",
+    "x-api-key": "leak",
+    "password": "hunter2",
+    "request_body": "password=hunter2",
+    "unknown": "dropped",  # pragma: allowlist secret
 }
 
 
@@ -46,8 +55,14 @@ class _StubHandler(http.server.BaseHTTPRequestHandler):
         # Record before answering: the raw request target keeps any query string.
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
-        self.server.requests.append({"method": self.command, "path": self.path,  # type: ignore[attr-defined]
-                                     "headers": dict(self.headers), "body": json.loads(raw) if raw else None})
+        self.server.requests.append(
+            {
+                "method": self.command,
+                "path": self.path,  # type: ignore[attr-defined]
+                "headers": dict(self.headers),
+                "body": json.loads(raw) if raw else None,
+            }
+        )
         data = json.dumps(body).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -88,7 +103,9 @@ def _roundtrip(endpoint: str) -> dict[str, Any]:
     room = client.create_room("test room")
     invite = client.create_invite(room["room_id"])
     return {
-        "room": room, "invite": invite, "join": client.join(invite["token"]),
+        "room": room,
+        "invite": invite,
+        "join": client.join(invite["token"]),
         "post": client.post_event(room["room_id"], "proxy_entry", dict(RAW_PAYLOAD)),
         "events": client.fetch_events(room["room_id"], since=0),
     }
@@ -105,8 +122,11 @@ def test_roundtrip_responses_match_the_worker_contract(stub) -> None:
     assert out["events"] == {"events": [STORED_EVENT], "last_seq": 1}
     # All five calls reached the stub, in order, on the documented routes.
     assert [(r["method"], r["path"].split("?")[0]) for r in recorded] == [
-        ("POST", "/api/collab/rooms"), ("POST", f"/api/collab/rooms/{ROOM_ID}/invite"),
-        ("POST", "/api/collab/join"), ("POST", EVENTS_ROUTE), ("GET", EVENTS_ROUTE),
+        ("POST", "/api/collab/rooms"),
+        ("POST", f"/api/collab/rooms/{ROOM_ID}/invite"),
+        ("POST", "/api/collab/join"),
+        ("POST", EVENTS_ROUTE),
+        ("GET", EVENTS_ROUTE),
     ]
 
 

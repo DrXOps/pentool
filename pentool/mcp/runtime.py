@@ -185,9 +185,7 @@ class Runtime:
                 ready.set()
                 new_loop.run_forever()
 
-            thread = threading.Thread(
-                target=_runner, name="pentool-mcp-loop", daemon=True
-            )
+            thread = threading.Thread(target=_runner, name="pentool-mcp-loop", daemon=True)
             self._thread = thread
             thread.start()
             ready.wait()

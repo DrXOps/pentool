@@ -102,12 +102,8 @@ async def test_module_screens_mount():
         async with app.run_test(size=(160, 40)) as pilot:
             await pilot.pause()
             screen = app.query_one(screen_cls)
-            assert screen.query_one(f"#{widget_id}") is not None, (
-                f"{screen_cls.__name__} mounted without #{widget_id}"
-            )
-            assert app._exception is None, (
-                f"{screen_cls.__name__} raised during mount: {app._exception!r}"
-            )
+            assert screen.query_one(f"#{widget_id}") is not None, f"{screen_cls.__name__} mounted without #{widget_id}"
+            assert app._exception is None, f"{screen_cls.__name__} raised during mount: {app._exception!r}"
 
 
 def test_bindings():

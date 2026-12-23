@@ -72,9 +72,7 @@ def test_no_licence_key_interactions_is_oast_unavailable(monkeypatch):
 
 
 def test_token_returns_capture_url_without_licence_key(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
     monkeypatch.setattr(oast_tools, "OastClient", _FakeClient)
     result = oast_tools.HANDLERS["oast_token"]({}, None)
     assert result["capture_url"] == "https://x.oast/c/abc"
@@ -82,9 +80,7 @@ def test_token_returns_capture_url_without_licence_key(monkeypatch):
 
 
 def test_interactions_returns_items(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
     monkeypatch.setattr(oast_tools, "OastClient", _FakeClient)
     result = oast_tools.HANDLERS["oast_interactions"]({"since": 0}, None)
     assert result["items"] == [{"id": 1}]
@@ -94,9 +90,7 @@ def test_interactions_returns_items(monkeypatch):
 
 
 def test_interactions_caps_at_200(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
 
     class _ManyClient(_FakeClient):
         def fetch_interactions(self, since: int = 0) -> dict:
@@ -110,9 +104,7 @@ def test_interactions_caps_at_200(monkeypatch):
 
 
 def test_oast_error_maps_to_oast_failed_without_key(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
     monkeypatch.setattr(oast_tools, "OastClient", _FakeErrorClient)
     result = oast_tools.HANDLERS["oast_token"]({}, None)
     assert result["error"] == "oast_failed"
@@ -122,9 +114,7 @@ def test_oast_error_maps_to_oast_failed_without_key(monkeypatch):
 
 
 def test_oast_error_interactions(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
     monkeypatch.setattr(oast_tools, "OastClient", _FakeErrorClient)
     result = oast_tools.HANDLERS["oast_interactions"]({}, None)
     assert result == {"error": "oast_failed", "status": 401, "code": "bad_key"}
@@ -132,9 +122,7 @@ def test_oast_error_interactions(monkeypatch):
 
 
 def test_unexpected_exception_returns_generic_error(monkeypatch):
-    monkeypatch.setattr(
-        oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY")
-    )
+    monkeypatch.setattr(oast_tools, "get_session_license", lambda: SimpleNamespace(license_key="FAKE-KEY"))
 
     class _BoomClient(_FakeClient):
         def fetch_token(self) -> dict:

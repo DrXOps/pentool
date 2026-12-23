@@ -90,9 +90,7 @@ def test_pycache_and_bytecode_are_ignored(sealed_tree):
 def test_changed_sealed_file_fails_manifest(sealed_tree):
     check_sealed, root = sealed_tree
     assert check_sealed.write_manifest() == 0
-    (root / "tests" / "sealed" / "test_sample.py").write_text(
-        "def test_ok():\n    assert False\n", encoding="utf-8"
-    )
+    (root / "tests" / "sealed" / "test_sample.py").write_text("def test_ok():\n    assert False\n", encoding="utf-8")
     errors = check_sealed.check_manifest()
     assert errors == ["sealed file changed without manifest update: tests/sealed/test_sample.py"]
 
@@ -100,10 +98,6 @@ def test_changed_sealed_file_fails_manifest(sealed_tree):
 def test_new_sealed_file_without_manifest_entry_is_flagged(sealed_tree):
     check_sealed, root = sealed_tree
     assert check_sealed.write_manifest() == 0
-    (root / "tests" / "sealed" / "test_extra.py").write_text(
-        "def test_extra():\n    assert True\n", encoding="utf-8"
-    )
+    (root / "tests" / "sealed" / "test_extra.py").write_text("def test_extra():\n    assert True\n", encoding="utf-8")
     errors = check_sealed.check_manifest()
-    assert errors == [
-        "sealed file not in manifest: tests/sealed/test_extra.py (run --write as test-author)"
-    ]
+    assert errors == ["sealed file not in manifest: tests/sealed/test_extra.py (run --write as test-author)"]

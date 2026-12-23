@@ -155,11 +155,7 @@ def serve(
                 response = _handle(msg, rt)
             except Exception as exc:  # defensive: keep the server alive
                 logger.exception("handler failure: %s", exc)
-                response = (
-                    _error(msg.get("id"), -32603, "Internal error")
-                    if "id" in msg
-                    else None
-                )
+                response = _error(msg.get("id"), -32603, "Internal error") if "id" in msg else None
             if response is not None:
                 _write(stdout, response)
     finally:

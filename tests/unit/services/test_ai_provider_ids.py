@@ -68,9 +68,7 @@ def test_noisy_stderr_does_not_block_response(tmp_path):
         backend = MCPBackend(mcp_cmd=_write_server(tmp_path) + ["--noisy"])
         assert await backend.start()
         try:
-            result = await asyncio.wait_for(
-                backend._call_tool("generate_payload", {"n": 1}), timeout=30.0
-            )
+            result = await asyncio.wait_for(backend._call_tool("generate_payload", {"n": 1}), timeout=30.0)
             assert _echo(result) == 1
         finally:
             await backend.close()

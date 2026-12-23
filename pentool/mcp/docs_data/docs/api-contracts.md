@@ -160,13 +160,15 @@ class AttackType(str, Enum):
     PITCHFORK = "pitchfork"
     CLUSTER_BOMB = "cluster_bomb"
 
+
 @dataclass
 class IntruderConfig:
-    template: str            # request template with §marker§ positions
+    template: str  # request template with §marker§ positions
     attack_type: AttackType
     payloads: list[list[str]]
     threads: int = 10
     delay_ms: int = 0
+
 
 @dataclass
 class IntruderResult:
@@ -481,13 +483,13 @@ package is imported lazily inside the screen, never at module import time in FRE
 
 ```python
 runner = DiscoveryRunner(
-    app=app,                    # PentoolApp — for target scope and the site map
-    ai_backend=None,            # PRO AI backend; None = no AI-generated guesses
-    http_client=None,           # shared aiohttp client (None = own)
-    concurrency=10,             # parallel checks
-    enable_ai=True,             # use AI for subdomain/path guesses
-    auto_scope=True,            # add discovered hosts to Target scope
-    enable_fuzz=True,           # run parameter fuzzing
+    app=app,  # PentoolApp — for target scope and the site map
+    ai_backend=None,  # PRO AI backend; None = no AI-generated guesses
+    http_client=None,  # shared aiohttp client (None = own)
+    concurrency=10,  # parallel checks
+    enable_ai=True,  # use AI for subdomain/path guesses
+    auto_scope=True,  # add discovered hosts to Target scope
+    enable_fuzz=True,  # run parameter fuzzing
 )
 report: DiscoveryReport = await runner.run(
     "example.com",
@@ -495,7 +497,7 @@ report: DiscoveryReport = await runner.run(
     run_endpoints=True,
     run_real_ip=True,
     run_param_fuzz=True,
-    on_progress=lambda msg, done, total: ...,   # called inside the app's event loop
+    on_progress=lambda msg, done, total: ...,  # called inside the app's event loop
 )
 ```
 
@@ -559,8 +561,8 @@ stage reports progress as `on_progress(message, done, total)`.
 Most I/O-bound methods are `async` and must be awaited. A few pure in-memory accessors (`get_requests`, `get_results`, `get_scope`, `compare`, `token_entropy`, …) are plain synchronous methods/functions — check the signature above rather than assuming.
 
 ```python
-result = await api.some_async_method()   # ✅
-result = api.some_sync_method()          # ✅ — no await needed
+result = await api.some_async_method()  # ✅
+result = api.some_sync_method()  # ✅ — no await needed
 ```
 
 ### Error handling
@@ -574,8 +576,8 @@ except RuntimeError as e:
 ### Import paths
 Always import from `pentool.api.*`, never `pentool.modules.*`:
 ```python
-from pentool.api.target_api import TargetAPI       # ✅
-from pentool.modules.target import SiteMap         # ❌ (internal, no stability guarantee)
+from pentool.api.target_api import TargetAPI  # ✅
+from pentool.modules.target import SiteMap  # ❌ (internal, no stability guarantee)
 ```
 
 ### EventBus
@@ -585,8 +587,10 @@ Several API-driven actions also emit events on the process-wide EventBus (`pento
 from pentool.core.event_bus import get_event_bus
 from pentool.core.events import FindingDiscovered
 
+
 def on_finding(event: FindingDiscovered) -> None:
     print(f"New finding: {event.finding.title}")
+
 
 get_event_bus().subscribe(FindingDiscovered, on_finding)
 ```

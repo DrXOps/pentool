@@ -103,9 +103,7 @@ def test_target_tree_small():
     assert result["truncated"] is False
     host = result["hosts"][0]
     assert host["host"] == "example.com"
-    assert host["paths"] == [
-        {"path": "/api/users", "method": "GET,POST", "status": 200, "count": 4}
-    ]
+    assert host["paths"] == [{"path": "/api/users", "method": "GET,POST", "status": 200, "count": 4}]
 
 
 def test_target_tree_truncated():

@@ -6,17 +6,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_HEADER_RE = re.compile(
-    r"(?im)^(\s*(?:cookie|authorization|set-cookie|x-api-key|proxy-authorization)\s*:\s*)(.+)$"
-)
+_HEADER_RE = re.compile(r"(?im)^(\s*(?:cookie|authorization|set-cookie|x-api-key|proxy-authorization)\s*:\s*)(.+)$")
 _QUERY_RE = re.compile(r"(?i)([?&](?:token|key|password|api_key|apikey)=)[^&\s#]+")
 _JSON_KV_RE = re.compile(
     r'(?i)"(password|passwd|pwd|secret|token|api[_-]?key|apikey|session|authorization|cookie)"(\s*:\s*)"[^"]*"'
 )
 
-SECRET_KEY_RE = re.compile(
-    r"(?i)pass(word|wd)?|pwd|secret|token|api[_-]?key|apikey|session|authorization|cookie"
-)
+SECRET_KEY_RE = re.compile(r"(?i)pass(word|wd)?|pwd|secret|token|api[_-]?key|apikey|session|authorization|cookie")
 
 MAX_ITEM_TEXT = 500
 

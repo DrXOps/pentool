@@ -161,7 +161,10 @@ async def test_first_run_ping_success():
 @pytest.mark.asyncio
 async def test_first_run_ping_license_error_returns():
     post = MagicMock()
-    with _fake_aiohttp(post_mock=post), patch("pentool.core.license.get_machine_id", side_effect=Exception("no license")):
+    with (
+        _fake_aiohttp(post_mock=post),
+        patch("pentool.core.license.get_machine_id", side_effect=Exception("no license")),
+    ):
         result = await cr.send_first_run_ping_async()
     assert result is None
     post.assert_not_called()

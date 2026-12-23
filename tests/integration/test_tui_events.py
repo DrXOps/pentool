@@ -286,9 +286,7 @@ class TestIntruderFlow:
             await pilot.pause()
             await pilot.press("I")
             screen = await _wait_screen(pilot, IntruderScreen)
-            tab_id = await _wait_tab_body(
-                pilot, screen, lambda tid: bool(screen.query(f"#btn-tab-start-{tid}"))
-            )
+            tab_id = await _wait_tab_body(pilot, screen, lambda tid: bool(screen.query(f"#btn-tab-start-{tid}")))
             btn = screen.query_one(f"#btn-tab-start-{tab_id}", ToolbarButton)
             assert btn.display is True, "the Start button of the active tab is hidden"
 
@@ -303,6 +301,6 @@ class TestIntruderFlow:
             await pilot.click(f"#btn-tab-start-{tab_id}")
             await pilot.pause()
             assert app._exception is None
-            assert any(
-                "template" in note.lower() or "marker" in note.lower() for note in notes
-            ), f"starting with an empty template gave no explanation; got {notes}"
+            assert any("template" in note.lower() or "marker" in note.lower() for note in notes), (
+                f"starting with an empty template gave no explanation; got {notes}"
+            )

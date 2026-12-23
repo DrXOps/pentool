@@ -23,7 +23,9 @@ def _pro_license(monkeypatch):
     import pentool.core.license
 
     monkeypatch.setattr(
-        pentool.core.license, "get_session_license", lambda: LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
+        pentool.core.license,
+        "get_session_license",
+        lambda: LicenseInfo(valid=True, plan="pro", features=["scanner_pro"]),
     )
 
 

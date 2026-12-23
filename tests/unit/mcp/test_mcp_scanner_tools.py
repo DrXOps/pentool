@@ -54,38 +54,28 @@ def test_schemas_strict_and_descriptions_untrusted():
 def test_scan_start_bad_target_does_not_touch_runtime():
     result = scanner_tools.HANDLERS["scan_start"]({"target": "example.com"}, None)
     assert result == {"error": "invalid_arguments: scan_start (target)"}
-    assert scanner_tools.HANDLERS["scan_start"]({}, None) == {
-        "error": "invalid_arguments: scan_start (target)"
-    }
+    assert scanner_tools.HANDLERS["scan_start"]({}, None) == {"error": "invalid_arguments: scan_start (target)"}
 
 
 def test_scan_report_bad_format_is_invalid_arguments():
     result = scanner_tools.HANDLERS["scan_report"]({"format": "xml"}, None)
     assert result == {"error": "invalid_arguments: scan_report (format)"}
-    assert scanner_tools.HANDLERS["scan_report"]({}, None) == {
-        "error": "invalid_arguments: scan_report (format)"
-    }
+    assert scanner_tools.HANDLERS["scan_report"]({}, None) == {"error": "invalid_arguments: scan_report (format)"}
 
 
 def test_scan_stats_pro_missing():
     rt = _FakeRT()
-    assert scanner_tools.HANDLERS["scan_stats"]({}, rt) == {
-        "error": "pro_module_not_installed"
-    }
+    assert scanner_tools.HANDLERS["scan_stats"]({}, rt) == {"error": "pro_module_not_installed"}
 
 
 def test_scan_report_pro_missing():
     rt = _FakeRT()
     rt.export_dir = None  # not configured is checked after format, before PRO
-    assert scanner_tools.HANDLERS["scan_report"]({"format": "json"}, rt) == {
-        "error": "export_dir_not_configured"
-    }
+    assert scanner_tools.HANDLERS["scan_report"]({"format": "json"}, rt) == {"error": "export_dir_not_configured"}
 
     rt2 = _FakeRT()
     rt2.export_dir = "unused"
-    assert scanner_tools.HANDLERS["scan_report"]({"format": "json"}, rt2) == {
-        "error": "pro_module_not_installed"
-    }
+    assert scanner_tools.HANDLERS["scan_report"]({"format": "json"}, rt2) == {"error": "pro_module_not_installed"}
 
 
 def test_scan_stop_without_active_scan():

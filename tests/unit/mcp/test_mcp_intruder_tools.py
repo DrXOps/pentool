@@ -39,15 +39,11 @@ def test_schemas_strict_and_descriptions_untrusted():
 def test_start_bad_target_does_not_touch_runtime():
     result = intruder_tools.HANDLERS["intruder_start"]({"target": "example.com"}, None)
     assert result == {"error": "invalid_arguments: intruder_start"}
-    assert intruder_tools.HANDLERS["intruder_start"]({}, None) == {
-        "error": "invalid_arguments: intruder_start"
-    }
+    assert intruder_tools.HANDLERS["intruder_start"]({}, None) == {"error": "invalid_arguments: intruder_start"}
 
 
 def test_start_template_too_large():
-    result = intruder_tools.HANDLERS["intruder_start"](
-        {"target": "https://example.com", "template": "x" * 20000}, None
-    )
+    result = intruder_tools.HANDLERS["intruder_start"]({"target": "https://example.com", "template": "x" * 20000}, None)
     assert result == {"error": "template_too_large"}
 
 
@@ -102,9 +98,7 @@ class FakeRt:
 
 
 def test_payloads_numeric_returns_items():
-    result = intruder_tools.HANDLERS["intruder_payloads"](
-        {"kind": "numeric", "start": 1, "end": 2}, FakeRt()
-    )
+    result = intruder_tools.HANDLERS["intruder_payloads"]({"kind": "numeric", "start": 1, "end": 2}, FakeRt())
     assert result == {"items": ["1", "2"], "total": 2, "truncated": False}
 
 

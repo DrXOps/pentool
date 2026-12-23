@@ -154,9 +154,7 @@ class TestHttpStorageGetMetadataBatch:
         await storage.add_request(_make_req(method="GET"))
         await storage.add_request(_make_req(method="POST"))
 
-        rows = await storage.get_metadata_batch(
-            filters=FilterSpec([FilterPredicate("method", FilterOp.EQ, "POST")])
-        )
+        rows = await storage.get_metadata_batch(filters=FilterSpec([FilterPredicate("method", FilterOp.EQ, "POST")]))
         assert all(r["method"] == "POST" for r in rows)
 
     async def test_get_metadata_batch_filter_status_code_range(self, storage: HttpStorage) -> None:

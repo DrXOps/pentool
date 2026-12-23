@@ -21,8 +21,7 @@ def _direct_calls() -> int:
     """Count ``self.app.notify(`` occurrences under ``pentool/tui/screens`` in pure Python."""
     pattern = re.compile(r"self\.app\.notify\(")
     return sum(
-        len(pattern.findall(path.read_text(encoding="utf-8", errors="replace")))
-        for path in SCREENS.rglob("*.py")
+        len(pattern.findall(path.read_text(encoding="utf-8", errors="replace"))) for path in SCREENS.rglob("*.py")
     )
 
 

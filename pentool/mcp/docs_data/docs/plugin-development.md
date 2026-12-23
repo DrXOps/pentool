@@ -33,6 +33,7 @@ Every plugin is a single Python file with two things:
 
 ```python
 """My first plugin."""
+
 from __future__ import annotations
 
 from textual.app import ComposeResult
@@ -50,12 +51,12 @@ class HelloScreen(Widget):
 
 
 class MyPlugin(BasePlugin):
-    name = "my_plugin"          # unique ID, snake_case
+    name = "my_plugin"  # unique ID, snake_case
     version = "1.0"
     author = "you"
     description = "My first Pentool plugin"
-    api_version = 1              # current Plugin API version
-    required_feature = ""        # "" = free plugin, no PRO license needed
+    api_version = 1  # current Plugin API version
+    required_feature = ""  # "" = free plugin, no PRO license needed
 
 
 def register(hook: PluginHook) -> None:
@@ -91,8 +92,8 @@ with Textual CSS).
 def register(hook: PluginHook) -> None:
     hook.register_screen(name, widget_class, hotkey=None)
     hook.register_cli_command(group_name, click_command)
-    hook.register_scanner(scanner_class)       # subclass of BaseScanner
-    hook.register_passive_check(check_class)   # subclass of BaseCheck
+    hook.register_scanner(scanner_class)  # subclass of BaseScanner
+    hook.register_passive_check(check_class)  # subclass of BaseCheck
 ```
 
 ### `register_screen(name, widget_class, hotkey=None)`
@@ -110,16 +111,18 @@ more `BaseCheck`s under one name:
 ```python
 from pentool.core.plugin_manager import BaseScanner, BaseCheck
 
+
 class MyCheck(BaseCheck):
     name = "my_check"
     description = "Detects something custom"
-    severity = "medium"      # critical | high | medium | low | info
-    passive = False          # True = runs automatically on every proxy request
+    severity = "medium"  # critical | high | medium | low | info
+    passive = False  # True = runs automatically on every proxy request
 
     async def scan(self, target, http_client, **kwargs) -> list:
         findings = []
         # ... your detection logic ...
         return findings
+
 
 class MyScanner(BaseScanner):
     name = "my_scanner"

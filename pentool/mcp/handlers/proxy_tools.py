@@ -32,8 +32,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "proxy_status",
         "description": (
-            "Read the proxy server status (running, host, port, intercept flag, scope, counters). "
-            + _UNTRUSTED_NOTE
+            "Read the proxy server status (running, host, port, intercept flag, scope, counters). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -43,9 +42,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "proxy_start",
-        "description": (
-            "Start the local intercepting proxy on the configured host and port. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Start the local intercepting proxy on the configured host and port. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -67,8 +64,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "proxy_intercept_list",
         "description": (
             "List intercepted/modified requests held in the proxy's in-memory history "
-            "(metadata only, no bodies). "
-            + _UNTRUSTED_NOTE
+            "(metadata only, no bodies). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -84,8 +80,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "proxy_intercept_forward",
         "description": (
             "Forward a waiting intercepted request to its target, optionally with modified raw HTTP text. "
-            "The url argument is the URL of the intercepted request (used for the scope check). "
-            + _UNTRUSTED_NOTE
+            "The url argument is the URL of the intercepted request (used for the scope check). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -141,8 +136,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "proxy_request_get",
         "description": (
-            "Read one stored HTTP history entry (headers and truncated bodies) by row id. "
-            + _UNTRUSTED_NOTE
+            "Read one stored HTTP history entry (headers and truncated bodies) by row id. " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",

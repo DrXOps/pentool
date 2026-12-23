@@ -187,13 +187,11 @@ def _make_db(path) -> None:
         """
     )
     conn.execute(
-        "INSERT INTO vulnerabilities (type, name, severity, host, url, evidence) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO vulnerabilities (type, name, severity, host, url, evidence) VALUES (?, ?, ?, ?, ?, ?)",
         ("xss", "Reflected XSS", "high", "example.com", "https://example.com/", "A" * 900),
     )
     conn.execute(
-        "INSERT INTO requests (timestamp, host, method, url, status_code, length) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO requests (timestamp, host, method, url, status_code, length) VALUES (?, ?, ?, ?, ?, ?)",
         (1700000000.0, "example.com", "GET", "https://example.com/", 200, 1234),
     )
     conn.execute(

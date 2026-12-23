@@ -102,9 +102,7 @@ async def test_migrated_screens_keep_their_layout() -> None:
             for _ in range(30):
                 await pilot.pause()
             checked[name] = _assert_layout(app, name)
-        assert sorted(checked) == sorted(MIGRATED.values()), (
-            f"not every migrated screen was checked: {sorted(checked)}"
-        )
+        assert sorted(checked) == sorted(MIGRATED.values()), f"not every migrated screen was checked: {sorted(checked)}"
         assert all(count > 0 for count in checked.values()), (
             f"a migrated screen had no visible layout wrappers to check: {checked}"
         )

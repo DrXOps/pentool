@@ -222,18 +222,14 @@ def test_decoder_op_failure_is_generic(monkeypatch):
         raise RuntimeError("secret-internal-detail")
 
     monkeypatch.setattr(sys_tools.decoder, "encode_op", _boom)
-    result = sys_tools.HANDLERS["decoder_op"](
-        {"op": "Base64 Encode", "text": "x", "direction": "encode"}, None
-    )
+    result = sys_tools.HANDLERS["decoder_op"]({"op": "Base64 Encode", "text": "x", "direction": "encode"}, None)
     assert result == {"error": "decoder_op_failed"}
     assert "secret-internal-detail" not in str(result)
     assert "RuntimeError" not in str(result)
 
 
 def test_decoder_op_unknown_operation_is_generic():
-    result = sys_tools.HANDLERS["decoder_op"](
-        {"op": "No Such Operation", "text": "x", "direction": "encode"}, None
-    )
+    result = sys_tools.HANDLERS["decoder_op"]({"op": "No Such Operation", "text": "x", "direction": "encode"}, None)
     assert result == {"error": "decoder_op_failed"}
 
 

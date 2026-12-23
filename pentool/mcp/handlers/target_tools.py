@@ -16,8 +16,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "target_tree",
         "description": (
-            "List the target site-map hosts and their discovered paths (method, status, count). "
-            + _UNTRUSTED_NOTE
+            "List the target site-map hosts and their discovered paths (method, status, count). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -27,9 +26,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "target_node",
-        "description": (
-            "Read the registry metadata of one target URL (host + path). " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Read the registry metadata of one target URL (host + path). " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -42,9 +39,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "target_scope",
-        "description": (
-            "Read the configured in-scope hosts and scope rules. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Read the configured in-scope hosts and scope rules. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {},

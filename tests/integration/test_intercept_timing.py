@@ -195,9 +195,7 @@ class TestInterceptTiming:
 
             editor = app.query_one("#intercept-panel", ContentPanel)
             text = editor.get_text()
-            assert "/drop-me" in text or "example.com" in text, (
-                f"Editor should contain path. Got: {text[:100]}"
-            )
+            assert "/drop-me" in text or "example.com" in text, f"Editor should contain path. Got: {text[:100]}"
 
             t_drop = time.perf_counter()
             screen.action_drop()
@@ -215,9 +213,7 @@ class TestInterceptTiming:
             # clickable when nothing is intercepted (screen.py header_spec: a disabled
             # button reads as a broken UI; the handler explains it). The observable
             # result after a Drop is the hint line and the cleared editor.
-            header_actions = {
-                b.data_action: b for b in app.query(".hdr-act") if getattr(b, "data_action", "")
-            }
+            header_actions = {b.data_action: b for b in app.query(".hdr-act") if getattr(b, "data_action", "")}
             assert "forward" in header_actions and "drop" in header_actions, (
                 f"Forward/Drop header actions are missing: {sorted(header_actions)}"
             )

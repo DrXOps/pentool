@@ -151,9 +151,7 @@ def test_check_target_ips_denied():
 
 
 def test_check_target_ips_mixed_lists_only_denied():
-    err = guard.check_target_ips(
-        "mixed.test", _fake_resolver("127.0.0.1", "93.184.216.34")
-    )
+    err = guard.check_target_ips("mixed.test", _fake_resolver("127.0.0.1", "93.184.216.34"))
     assert err is not None
     assert err["error"] == "target_ip_denied"
     assert err["ips"] == ["127.0.0.1"]

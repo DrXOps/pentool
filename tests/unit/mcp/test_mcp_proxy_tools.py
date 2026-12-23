@@ -103,9 +103,7 @@ def test_forward_missing_url_is_invalid_arguments():
 
 
 def test_forward_bad_url_is_invalid_arguments():
-    result = proxy_tools.HANDLERS["proxy_intercept_forward"](
-        {"req_id": "req-1", "url": "example.com"}, None
-    )
+    result = proxy_tools.HANDLERS["proxy_intercept_forward"]({"req_id": "req-1", "url": "example.com"}, None)
     assert result == {"error": "invalid_arguments: proxy_intercept_forward (url)"}
 
 
@@ -171,6 +169,4 @@ def test_handler_errors_are_wrapped():
         def get_status(self):
             raise RuntimeError("boom")
 
-    assert proxy_tools.HANDLERS["proxy_status"]({}, FakeRt(BrokenApi())) == {
-        "error": "proxy_status_failed"
-    }
+    assert proxy_tools.HANDLERS["proxy_status"]({}, FakeRt(BrokenApi())) == {"error": "proxy_status_failed"}

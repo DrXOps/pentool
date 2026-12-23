@@ -18,8 +18,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spider_crawl",
         "description": (
-            "Start an asynchronous crawl of an in-scope http(s) URL and return its job id. "
-            + _UNTRUSTED_NOTE
+            "Start an asynchronous crawl of an in-scope http(s) URL and return its job id. " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -37,8 +36,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spider_status",
         "description": (
-            "Read the status and result of a spider crawl job (defaults to the last started crawl). "
-            + _UNTRUSTED_NOTE
+            "Read the status and result of a spider crawl job (defaults to the last started crawl). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -48,9 +46,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "spider_stop",
-        "description": (
-            "Request the currently running spider crawl to stop. " + _UNTRUSTED_NOTE
-        ),
+        "description": ("Request the currently running spider crawl to stop. " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {"crawl_id": {"type": "string"}},

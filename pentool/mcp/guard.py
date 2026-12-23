@@ -113,9 +113,7 @@ def scope_rules(db_path: str | None) -> list[str]:
         uri = "file:" + urllib.parse.quote(resolved, safe="/:") + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True)
         try:
-            row = conn.execute(
-                "SELECT value FROM project_settings WHERE key='proxy.scope'"
-            ).fetchone()
+            row = conn.execute("SELECT value FROM project_settings WHERE key='proxy.scope'").fetchone()
             if row and row[0]:
                 value = json.loads(row[0])
                 if isinstance(value, list):
@@ -123,9 +121,7 @@ def scope_rules(db_path: str | None) -> list[str]:
         except (sqlite3.Error, ValueError) as exc:
             logger.debug("mcp.guard: scope setting lookup failed: %s", exc)
         try:
-            rows = conn.execute(
-                "SELECT DISTINCT host FROM site_map WHERE in_scope = 1"
-            ).fetchall()
+            rows = conn.execute("SELECT DISTINCT host FROM site_map WHERE in_scope = 1").fetchall()
             parts.append([r[0] for r in rows if r and r[0]])
         except sqlite3.Error as exc:
             logger.debug("mcp.guard: site_map scope lookup failed: %s", exc)
@@ -192,10 +188,7 @@ def check_scope(
         "error": "scope_denied",
         "host": host,
         "tool": tool,
-        "hint": (
-            "add the host to the project scope (Target screen) "
-            "or start the server with --unsafe-any-host"
-        ),
+        "hint": ("add the host to the project scope (Target screen) or start the server with --unsafe-any-host"),
     }
 
 

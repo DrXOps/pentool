@@ -49,9 +49,7 @@ def test_oast_routes_are_wired_into_the_worker() -> None:
     routes = _ROUTES.read_text(encoding="utf-8")
     assert 'from "./oast/routes"' in index, "index.ts must import the oast routes module"
     assert "handleOast(request, env, url)" in index, "index.ts must call handleOast"
-    assert index.index("handleOast(") < index.index("handleCollab("), (
-        "oast must be dispatched before the collab router"
-    )
+    assert index.index("handleOast(") < index.index("handleCollab("), "oast must be dispatched before the collab router"
     for packet in ("/api/collab/oast/token", "/api/collab/oast/interactions", "/api/collab/oast/c/"):
         assert packet in routes, f"routes.ts must handle {packet}"
 

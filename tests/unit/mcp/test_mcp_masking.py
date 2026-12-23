@@ -18,9 +18,7 @@ def test_mask_text_json_password():
 
 
 def test_mask_text_query_token():
-    assert mask_text("https://example.test/?token=abc&x=1") == (
-        "https://example.test/?token=***&x=1"
-    )
+    assert mask_text("https://example.test/?token=abc&x=1") == ("https://example.test/?token=***&x=1")
 
 
 def test_mask_value_nested_dict_and_list():

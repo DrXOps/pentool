@@ -23,8 +23,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Send a raw HTTP request (request line, headers, blank line, body) through the "
             "repeater and return the status, headers and body. "
-            "redirects are not followed by default (each hop would bypass the scope check). "
-            + _UNTRUSTED_NOTE
+            "redirects are not followed by default (each hop would bypass the scope check). " + _UNTRUSTED_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -39,9 +38,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "repeater_history",
-        "description": (
-            "List recent repeater send history entries (read-only). " + _UNTRUSTED_NOTE
-        ),
+        "description": ("List recent repeater send history entries (read-only). " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -52,9 +49,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "repeater_tabs",
-        "description": (
-            "List saved repeater tabs (read-only). " + _UNTRUSTED_NOTE
-        ),
+        "description": ("List saved repeater tabs (read-only). " + _UNTRUSTED_NOTE),
         "inputSchema": {
             "type": "object",
             "properties": {},

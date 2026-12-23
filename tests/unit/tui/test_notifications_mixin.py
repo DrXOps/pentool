@@ -92,9 +92,7 @@ class TestNotificationsMixin:
             app.notify("x", timeout=2.0)
 
         # The toast itself still reaches Textual; only the refresh timer fails.
-        assert app.super_notified == [
-            ("x", {"title": "", "severity": "information", "timeout": 2.0, "markup": False})
-        ]
+        assert app.super_notified == [("x", {"title": "", "severity": "information", "timeout": 2.0, "markup": False})]
         assert app.timers == [], "no refresh timer can be scheduled without set_timer"
         mock_logger.debug.assert_called_once()
         log_args = mock_logger.debug.call_args.args
