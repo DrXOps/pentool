@@ -161,7 +161,7 @@ facts:
     kind: external
     check: ci_green
     since: "2026-11-25"
-    last_verified: "2026-12-05"
+    last_verified: "2026-12-24"
     max_age_days: 14
 
   - id: license.core
