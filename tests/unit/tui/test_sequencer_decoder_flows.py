@@ -240,11 +240,13 @@ class TestSequencerScreen:
                 screen._attach_proxy_hook(proxy_api, r"token=([A-Za-z0-9]+)", "body_regex")
                 bus.emit(ProxyRequestDoneEvent(source="proxy", request_id="r1"))
                 assert screen.call_from_thread.call_count == 1
+                assert screen._seq.tokens == ["Abc123"], "a body_regex match must be stored as a token"
 
                 proxy_api.find_request.return_value = _req(body="xx ABC9 yy")
                 screen._attach_proxy_hook(proxy_api, r"[A-Z]{3}\d", "body_regex")
                 bus.emit(ProxyRequestDoneEvent(source="proxy", request_id="r2"))
                 assert screen.call_from_thread.call_count == 2
+                assert screen._seq.tokens == ["Abc123", "ABC9"], "body_regex tokens must accumulate in order"
 
                 proxy_api.find_request.return_value = _req(body="no match here")
                 screen._attach_proxy_hook(proxy_api, "token=(\\w+)", "body_regex")
@@ -264,6 +266,7 @@ class TestSequencerScreen:
 
                 # only the two matching responses trigger the counter refresh
                 assert screen.call_from_thread.call_count == 2
+                assert screen._seq.tokens == ["Abc123", "ABC9"], "non-matching/empty/broken bodies must not add tokens"
 
     @pytest.mark.asyncio
     async def test_proxy_hook_proxy_source_fallback(self) -> None:
@@ -513,6 +516,33 @@ class TestSequencerScreen:
         unmounted.action_clear_tokens()
 
         assert unmounted._seq.count == 0
+
+    @pytest.mark.asyncio
+    async def test_action_clear_tokens_on_mounted_screen_clears_panels_and_gauge(self) -> None:
+        """Clear on a mounted screen must not raise WrongType and must empty every analysis view."""
+        app = _SeqHost()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            screen = app.query_one(SequencerScreen)
+            screen.query_one("#seq-token-area", TextArea).load_text("alpha123\nalpha123\nbeta456")
+            screen.action_analyze()
+            log = screen.query_one("#seq-analysis-log").content_widget
+            assert len(log.lines) > 0, "precondition: the analysis panel has rendered content"
+            assert "bits" in _text(screen.query_one("#seq-gauge", Static))
+            assert _text(screen.query_one("#seq-assessment", Static)).strip()
+
+            screen.action_clear_tokens()
+
+            assert screen._seq.count == 0
+            assert screen.query_one("#seq-token-area", TextArea).text == ""
+            assert len(screen.query_one("#seq-analysis-log").content_widget.lines) == 0, (
+                "the analysis panel still shows the previous report"
+            )
+            assert _text(screen.query_one("#seq-counter", Static)) == "Captured: 0"
+            assert "Add tokens manually" in _text(screen.query_one("#seq-summary", Static))
+            assert _text(screen.query_one("#seq-gauge", Static)).strip() == ""
+            assert _text(screen.query_one("#seq-assessment", Static)).strip() == ""
+            assert _text(screen.query_one("#seq-bits-label", Static)).strip() == ""
 
     @pytest.mark.asyncio
     async def test_copy_report_and_export_report(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
