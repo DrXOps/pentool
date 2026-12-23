@@ -45,10 +45,9 @@ class ScanConfig:
     resume_targets: list[str] = field(default_factory=list)  # URLs to scan on resume
     # on_request_sent(requests_sent, threads_active, check_name, param_name, url)
     on_request_sent: Callable | None = None
-    # Stable identity of the Scanner tab / scan run this scan belongs to —
-    # persisted on each Finding so a tab only ever shows findings from its
-    # own scans (see ScanEngine.get_findings(tab_uid=...)), instead of every
-    # tab showing every finding ever saved to the project DB.
+    # Stable identity of the Scanner tab / scan run: persisted on each Finding so a tab
+    # only ever shows findings from its own scans (see ScanEngine.get_findings(tab_uid=...)),
+    # instead of every tab showing every finding ever saved to the project DB.
     scan_tab_uid: str = ""
     scan_session_id: str = ""
     # Optional automatic session-login (stage 2.3). When True and `login` is
@@ -314,11 +313,9 @@ class ScanService(BaseService):
         except Exception:
             logger.warning("ScanService: crawl results not stored in SiteMap", exc_info=True)
 
-    # Cap how many distinct parameter-value variants we keep for one path
-    # template. `/vulnerabilities/sqli/?id=1` and `?id=2` collapse to the SAME
-    # template, but the different values may reflect differently in the
-    # active scan — keeping a small bundle (not just one representative)
-    # preserves that without an unbounded request explosion.
+    # Cap distinct parameter-value variants per path template: ?id=1 and ?id=2 collapse
+    # to the SAME template, but the values may reflect differently — keep a small bundle
+    # (not one representative) without an unbounded request explosion.
     _MAX_VARIANTS_PER_TEMPLATE = 5
 
     def _filter_targets(self, all_scan_targets: list[str]) -> list[str]:
