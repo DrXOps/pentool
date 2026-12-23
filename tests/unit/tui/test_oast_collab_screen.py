@@ -10,10 +10,12 @@ helpers — so no test reaches the network.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from textual.app import App, ComposeResult
 from textual.widgets import DataTable, Static
 
+from pentool.tui.screens.collab import screen as collab_screen_module
 from pentool.tui.screens.collab.screen import (
     COLUMNS,
     COUNTERS_KEY,
@@ -104,6 +106,14 @@ async def test_table_rows_render_from_an_interactions_batch(monkeypatch) -> None
     monkeypatch.setattr(CollabScreen, "_oast_enabled", lambda _self: True)
     monkeypatch.setattr(CollabScreen, "_licence_key", lambda _self: "lic-1")
     monkeypatch.setattr("pentool.tui.screens.collab.screen._build_client", lambda _key: fake)
+    token_url = "https://collab.pentool.pro/api/collab/oast/c/" + "t" * 32
+    token_calls: list[str] = []
+    monkeypatch.setattr(
+        "pentool.services.oast.token_store.ensure_token",
+        lambda key: (
+            token_calls.append(key) or SimpleNamespace(token="t" * 32, url=token_url, base="https://collab.pentool.pro")
+        ),
+    )
 
     async for _pilot, screen in _mounted():
         screen.display = True
@@ -122,6 +132,134 @@ async def test_table_rows_render_from_an_interactions_batch(monkeypatch) -> None
         )
         assert row[0] != "-", "the timestamp must render, not fall back to a dash"
         assert str(screen.query_one("#collab-received", Static).render()) == "Received: 1"
+        assert token_calls == ["lic-1"], "the screen must resolve the capture URL through the token store"
+        assert screen._url == token_url
+        assert token_url in str(screen.query_one("#collab-url", Static).render())
+
+
+async def test_poll_persists_received_counter_through_counters_flush(monkeypatch) -> None:
+    """A successful poll persists received=last_id through the shared counters flush."""
+    fake = _FakeClient(
+        interactions=[
+            {
+                "id": 9,
+                "ts": 1700000000,
+                "method": "GET",
+                "path": "/api/collab/oast/c/deadbeef",
+                "query": "p=ssrf",
+                "ip": "203.0.113.7",
+                "ua": "curl/8.4.0",
+            }
+        ],
+        last_id=9,
+    )
+    flushes: list[tuple] = []
+
+    async def _flush(db_path: str, **kwargs) -> tuple[int, int]:  # noqa: ANN003
+        flushes.append((db_path, kwargs))
+        return 0, int(kwargs.get("received") or 0)
+
+    monkeypatch.setattr(CollabScreen, "_oast_enabled", lambda _self: True)
+    monkeypatch.setattr(CollabScreen, "_licence_key", lambda _self: "lic-1")
+    monkeypatch.setattr(CollabScreen, "_get_db_path", lambda _self: "project.db")
+    monkeypatch.setattr("pentool.tui.screens.collab.screen._build_client", lambda _key: fake)
+    monkeypatch.setattr(
+        "pentool.services.oast.token_store.ensure_token",
+        lambda key: SimpleNamespace(
+            token="t" * 32,
+            url="https://collab.pentool.pro/api/collab/oast/c/" + "t" * 32,
+            base="https://collab.pentool.pro",
+        ),
+    )
+    monkeypatch.setattr("pentool.services.oast.counters.flush", _flush)
+
+    async for _pilot, screen in _mounted():
+        screen.display = True
+        await screen._poll()
+
+        assert flushes == [("project.db", {"received": 9})]
+        assert str(screen.query_one("#collab-received", Static).render()) == "Received: 9"
+        assert fake.since == [0]
+        assert "last id 9" in str(screen.query_one("#collab-status", Static).render())
+
+
+async def test_token_failure_invalidates_cache_and_keeps_error_status(monkeypatch) -> None:
+    """ensure_token -> None clears the cache, shows the token error and skips polling."""
+    fake = _FakeClient(interactions=[], last_id=0)
+    token_calls: list[str] = []
+    invalidated: list[bool] = []
+    monkeypatch.setattr(CollabScreen, "_oast_enabled", lambda _self: True)
+    monkeypatch.setattr(CollabScreen, "_licence_key", lambda _self: "lic-1")
+    monkeypatch.setattr("pentool.tui.screens.collab.screen._build_client", lambda _key: fake)
+    monkeypatch.setattr(
+        "pentool.services.oast.token_store.ensure_token",
+        lambda key: token_calls.append(key) or None,
+    )
+    monkeypatch.setattr("pentool.services.oast.token_store.invalidate", lambda: invalidated.append(True))
+
+    async for _pilot, screen in _mounted():
+        screen.display = True
+        await screen._poll()
+
+        assert token_calls == ["lic-1"]
+        assert invalidated == [True]
+        assert fake.since == [], "without a capture URL the interactions endpoint must not be polled"
+        assert str(screen.query_one("#collab-status", Static).render()) == "⚠ OAST token failed"
+        assert "URL: —" in str(screen.query_one("#collab-url", Static).render())
+
+
+async def test_token_fetch_exception_invalidates_cache_and_reports_reason(monkeypatch) -> None:
+    fake = _FakeClient(interactions=[], last_id=0)
+    invalidated: list[bool] = []
+
+    def _boom(_key: str):  # noqa: ANN202
+        raise RuntimeError("worker down")
+
+    monkeypatch.setattr(CollabScreen, "_oast_enabled", lambda _self: True)
+    monkeypatch.setattr(CollabScreen, "_licence_key", lambda _self: "lic-1")
+    monkeypatch.setattr("pentool.tui.screens.collab.screen._build_client", lambda _key: fake)
+    monkeypatch.setattr("pentool.services.oast.token_store.ensure_token", _boom)
+    monkeypatch.setattr("pentool.services.oast.token_store.invalidate", lambda: invalidated.append(True))
+
+    async for _pilot, screen in _mounted():
+        screen.display = True
+        await screen._poll()
+
+        assert invalidated == [True]
+        assert fake.since == []
+        assert str(screen.query_one("#collab-status", Static).render()) == "⚠ OAST token failed: worker down"
+
+
+async def test_counter_flush_failure_does_not_break_the_poll(monkeypatch) -> None:
+    fake = _FakeClient(interactions=[{"id": 3, "ts": 1700000000, "method": "GET", "path": "/cb"}], last_id=3)
+    warnings: list[tuple] = []
+
+    async def _boom(db_path: str, **kwargs) -> tuple[int, int]:  # noqa: ANN003, ARG001
+        raise RuntimeError("db locked")
+
+    monkeypatch.setattr(CollabScreen, "_oast_enabled", lambda _self: True)
+    monkeypatch.setattr(CollabScreen, "_licence_key", lambda _self: "lic-1")
+    monkeypatch.setattr(CollabScreen, "_get_db_path", lambda _self: "project.db")
+    monkeypatch.setattr("pentool.tui.screens.collab.screen._build_client", lambda _key: fake)
+    monkeypatch.setattr(
+        "pentool.services.oast.token_store.ensure_token",
+        lambda key: SimpleNamespace(
+            token="t" * 32,
+            url="https://collab.pentool.pro/api/collab/oast/c/" + "t" * 32,
+            base="https://collab.pentool.pro",
+        ),
+    )
+    monkeypatch.setattr("pentool.services.oast.counters.flush", _boom)
+    monkeypatch.setattr(collab_screen_module.logger, "warning", lambda msg, *a, **k: warnings.append((msg, k)))
+
+    async for _pilot, screen in _mounted():
+        screen.display = True
+        await screen._poll()
+
+        assert warnings and warnings[0][0] == "collab: counters not flushed"
+        assert warnings[0][1]["exc_info"] is True
+        assert str(screen.query_one("#collab-received", Static).render()) == "Received: 3"
+        assert "last id 3" in str(screen.query_one("#collab-status", Static).render())
 
 
 async def test_off_screen_shows_the_switch_and_does_not_call_the_client(monkeypatch) -> None:

@@ -1,14 +1,9 @@
-"""Collab screen — the OAST collaborator: URL, counters and the interactions table.
+"""Collab screen — the OAST collaborator: capture URL, counters and interactions table.
 
-Design: ``develop/design/oast-collaborator.md`` §5–§6. The screen is deliberately thin:
-the two counters come from the project settings key ``oast_counters`` (JSON
-``{"sent": int, "received": int}``) and the table is filled by polling
-``GET /api/collab/oast/interactions?since=<last_id>`` every 10 seconds.
-
-Nothing here imports the OAST client at module level: the launch path only pays for the
-screens the user opens, and the client pulls in urllib + the licence machinery. The
-client is built through :func:`_build_client`, which is the seam tests patch instead of
-reaching for the network.
+The screen reads the two counters from the project setting ``oast_counters``
+(``{"sent": int, "received": int}``), fills the token cache through the shared
+``token_store`` and polls ``GET /api/collab/oast/interactions?since=<last_id>``.
+The OAST client/token store are imported lazily via the seams tests patch.
 """
 
 from __future__ import annotations
@@ -53,12 +48,7 @@ def _as_count(value: object) -> int:
 
 
 def parse_counters(raw: str | None) -> tuple[int, int]:
-    """``(sent, received)`` from the stored JSON; zeros for missing or broken data.
-
-    The setting is written by the scanner (client-side "sent" counter) and read here on
-    every mount, so a hand-edited or half-written value must degrade to zeros instead of
-    taking the tab down.
-    """
+    """``(sent, received)`` from stored JSON; missing or broken data reads as zeros."""
     if not raw:
         return 0, 0
     try:
@@ -204,21 +194,15 @@ class CollabScreen(ModuleScreen):
 
             return await get_setting(db_path, COUNTERS_KEY, None)
         except Exception:
-            # The counters are decoration: a database that cannot be read must not
-            # stop the tab from opening. Logged, because "0 / 0" is also what a
-            # project with no traffic shows.
+            # Counters are decoration: an unreadable DB must not stop the tab from
+            # opening; "0 / 0" is also what a project with no traffic shows.
             logger.debug("collab: %s not read", COUNTERS_KEY, exc_info=True)
             return None
 
     # ── Polling ───────────────────────────────────────────────────────────────
 
     async def _poll(self) -> None:
-        """Ask the worker for interactions newer than ``_last_id`` and draw them.
-
-        Runs from the 10-second timer, the header Refresh button and the ``r`` key.
-        A hidden screen returns immediately: module screens stay mounted while another
-        module is open, and a background tab must not keep calling the network.
-        """
+        """Ask the worker for interactions newer than ``_last_id`` and draw them."""
         if not self.display:
             return
         client = self._make_client()
@@ -227,6 +211,8 @@ class CollabScreen(ModuleScreen):
             return
         if not self._url:
             await self._ensure_url(client)
+            if not self._url:
+                return
         try:
             result = await asyncio.to_thread(client.fetch_interactions, self._last_id)
         except Exception as exc:  # noqa: BLE001 — any transport failure is "not now"
@@ -240,27 +226,43 @@ class CollabScreen(ModuleScreen):
         if not isinstance(last_id, int):
             last_id = self._last_id
         self._apply_interactions(items, last_id)
+        await self._persist_received()
         self._set_status(self._ready_status())
 
-    async def _ensure_url(self, client: Any) -> None:
-        """Fetch (once) the capture URL the licence owns and show it."""
+    async def _ensure_url(self, client: Any = None) -> None:
+        """Fetch the capture URL through the shared token cache (D1)."""
+        from pentool.services.oast import token_store
+
         try:
-            info = await asyncio.to_thread(client.fetch_token)
+            tok = await asyncio.to_thread(token_store.ensure_token, self._licence_key())
         except Exception as exc:  # noqa: BLE001 — same as above: show it, do not crash
-            logger.debug("collab: token fetch failed: %s", exc)
+            logger.debug("collab: token fetch failed: %s", exc, exc_info=True)
+            token_store.invalidate()
             self._set_status(f"⚠ OAST token failed: {exc}")
             return
-        url = str(info.get("url") or "") if isinstance(info, dict) else ""
-        if url:
-            self._url = url
+        if tok is None:
+            token_store.invalidate()
+            self._set_status("⚠ OAST token failed")
+            return
+        self._url = str(getattr(tok, "url", "") or "")
+        if self._url:
             self._render_url()
 
-    def _apply_interactions(self, items: list[Any], last_id: int) -> None:
-        """Append *items* to the table and count them into Received.
+    async def _persist_received(self) -> None:
+        """Persist ``Received=max(old, last_id)`` through the project counters (D2)."""
+        db_path = self._get_db_path()
+        if not db_path:
+            return
+        try:
+            from pentool.services.oast import counters
 
-        Split from :meth:`_poll` so the drawing half can be exercised without a client
-        (and so a malformed item can never abort the whole batch).
-        """
+            await counters.flush(db_path, received=self._last_id)
+        except Exception:
+            # The rows are already painted; a failed counter write must not fail the poll.
+            logger.warning("collab: counters not flushed", exc_info=True)
+
+    def _apply_interactions(self, items: list[Any], last_id: int) -> None:
+        """Append *items* to the table and count them into Received."""
         table = self._table()
         for item in items:
             if not isinstance(item, dict):
@@ -268,9 +270,7 @@ class CollabScreen(ModuleScreen):
             if table is not None:
                 table.add_row(*row_values(item))
         self._last_id = max(self._last_id, int(last_id))
-        # "Received" is the number of interactions the worker has recorded for this
-        # token; `last_id` is exactly that (ids are autoincrement), so it wins over
-        # whatever the settings file said last time.
+        # Received = recorded interactions (last_id wins: ids are autoincrement).
         self._received = max(self._received, self._last_id)
         self._render_counters()
         self.refresh_header()
@@ -341,8 +341,7 @@ class CollabScreen(ModuleScreen):
         )
 
     def _render_url(self) -> None:
-        # The capture URL is a secret (§8) but it is the user's own: shown here, escaped
-        # so the token cannot be read as Rich markup.
+        # Secret capture URL: shown to the owner, escaped so it is not Rich markup.
         text = f"URL: {esc(self._url)}" if self._url else "URL: —"
         safe_query_one(self, "#collab-url", Static, lambda w: w.update(text), "collab.url")
 
