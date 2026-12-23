@@ -946,7 +946,11 @@ async def test_scan_counters_received_from_real_engine_poll(tmp_path, monkeypatc
     _setup_live_oast(tmp_path, monkeypatch, key=key, token=token)
     worker = _FakeWorker(token=token)
     _install_worker(monkeypatch, worker)
-    worker.add(query="p=ssrf", path="/cb7")
+    worker.add(query="p=rce", path="/cb5")
+    worker.add(query="p=ssrf", path="/cb6")
+    last_added = worker.add(query="p=ssrf", path="/cb7")
+    expected_last_id = max(item["id"] for item in worker.items)
+    assert expected_last_id == last_added["id"], "the fake worker must expose the real last interaction id"
 
     db_path = str(tmp_path / "real_poll.db")
     await init_db(db_path)
@@ -973,10 +977,11 @@ async def test_scan_counters_received_from_real_engine_poll(tmp_path, monkeypatc
         )
         raw = await project_settings.get_setting(db_path, "oast_counters", None)
         stored = json.loads(raw) if raw else {}
-        assert stored.get("received") == 7, (
-            f"received was not persisted from the real engine poll (last_id=7): {stored!r}"
+        assert worker.calls, "the engine did not poll the OAST worker"
+        assert stored.get("received") == expected_last_id, (
+            f"received was not persisted from the real engine poll (last_id={expected_last_id}): {stored!r}"
         )
-        assert getattr(api, "last_oob_interaction_id", None) == 7, (
+        assert getattr(api, "last_oob_interaction_id", None) == expected_last_id, (
             f"ScannerAPI.last_oob_interaction_id is {getattr(api, 'last_oob_interaction_id', 'MISSING')!r}"
         )
     finally:
