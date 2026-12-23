@@ -189,13 +189,36 @@ class TestIntruderButtons:
             called[0] = True
 
         screen.action_start_attack = track
-        _setup_screen(screen)
+        # Idle tab: no attack is running, so resume falls back to starting one.
+        with patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=None):
+            _setup_screen(screen)
+            try:
+                screen.action_resume()
+                assert called[0]
+            finally:
+                _teardown_screen(screen)
 
-        try:
-            screen.action_resume()
-            assert called[0]
-        finally:
-            _teardown_screen(screen)
+    def test_intruder_action_resume_resumes_paused_attack(self, mock_intruder_deps):
+        """D3: resume of a paused running attack goes through attack.resume(), not a new start."""
+        from pentool.tui.screens.intruder.screen import IntruderScreen
+
+        screen = IntruderScreen()
+        attack = MagicMock()
+        tab = MagicMock()
+        tab.attack = attack
+        tab.running = True
+        tab.paused = True
+        started = [False]
+        screen.action_start_attack = lambda: started.__setitem__(0, True)
+        with patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=tab):
+            _setup_screen(screen)
+            try:
+                screen.action_resume()
+                attack.resume.assert_called_once()
+                assert tab.paused is False, "resume must clear tab.paused"
+                assert started[0] is False, "resume of a paused attack must not start a second attack"
+            finally:
+                _teardown_screen(screen)
 
     @pytest.mark.asyncio
     async def test_intruder_worker_state_changed_resets_running(self, mock_intruder_deps):

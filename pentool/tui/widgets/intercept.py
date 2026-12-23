@@ -158,7 +158,7 @@ class InterceptMixin:
         req = self._intercept_req
         proxy.drop(req.id)
         self._intercept_req = None
-        self.run_worker(self._forget_dropped_request(req))
+        self.run_worker(self._forget_dropped_request(req), name="intercept-forget-dropped")
         # If there are queued requests — show the next one immediately
         if self._intercept_pending:
             next_req = self._intercept_pending.pop(0)
