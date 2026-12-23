@@ -1,4 +1,4 @@
-"""MCP repeater tools: send a raw HTTP request, read history, list tabs (free tier)."""
+"""MCP repeater tools: send a raw HTTP request (PRO: scanner_pro), read history, list tabs."""
 
 from __future__ import annotations
 
@@ -220,7 +220,7 @@ HANDLERS = {
 }
 
 ACTIVE_TOOLS: set[str] = {"repeater_send"}
-PRO_FEATURES: dict[str, str] = {}
+PRO_FEATURES: dict[str, str] = {"repeater_send": "scanner_pro"}
 SCOPE_GUARDED: set[str] = {"repeater_send"}
 
 __all__ = [

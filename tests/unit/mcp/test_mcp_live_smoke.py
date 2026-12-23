@@ -204,7 +204,8 @@ def test_live_active_mode_license_and_scope_denies(live_env):
 
     send = responses[4]["result"]
     assert send["isError"] is True
-    assert "scope_denied" in send["content"][0]["text"]
+    # repeater_send is PRO-gated: with no licence the PRO gate fires before the scope guard.
+    assert "license_required: repeater_send needs PRO (scanner_pro)" in send["content"][0]["text"]
 
     audit_text = live_env["audit"].read_text(encoding="utf-8")
     records = [json.loads(ln) for ln in audit_text.splitlines() if ln.strip()]
@@ -216,7 +217,7 @@ def test_live_active_mode_license_and_scope_denies(live_env):
     status_rec = by_tool["proxy_status"]
     assert status_rec["ok"] is True
     send_rec = by_tool["repeater_send"]
-    assert send_rec["ok"] is False and send_rec["error"] == "scope_denied"
+    assert send_rec["ok"] is False and send_rec["error"] == "license_required"
     assert send_rec["read_only"] is False and send_rec["unsafe_any_host"] is False
     # Masking: the audit line keeps the arguments but never the header values.
     raw_arg = send_rec["args"]["raw_request"]

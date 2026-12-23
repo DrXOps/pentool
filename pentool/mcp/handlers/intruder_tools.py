@@ -1,4 +1,4 @@
-"""MCP intruder tools: start/status/control/results/payloads/export (free tier)."""
+"""MCP intruder tools: start/status/control/results/payloads/export (PRO: scanner_pro)."""
 from __future__ import annotations
 
 import dataclasses
@@ -172,6 +172,6 @@ def _intruder_export(args: dict[str, Any], rt: Any) -> dict[str, Any]:
 HANDLERS = {"intruder_start": _intruder_start, "intruder_status": _intruder_status, "intruder_control": _intruder_control,
             "intruder_results": _intruder_results, "intruder_payloads": _intruder_payloads, "intruder_export": _intruder_export}
 ACTIVE_TOOLS: set[str] = {"intruder_start", "intruder_control", "intruder_export"}
-PRO_FEATURES: dict[str, str] = {}
+PRO_FEATURES: dict[str, str] = {t["name"]: "scanner_pro" for t in TOOLS}
 SCOPE_GUARDED: set[str] = {"intruder_start"}
 __all__ = ["ACTIVE_TOOLS", "HANDLERS", "PRO_FEATURES", "SCOPE_GUARDED", "TOOLS"]

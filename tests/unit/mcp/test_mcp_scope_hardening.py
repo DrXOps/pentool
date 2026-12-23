@@ -103,6 +103,7 @@ def test_proxy_intercept_forward_allows_single_in_scope_host(monkeypatch, runtim
 
 
 def test_intruder_start_checks_template_host(monkeypatch, runtime):
+    monkeypatch.setattr(tools, "_license_allows_feature", lambda feature: True)
     _patch_handler(monkeypatch, "intruder_start", lambda a, rt: {"id": "attack-1"})
 
     result = tools.call_tool(
@@ -120,6 +121,7 @@ def test_intruder_start_checks_template_host(monkeypatch, runtime):
 
 
 def test_scope_guarded_tool_without_any_host_is_bad_target(monkeypatch, runtime):
+    monkeypatch.setattr(tools, "_license_allows_feature", lambda feature: True)
     _patch_handler(monkeypatch, "intruder_start", lambda a, rt: {"id": "attack-1"})
 
     result = tools.call_tool("intruder_start", {"attack_type": "sniper"}, rt=runtime)
