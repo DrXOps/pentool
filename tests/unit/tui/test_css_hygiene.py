@@ -19,6 +19,9 @@ Rules (mirrored in ``wiki/tui.md`` §«How to write CSS»):
 4. A rule body that repeats across screens is copy-paste *when the selector is
    global*. Per-screen ids legitimately carry identical bodies, so only
    unscoped selectors are checked.
+5. Every ``.tcss`` file must be loaded by a Python module through a path
+   literal (``DEFAULT_CSS``/``CSS``); an orphan stylesheet is dead weight that
+   looks like styling but never applies.
 """
 
 from __future__ import annotations
@@ -29,8 +32,6 @@ import inspect
 import pkgutil
 import re
 from pathlib import Path
-
-import pytest
 
 from pentool.tui.dialogs.base_dialog import BaseDialog
 
@@ -162,10 +163,30 @@ def test_shared_unscoped_selectors_have_one_owner() -> None:
     )
 
 
-@pytest.mark.parametrize("path", [p for p in _tcss_files()], ids=lambda p: p.name)
-def test_stylesheet_is_reachable_from_python(path: Path) -> None:
+def _loaded_tcss_names() -> set[str]:
+    """File names of ``.tcss`` stylesheets that a Python module reads by path literal.
+
+    Textual applies a stylesheet only when some class loads it (``DEFAULT_CSS =
+    Path(...).read_text()`` or ``CSS_PATH``). The old check searched the Python
+    source text for the file name as a substring, so the dead ``menu.tcss``
+    looked "referenced" because ``context_menu.tcss`` contains it, and a truly
+    unloaded file was skipped instead of failing. Here a reference must be a
+    string constant ending in ``.tcss`` whose file name matches exactly.
+    """
+    loaded: set[str] = set()
+    for path in sorted(_TUI.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.endswith(".tcss"):
+                loaded.add(Path(node.value.replace("\\", "/")).name)
+    return loaded
+
+
+def test_every_stylesheet_is_loaded_by_python() -> None:
     """An unloaded ``.tcss`` is worse than none: it looks like styling."""
-    referenced = any(path.name in py.read_text(encoding="utf-8") for py in _TUI.rglob("*.py"))
-    if not referenced:
-        pytest.skip(f"{path.name} is loaded dynamically or is dead — see Appendix D of the audit")
-    assert referenced
+    loaded = _loaded_tcss_names()
+    unloaded = [path.relative_to(_TUI.parent.parent).as_posix() for path in _tcss_files() if path.name not in loaded]
+    assert not unloaded, (
+        "these stylesheets are read by no Python module (dead or loaded without a literal path) — "
+        "load them via DEFAULT_CSS/CSS or delete them:\n  " + "\n  ".join(unloaded)
+    )

@@ -1,4 +1,11 @@
-"""Unit tests for pentool/modules/scanner/checks/header_injection.py."""
+"""Unit tests for pentool/modules/scanner/checks/header_injection.py.
+
+``TestDetectInjection`` covers the legacy low-level helper ``_detect_injection``,
+which is kept for backward compatibility only; the main detection path is
+``HeaderInjectionCheck._check_response``. Its tests are marked as compatibility
+tests so nobody treats their ``body``/``header`` return values as the current
+scanner contract.
+"""
 
 from __future__ import annotations
 
@@ -112,8 +119,16 @@ class TestPayloads:
 
 
 class TestDetectInjection:
+    """Legacy compatibility tests for the low-level ``_detect_injection`` helper.
+
+    The helper is kept for backward compatibility (older callers and plugins may
+    import it); the production scanner path is ``_check_response``, which no
+    longer flags body reflection. Assertions here pin the legacy helper's
+    behaviour, not the current scanner contract.
+    """
+
     def test_x_injected_in_body_is_NOT_injection(self):
-        """Payload reflection in body — NOT a header injection (false positive was here)."""
+        """Legacy compat: body reflection with ``"body"`` result (not a header injection)."""
         resp = _make_resp("X-Injected: header_injected")
         result = _detect_injection(resp, "\r\nX-Injected: header_injected")
         # _detect_injection checks body for backward compatibility,
@@ -122,7 +137,7 @@ class TestDetectInjection:
         assert result == "body"  # _detect_injection — legacy helper
 
     def test_set_cookie_in_body_legacy(self):
-        """_detect_injection sees Set-Cookie in body — legacy behavior."""
+        """Legacy compat: ``_detect_injection`` still sees Set-Cookie in body (legacy behaviour)."""
         resp = _make_resp("injected=header_injection_test")
         result = _detect_injection(resp, "\r\nSet-Cookie: injected=header_injection_test")
         assert result is not None  # legacy helper — still detects
