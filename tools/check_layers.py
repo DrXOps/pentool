@@ -37,7 +37,6 @@ TUI_ALLOWED_SERVICES: tuple[str, ...] = (
     "pentool.services.proxy_service",
     "pentool.services.repeater_service",
     "pentool.services.project_settings",
-    "pentool.services.collab",  # collaborator client (room create/join, event publish, polling)
     "pentool.services.oast",  # OAST collaborator client (token + interactions polling)
 )
 

@@ -49,8 +49,6 @@ FEATURE_AI_DISCOVERY = "ai_discovery"
 FEATURE_REPORTS_PRO = "reports_pro"
 #: Smart Payloads and the PRO payload sets for Intruder.
 FEATURE_PAYLOADS_PRO = "payloads_pro"
-#: Collaborator — shared project rooms (proxy history, scanner findings, scope).
-FEATURE_COLLAB = "team_collab"
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -82,12 +80,6 @@ FEATURES: dict[str, Feature] = {
         FeatureStatus.BETA,
         "pro",
     ),
-    FEATURE_COLLAB: Feature(
-        FEATURE_COLLAB,
-        "Collaborator — shared project rooms: proxy history, scanner findings, scope",
-        FeatureStatus.BETA,
-        "pro",
-    ),
 }
 
 
@@ -115,7 +107,7 @@ PLAN_NAMES = {
 
 PLAN_DESCRIPTIONS = {
     "free": "Open-source core: proxy, repeater, intruder, decoder, comparer, sequencer, spider",
-    "pro": "Free plus Scanner, Recon, local AI, Smart Payloads, HTML reports and the Collaborator",
+    "pro": "Free plus Scanner, Recon, local AI, Smart Payloads and HTML reports",
     "enterprise": "Everything in PRO, for organisations that need custom arrangements",
 }
 
