@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main, develop ]
 
+env:
+  # See ci.yml: pentool and pentool-core both ship the top-level `pentool`
+  # package, so CI installs both as wheels (--no-editable / UV_NO_EDITABLE) to
+  # merge their files in site-packages instead of shadowing core's __init__.py.
+  UV_NO_EDITABLE: "1"
+
 jobs:
   unit:
     name: Unit Tests (1475+)
@@ -30,7 +36,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Check layer violations
         run: uv run python tools/check_layers.py
@@ -66,7 +72,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       # BLOCKING (P0-4): integration is a required gate. The former QA-BUG-5
       # quarantine (continue-on-error) was removed after the P0-5 fixture/skip
@@ -128,7 +134,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       # BLOCKING gate for the user-path regression guards from the 2026-12-18 QA
       # round (tests/qa/README.md §3-§4). A TUI regression that used to turn the
@@ -187,7 +193,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Run security guardrail tests
         run: uv run python -m pytest tests/security -q --no-header
@@ -217,7 +223,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       # BLOCKING. The e2e suite is the only gate that exercises the real Textual
       # app, so a TUI regression must be able to fail CI (QA-BUG-4: the job used to
@@ -256,7 +262,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Run coverage
         run: |
@@ -301,7 +307,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: flake8
         run: uv run flake8 pentool/ --max-line-length=120 --extend-ignore=E203,W503,E221,E272,E402,W391

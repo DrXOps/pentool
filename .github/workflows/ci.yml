@@ -11,6 +11,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # pentool and pentool-core both ship the top-level `pentool` package.
+  # An editable install puts a path mapping for `pentool` ahead of site-packages
+  # and hides pentool-core's pentool/__init__.py (`from pentool import __version__`
+  # fails); installing both distributions as wheels merges their files in
+  # site-packages. UV_NO_EDITABLE keeps `uv run` on the same wheel strategy.
+  UV_NO_EDITABLE: "1"
+
 jobs:
   # Границы репозитория, независимые от машины разработчика:
   #   guard   — в коммит не попали временные файлы/артефакты сборки;
@@ -56,7 +64,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Anti-slop — no new test without a meaningful assertion
         run: uv run python tools/check_test_assertions.py
@@ -117,7 +125,7 @@ jobs:
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
 
     - name: Run linter
       run: uv run ruff check pentool/
@@ -198,7 +206,7 @@ jobs:
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
       shell: bash
 
     - name: Run unit tests
@@ -228,7 +236,7 @@ jobs:
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
 
     # Блокирующая трещотка mypy (P0-4): scripts/gate.py stage typecheck сравнивает
     # число ошибок `mypy pentool` с tools/mypy_baseline.json (551) и падает только
