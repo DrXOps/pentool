@@ -28,6 +28,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "pentool-core>=0.7.0a1,<0.8",
     "textual>=0.40.0",
     "textual-fastdatatable>=0.18.0,<0.20",
     "pyarrow>=10.0.0",
@@ -164,3 +165,9 @@ dev = [
     "codespell>=2.3",
     "deptry>=0.16",
 ]
+
+[tool.uv.sources]
+# MCP-SPLIT §4.5.4: pentool-core is not on PyPI yet — while the split is in flight
+# the dependency resolves to the sibling clone; replace with the PyPI requirement
+# once pentool-core is published.
+pentool-core = { path = "../pentool-core", editable = true }
