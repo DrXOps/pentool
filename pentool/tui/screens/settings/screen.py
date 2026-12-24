@@ -5,12 +5,6 @@ from __future__ import annotations
 from enum import Enum
 from pathlib import Path
 
-from pentool.core.error_guard import err
-from pentool.core.logging import get_logger
-from pentool.services.custom_header import CustomHeader
-from pentool.services.custom_header import read as read_custom_header
-from pentool.services.custom_header import save as save_custom_header
-from pentool.services.custom_header import validate as validate_custom_header
 from textual import on
 from textual.app import ComposeResult, InvalidThemeError
 from textual.containers import Horizontal, Vertical
@@ -18,6 +12,12 @@ from textual.css.query import NoMatches
 from textual.timer import Timer
 from textual.widgets import Button, Input, Static, Switch, TabbedContent, TabPane
 
+from pentool.core.error_guard import err
+from pentool.core.logging import get_logger
+from pentool.services.custom_header import CustomHeader
+from pentool.services.custom_header import read as read_custom_header
+from pentool.services.custom_header import save as save_custom_header
+from pentool.services.custom_header import validate as validate_custom_header
 from pentool.tui.markup import esc
 from pentool.tui.mixins.clipboard_paste import ClipboardPasteMixin
 from pentool.tui.screens.module_screen import ModuleScreen

@@ -15,9 +15,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+
 from pentool.modules.scanner.checks import SQLiCheck
 from pentool.modules.scanner.engine import ScanEngine
-
 from pentool.utils.parser import ParsedRequest
 from tests.perf.fake_http_client import FakeHTTPClient
 

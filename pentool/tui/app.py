@@ -11,6 +11,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from textual import on
+from textual.app import App, ComposeResult, InvalidThemeError
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
+from textual.widget import Widget
+from textual.widgets import Checkbox, ContentSwitcher, Static
+
+from pentool import __version__
 from pentool.api.proxy_api import ProxyAPI
 from pentool.core.activity import set_activity
 from pentool.core.config import get_config
@@ -28,15 +36,6 @@ from pentool.core.events import (
 from pentool.core.logging import get_logger
 from pentool.proxy.client import ProxyClient
 from pentool.services.proxy_service import ProxyService
-from pentool.utils.custom_headers import get_headers
-from textual import on
-from textual.app import App, ComposeResult, InvalidThemeError
-from textual.containers import Horizontal, Vertical
-from textual.css.query import NoMatches
-from textual.widget import Widget
-from textual.widgets import Checkbox, ContentSwitcher, Static
-
-from pentool import __version__
 from pentool.tui import app_proxy_feed as proxy_feed
 from pentool.tui import app_startup, module_catalog
 from pentool.tui.header import HeaderProvider
@@ -72,6 +71,7 @@ from pentool.tui.widgets.keyhintbar import SCOPE_GLOBAL, SCOPE_MODULE, module_la
 from pentool.tui.widgets.module_tabs import ModuleTabs
 from pentool.tui.widgets.statusbar import StatusBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
+from pentool.utils.custom_headers import get_headers
 
 if TYPE_CHECKING:
     # Annotation-only: the in-process proxy is imported on demand (see

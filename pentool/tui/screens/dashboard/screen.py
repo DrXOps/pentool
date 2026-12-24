@@ -8,13 +8,13 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from pentool.core.logging import get_logger
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.widgets import RichLog, Static, Tree
 
+from pentool.core.logging import get_logger
 from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import DASHBOARD_BINDINGS
 from pentool.tui.markup import esc

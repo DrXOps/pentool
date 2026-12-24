@@ -53,7 +53,6 @@ from pentool.modules.scanner.checks import (  # noqa: E402
 )
 from pentool.modules.scanner.checks.header_injection import HostHeaderInjectionCheck  # noqa: E402
 from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
-
 from pentool.utils.http_client import HTTPClient  # noqa: E402
 from pentool.utils.parser import ParsedRequest  # noqa: E402
 from tests.perf.fake_http_client import FakeHTTPClient  # noqa: E402

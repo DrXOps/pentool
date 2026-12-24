@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from click.testing import CliRunner
-from pentool.services.ai import factory
 
 from pentool.cli import ai_cmd
+from pentool.services.ai import factory
 
 
 def _config(**overrides: object) -> SimpleNamespace:

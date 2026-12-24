@@ -4,6 +4,7 @@ import asyncio
 import sys
 
 import click
+
 from pentool.core.config import get_config
 
 

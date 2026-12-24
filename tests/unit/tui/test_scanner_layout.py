@@ -18,7 +18,6 @@ pytestmark = pytest.mark.skipif(not PRO_SCREEN.is_file(), reason="PRO tree not c
 
 if PRO_SCREEN.is_file():
     from pentool.tui.screens.scanner.screen import ScannerScreen
-
     from pentool.tui.widgets.resizable import ResizableRow
     from pentool.tui.widgets.resize_handle import ResizeHandle
 

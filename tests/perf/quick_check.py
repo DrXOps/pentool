@@ -85,7 +85,6 @@ async def _measure(name: str, coro_factory) -> ScenarioResult:
 
 async def scenario_scanner(base_url: str) -> dict:
     from pentool.api.scanner_api import ScannerAPI
-
     from pentool.utils.http_client import HTTPClient
     from pentool.utils.parser import ParsedRequest
 

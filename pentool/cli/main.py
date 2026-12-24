@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import click
+
 from pentool.core.config import get_config
 from pentool.core.logging import setup_logging
 

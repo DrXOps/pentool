@@ -23,11 +23,11 @@ import ast
 import importlib.util
 from pathlib import Path
 
+from textual.app import App, ComposeResult
+
 from pentool.api.intruder_api import AttackType, CharPayloadSource
 from pentool.api.payload_serialization import serialize_payloads
 from pentool.storage.intruder_storage import IntruderStorage
-from textual.app import App, ComposeResult
-
 from pentool.tui.screens.intruder.screen import IntruderScreen
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 

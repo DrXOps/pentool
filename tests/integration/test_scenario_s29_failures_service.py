@@ -228,7 +228,6 @@ async def test_scanner_403_yields_no_findings_done_and_logged_reason(tmp_path: P
     from unittest.mock import patch
 
     from pentool.api.scanner_api import ScannerAPI
-
     from pentool.api.spider_api import SpiderAPI
     from pentool.core.db_schema import init_db
     from pentool.core.license import LicenseInfo

@@ -16,12 +16,11 @@ pytest.importorskip("pentool.modules.scanner.engine")
 pytest.importorskip("pentool.tui.screens.scanner.screen")
 
 from pentool.api.scanner_api import ScannerAPI  # noqa: E402
-from pentool.modules.scanner.base import Finding  # noqa: E402
-from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
-
 from pentool.core.db_schema import init_db  # noqa: E402
 from pentool.core.event_bus import reset_event_bus  # noqa: E402
 from pentool.core.license import LicenseInfo  # noqa: E402
+from pentool.modules.scanner.base import Finding  # noqa: E402
+from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
 from pentool.tui.app import PentoolApp  # noqa: E402
 from pentool.tui.dialogs.file_selector import FileSelectorDialog  # noqa: E402
 from pentool.tui.widgets.context_menu import ContextMenu  # noqa: E402

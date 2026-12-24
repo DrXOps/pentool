@@ -30,14 +30,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from pentool.core.activity import ActivityState, get_activity_state
-from pentool.core.event_bus import get_event_bus
-from pentool.core.events import ActivityChanged
-from pentool.core.logging import get_logger
 from textual.app import ComposeResult
 from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Static
+
+from pentool.core.activity import ActivityState, get_activity_state
+from pentool.core.event_bus import get_event_bus
+from pentool.core.events import ActivityChanged
+from pentool.core.logging import get_logger
 
 logger = get_logger(__name__)
 

@@ -15,14 +15,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pentool.core.logging import get_logger, setup_logging
-from pentool.proxy.client import ProxyClient
-from pentool.services.project_settings import init_project_db
-from pentool.utils.custom_headers import get_headers, lightpanda_args
 from textual.app import InvalidThemeError
 
 from pentool import __version__
+from pentool.core.logging import get_logger, setup_logging
+from pentool.proxy.client import ProxyClient
+from pentool.services.project_settings import init_project_db
 from pentool.tui.messages import SendUrlToTarget
+from pentool.utils.custom_headers import get_headers, lightpanda_args
 
 logger = get_logger(__name__)
 
