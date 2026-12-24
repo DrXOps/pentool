@@ -143,7 +143,7 @@ async def test_nosql_and_prototype_checks_send_typed_json_requests() -> None:
         "https://example.test/api",
         method="POST",
         headers={"Content-Type": "application/json"},
-        body='{"username": "alice", "password": "secret"}',
+        body='{"username": "alice", "password": "secret"}',  # pragma: allowlist secret
     )
     point = next((p for p in RequestMutator().extract_points(req) if p.kind == "json" and p.name == "username"), None)
     assert point is not None, "the JSON username point was not extracted"
@@ -600,7 +600,7 @@ async def test_sensitive_data_requires_key_context() -> None:
     """A 40-char base64 token without key context must not be reported; real key context is."""
     from pentool.modules.scanner.checks.sensitive_data import SensitiveDataCheck
 
-    token40 = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/ab"
+    token40 = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/ab"  # pragma: allowlist secret
     assert len(token40) == 40
     check = SensitiveDataCheck()
     req = _req("http://target/page")
