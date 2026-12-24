@@ -52,9 +52,24 @@ def test_real_sealed_file_is_hashed_and_manifest_round_trips(sealed_tree):
     assert len(lines) == 1
     digest, rel = lines[0].split(None, 1)
     assert rel == "tests/sealed/test_sample.py"
-    assert digest == hashlib.sha256((sealed / "test_sample.py").read_bytes()).hexdigest()
+    expected = hashlib.sha256((sealed / "test_sample.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert digest == expected
 
     assert check_sealed.check_manifest() == []
+
+
+def test_manifest_digest_is_line_ending_agnostic(sealed_tree):
+    check_sealed, root = sealed_tree
+    sample = root / "tests" / "sealed" / "test_sample.py"
+    sample.write_bytes(b"def test_ok():\r\n    assert True\r\n")
+    assert check_sealed.write_manifest() == 0
+    manifest_path = root / "tests" / "sealed" / "MANIFEST.sha256"
+    crlf_manifest = manifest_path.read_text(encoding="utf-8")
+    assert check_sealed.check_manifest() == []
+
+    sample.write_bytes(b"def test_ok():\n    assert True\n")
+    assert check_sealed.check_manifest() == []
+    assert manifest_path.read_text(encoding="utf-8") == crlf_manifest
 
 
 def test_pycache_and_bytecode_are_ignored(sealed_tree):

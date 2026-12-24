@@ -61,13 +61,19 @@ def sealed_files() -> list[Path]:
     return files
 
 
+def _digest(path: Path) -> str:
+    """SHA-256 of LF-normalized bytes so Windows (CRLF) and Linux (LF) checkouts agree."""
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def write_manifest() -> int:
     SEALED.mkdir(parents=True, exist_ok=True)
     lines = []
     for path in sealed_files():
         if SEALED not in path.parents:
             continue
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = _digest(path)
         lines.append(f"{digest}  {_rel(path)}")
     MANIFEST.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     print(f"check_sealed: manifest written — {len(lines)} file(s)")
@@ -94,7 +100,7 @@ def check_manifest() -> list[str]:
     for path in sealed_files():
         if SEALED not in path.parents:
             continue
-        actual[_rel(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        actual[_rel(path)] = _digest(path)
     for rel in sorted(actual):
         if rel not in recorded:
             errors.append(f"sealed file not in manifest: {rel} (run --write as test-author)")

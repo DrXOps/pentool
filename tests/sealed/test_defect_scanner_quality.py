@@ -1213,7 +1213,7 @@ async def test_sqli_boolean_confirm_post_and_json() -> None:
                 "https://target/api",
                 method="POST",
                 headers={"Content-Type": "application/json"},
-                body='{"username": "alice", "password": "secret"}',
+                body='{"username": "alice", "password": "secret"}',  # pragma: allowlist secret
             ),
         ),
     ]
