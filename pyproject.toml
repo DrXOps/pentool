@@ -46,7 +46,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ai = [
-    "pentool-mcp-server>=0.1.0",
+    "pentool-ml>=1.0,<2",
 ]
 dev = [
     "pytest>=7.4.0",
@@ -171,3 +171,10 @@ dev = [
 # the dependency resolves to the sibling clone; replace with the PyPI requirement
 # once pentool-core is published.
 pentool-core = { path = "../pentool-core", editable = true }
+
+[tool.uv]
+# MCP-SPLIT M9a: the `ai` extra now points at pentool-ml (which replaces the
+# archived pentool-mcp-server). pentool-ml is not on PyPI yet (M10d external
+# gate) and the sibling repo has no pyproject.toml, so it is excluded from the
+# lock graph until its first publish — remove this key when pentool-ml ships.
+exclude-dependencies = ["pentool-ml"]

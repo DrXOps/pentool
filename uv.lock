@@ -7,6 +7,9 @@ resolution-markers = [
     "python_full_version < '3.14'",
 ]
 
+[manifest]
+excludes = ["pentool-ml"]
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -1428,9 +1431,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-ai = [
-    { name = "pentool-mcp-server" },
-]
 dev = [
     { name = "mypy" },
     { name = "pre-commit" },
@@ -1471,7 +1471,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=4.9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.5.0" },
     { name = "pentool-core", editable = "../pentool-core" },
-    { name = "pentool-mcp-server", marker = "extra == 'ai'", specifier = ">=0.1.0" },
+    { name = "pentool-ml", marker = "extra == 'ai'", specifier = ">=1.0,<2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.4.0" },
     { name = "psutil", specifier = ">=5.9.0" },
     { name = "pyarrow", specifier = ">=10.0.0" },
@@ -1541,15 +1541,6 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.1.0" },
 ]
 provides-extras = ["dev"]
-
-[[package]]
-name = "pentool-mcp-server"
-version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/92/09/2d417f64b5ba22a01e67d8df543617573e9ba27440dfd62712b8d504caca/pentool_mcp_server-0.1.0.tar.gz", hash = "sha256:d23b555988867e81d5882132948a137ef81bd8f99ea6a9c1582cc5baa945bb24", size = 8862, upload-time = "2026-08-18T11:44:00.645Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/68/49d31c792b90e2647065e9c680840b1e32f28fbcf39e3663045f60c5db92/pentool_mcp_server-0.1.0-py3-none-any.whl", hash = "sha256:b96d92ba341b94b70c1adec763d9df08c2efe60f83a7f962b3d728515a73c5d6", size = 9527, upload-time = "2026-08-18T11:43:59.501Z" },
-]
 
 [[package]]
 name = "platformdirs"
