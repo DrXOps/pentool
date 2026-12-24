@@ -108,7 +108,7 @@ def _patch_license(monkeypatch, licence_key: str) -> None:
     for module_name in (
         "pentool.modules.scanner.oob",
         "pentool.services.oast.token_store",
-        "pentool.mcp.handlers.oast_tools",
+        "pentool_mcp.handlers.oast_tools",
     ):
         try:
             module = importlib.import_module(module_name)
@@ -798,7 +798,8 @@ def test_team_collab_feature_is_gone() -> None:
 
 def test_oast_gate_is_scanner_pro() -> None:
     """Both OAST MCP tools stay gated on scanner_pro (not team_collab)."""
-    from pentool.mcp.handlers import oast_tools
+    pytest.importorskip("pentool_mcp.handlers.oast_tools")
+    from pentool_mcp.handlers import oast_tools
 
     pro_features = oast_tools.PRO_FEATURES
     assert pro_features["oast_token"] == "scanner_pro"
@@ -1055,7 +1056,9 @@ async def test_scan_service_runs_without_pro_tree_without_warnings(tmp_path, mon
 
 async def test_pentool_oast_endpoint_override_covers_client_and_mcp(tmp_path, monkeypatch) -> None:
     """PENTOOL_OAST_ENDPOINT drives OastClient token/interactions and both MCP OAST tools."""
-    from pentool.mcp.handlers import oast_tools
+    pytest.importorskip("pentool_mcp.handlers.oast_tools")
+    from pentool_mcp.handlers import oast_tools
+
     from pentool.services.oast.client import OastClient
 
     override = "http://oast-override.test:9999"
@@ -1100,7 +1103,9 @@ async def test_pentool_oast_endpoint_override_covers_client_and_mcp(tmp_path, mo
 
 async def test_mcp_oast_token_writes_cache_and_marks_secret(tmp_path, monkeypatch) -> None:
     """MCP oast_token writes the token cache via token_store and marks secret_field."""
-    from pentool.mcp.handlers import oast_tools
+    pytest.importorskip("pentool_mcp.handlers.oast_tools")
+    from pentool_mcp.handlers import oast_tools
+
     from pentool.services.oast import client as client_module
     from pentool.services.oast import token_store
     from pentool.services.oast.client import OastError

@@ -33,11 +33,13 @@ UNINDEXED_SUFFIX = ": файл не указан в develop/README.md"
 
 # §4.4: the 13 index targets (relative to develop/) that must be linked from
 # develop/README.md once P0-1 is implemented.
+# MCP-SPLIT M12 intentionally deleted develop/design/mcp-docs-server.md, so the
+# remaining 12 protected documents are required; check_docs still validates the
+# whole real develop tree via the index rule.
 REQUIRED_INDEX_TARGETS = [
     "team-retro-2026-12-21.md",
     "qa/mcp-qa-2026-12-21.md",
     "qa/e2e-refresh-2026-12-21.md",
-    "design/mcp-docs-server.md",
     "design/mcp-agent-surface.md",
     "devops/pr-body-0.6.3.md",
     "marketing/agent-mcp-catalog/awesome-mcp-servers-entry.md",
