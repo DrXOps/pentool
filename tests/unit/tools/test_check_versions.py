@@ -26,11 +26,11 @@ def _load():
 @pytest.fixture()
 def version_tree(tmp_path: Path):
     module = _load()
-    version = "0.6.3"
-    core_version = "0.7.0a1"
+    version = "0.7.0"
+    core_version = "0.7.0"
     mcp_version = "1.0.0"
     (tmp_path / "pyproject.toml").write_text(
-        f'[project]\nversion = "{version}"\ndependencies = ["pentool-core>=0.7.0a1,<0.8"]\n',
+        f'[project]\nversion = "{version}"\ndependencies = ["pentool-core>=0.7,<0.8"]\n',
         encoding="utf-8",
     )
     (tmp_path / "uv.lock").write_text(
@@ -51,7 +51,7 @@ def version_tree(tmp_path: Path):
     tests_dir = mcp / "tests"
     tests_dir.mkdir()
     (mcp / "pyproject.toml").write_text(
-        f'[project]\nname = "pentool-mcp"\nversion = "{mcp_version}"\ndependencies = ["pentool-core>=0.7.0a1,<0.8"]\n',
+        f'[project]\nname = "pentool-mcp"\nversion = "{mcp_version}"\ndependencies = ["pentool-core>=0.7,<0.8"]\n',
         encoding="utf-8",
     )
     (pkg / "__init__.py").write_text(f'__version__ = "{mcp_version}"\n', encoding="utf-8")
@@ -80,7 +80,7 @@ def test_missing_changelog_is_optional(version_tree, capsys):
 
 def test_present_matching_changelog_is_checked(version_tree, capsys):
     module, root = version_tree
-    (root / "CHANGELOG.md").write_text("# Changelog\n\n## [0.6.3] - 2026-01-01\n", encoding="utf-8")
+    (root / "CHANGELOG.md").write_text("# Changelog\n\n## [0.7.0] - 2026-01-01\n", encoding="utf-8")
     assert module.main() == 0
     captured = capsys.readouterr()
     assert "check_versions: OK" in captured.out
@@ -112,7 +112,7 @@ def test_core_version_must_satisfy_pins(version_tree, capsys):
     core = root / "pentool-core" / "pyproject.toml"
     core.write_text('[project]\nname = "pentool-core"\nversion = "0.8.0"\n', encoding="utf-8")
     (root / "uv.lock").write_text(
-        '[[package]]\nname = "pentool"\nversion = "0.6.3"\n\n[[package]]\nname = "pentool-core"\nversion = "0.8.0"\n',
+        '[[package]]\nname = "pentool"\nversion = "0.7.0"\n\n[[package]]\nname = "pentool-core"\nversion = "0.8.0"\n',
         encoding="utf-8",
     )
     assert module.main() == 1
@@ -122,10 +122,24 @@ def test_core_version_must_satisfy_pins(version_tree, capsys):
     assert "pentool-core" in captured.err
 
 
+def test_pentool_and_core_versions_must_match(version_tree, capsys):
+    module, root = version_tree
+    core = root / "pentool-core" / "pyproject.toml"
+    core.write_text('[project]\nname = "pentool-core"\nversion = "0.7.1"\n', encoding="utf-8")
+    (root / "uv.lock").write_text(
+        '[[package]]\nname = "pentool"\nversion = "0.7.0"\n\n[[package]]\nname = "pentool-core"\nversion = "0.7.1"\n',
+        encoding="utf-8",
+    )
+    assert module.main() == 1
+    captured = capsys.readouterr()
+    assert "!= pentool pyproject" in captured.err
+    assert "0.7.1" in captured.err
+
+
 def test_core_lock_must_match_core_pyproject(version_tree, capsys):
     module, root = version_tree
     (root / "uv.lock").write_text(
-        '[[package]]\nname = "pentool"\nversion = "0.6.3"\n\n[[package]]\nname = "pentool-core"\nversion = "0.7.0a2"\n',
+        '[[package]]\nname = "pentool"\nversion = "0.7.0"\n\n[[package]]\nname = "pentool-core"\nversion = "0.7.0a2"\n',
         encoding="utf-8",
     )
     assert module.main() == 1
@@ -139,7 +153,7 @@ def test_mcp_version_can_be_independent_but_carriers_must_agree(version_tree, ca
     (pkg / "__init__.py").write_text('__version__ = "2.3.4"\n', encoding="utf-8")
     mcp_pyproject = root / "pentool-mcp" / "pyproject.toml"
     mcp_pyproject.write_text(
-        '[project]\nname = "pentool-mcp"\nversion = "2.3.4"\ndependencies = ["pentool-core>=0.7.0a1,<0.8"]\n',
+        '[project]\nname = "pentool-mcp"\nversion = "2.3.4"\ndependencies = ["pentool-core>=0.7,<0.8"]\n',
         encoding="utf-8",
     )
     assert module.main() == 0

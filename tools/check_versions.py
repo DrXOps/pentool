@@ -6,11 +6,10 @@ Repos (siblings of the pentool checkout unless overridden in tests):
   `pentool` and optional CHANGELOG.md top heading must agree with it;
   `uv.lock` package `pentool-core` and the `pentool-core` dependency pin must
   agree with pentool-core/pyproject.toml.
-- pentool-core (CORE_ROOT): pyproject.toml version. During the migration the
-  pentool package version (0.6.3) and core version (0.7.0a1) are on adjacent
-  release trains; strict equality is NOT required yet. Instead core version
-  must satisfy the `pentool-core` dependency pin in pentool/pyproject.toml and
-  equal the editable lock entry in uv.lock (PEP 440 alpha-aware).
+- pentool-core (CORE_ROOT): pyproject.toml version, which must equal the
+  pentool package version on the shared release train (strict equality for the
+  0.7.0 release) and satisfy the `pentool-core` dependency pin in
+  pentool/pyproject.toml; must also equal the editable lock entry in uv.lock.
 - pentool-mcp (MCP_ROOT, skipped with a note if checkout is absent):
   independent version (1.0.0) shared by pyproject.toml,
   src/pentool_mcp/server.py SERVER_INFO (+ package __version__ when the dict
@@ -204,6 +203,8 @@ def main() -> int:
         core_version = None
     else:
         carriers += 1
+        if source != core_version:
+            errors.append(f"pentool-core/pyproject.toml: {core_version!r} != pentool pyproject {source!r}")
         locked_core = _lock_version(lock, "pentool-core")
         if locked_core != core_version:
             errors.append(f"uv.lock pentool-core: {locked_core!r} != pentool-core/pyproject.toml {core_version!r}")
@@ -265,14 +266,6 @@ def main() -> int:
         carriers += 1
     else:
         print("check_versions: note — CHANGELOG.md absent; skipping optional carrier", file=sys.stderr)
-
-    if source != core_version and core_version is not None:
-        print(
-            "check_versions: note — pentool "
-            f"{source} and pentool-core {core_version} are on the migration train; "
-            "pin coherence is checked instead of strict equality",
-            file=sys.stderr,
-        )
 
     if errors:
         print("check_versions: FAIL", file=sys.stderr)

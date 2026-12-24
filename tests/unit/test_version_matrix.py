@@ -1,9 +1,8 @@
 """M14 compatibility matrix: pentool ↔ pentool-core ↔ pentool-mcp (and optional pro).
 
-The split uses one release train for pentool/pentool-core (0.7.x) and an independent
-version for pentool-mcp (1.0.x). During the migration pentool itself may still be
-0.6.3; the enforced rule is dependency-pin coherence: every consumer's `pentool-core`
-pin must allow the core version declared in pentool-core/pyproject.toml.
+The 0.7.0 release train keeps pentool and pentool-core on the same version; pentool-mcp
+uses its own independent 1.0.0 line. Each consumer's `pentool-core` pin must allow the
+core version, and both packages pin `pentool-core>=0.7,<0.8`.
 """
 
 from __future__ import annotations
@@ -76,13 +75,18 @@ def test_pentool_core_sibling_and_pin_coherence() -> None:
     core_data = _load(core_pyproject)
     assert core_data["project"]["name"] == "pentool-core"
     core_version = core_data["project"]["version"]
+    assert core_version == "0.7.0"
     parsed = _parse_version(core_version)
     assert parsed is not None
     assert parsed[0][:2] == (0, 7), f"pentool-core must stay on the 0.7 train, got {core_version}"
 
     pentool_data = _load(ROOT / "pyproject.toml")
     assert pentool_data["project"]["name"] == "pentool"
+    pentool_version = pentool_data["project"]["version"]
+    assert pentool_version == "0.7.0"
+    assert pentool_version == core_version, "pentool and pentool-core share the 0.7.0 train"
     pin = _core_pin(ROOT / "pyproject.toml")
+    assert pin == ">=0.7,<0.8"
     _spec_allows(core_version, pin)
 
     lock = ROOT / "uv.lock"
@@ -100,10 +104,13 @@ def test_pentool_mcp_independent_version_pins_core() -> None:
     mcp_data = _load(mcp_pyproject)
     assert mcp_data["project"]["name"] == "pentool-mcp"
     mcp_version = mcp_data["project"]["version"]
+    assert mcp_version == "1.0.0"
     parsed = _parse_version(mcp_version)
     assert parsed is not None
     assert parsed[0][0] == 1, f"pentool-mcp uses its own 1.x version, got {mcp_version}"
-    _spec_allows(core_version, _core_pin(mcp_pyproject))
+    mcp_pin = _core_pin(mcp_pyproject)
+    assert mcp_pin == ">=0.7,<0.8"
+    _spec_allows(core_version, mcp_pin)
 
 
 def test_optional_pentool_pro_pin_if_metadata_present() -> None:
