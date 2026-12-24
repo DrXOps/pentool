@@ -1,4 +1,4 @@
-"""CLI commands for managing the AI assistant."""
+"""CLI commands for managing the AI assistant and local ML backend."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 import sys
 
 import click
-
 from pentool.core.config import get_config
 
 
@@ -18,7 +17,7 @@ def ai() -> None:
 @ai.command("setup")
 @click.option("--force", is_flag=True, default=False, help="Reinstall even if already present.")
 def ai_setup(force: bool) -> None:
-    """Install the LLM model and prepare the MCP server."""
+    """Install the LLM model and prepare the local ML backend."""
     from pentool.services.ai.factory import AI_MODELS_DIR, ai_setup_required, get_model_size_mb, install_ai_components
 
     if not force and not ai_setup_required():
@@ -28,6 +27,7 @@ def ai_setup(force: bool) -> None:
     click.echo(f"Установка AI-помощника (модель ~{get_model_size_mb()} MB)...")
     click.echo("Модель будет загружена в " + str(AI_MODELS_DIR))
     click.echo()
+    click.echo("⚠️  Для ML-бэкенда нужен пакет pentool-ml: pip install pentool-ml")
     click.echo("⚠️  Это займёт некоторое время в зависимости от скорости интернета.")
     click.echo()
 
@@ -51,7 +51,7 @@ def ai_setup(force: bool) -> None:
             click.echo()
             click.echo("Теперь можно:")
             click.echo("  pentool ai status   — проверить статус")
-            click.echo("  pentool ai start    — запустить MCP-сервер")
+            click.echo("  pentool ai start    — запустить ML-бэкенд")
             click.echo("  pentool             — запустить TUI и включить AI в настройках")
         else:
             click.echo("❌ Ошибка при установке.", err=True)
@@ -63,18 +63,23 @@ def ai_setup(force: bool) -> None:
 
 @ai.command("status")
 def ai_status() -> None:
-    """Show the AI assistant and MCP server status."""
+    """Show the AI assistant and ML backend status."""
     from pentool.services.ai.factory import AI_MODELS_DIR
+    from pentool.services.ai.gateway import get_gateway
 
     cfg = get_config()
     model_exists = AI_MODELS_DIR.exists() and any(AI_MODELS_DIR.iterdir())
+    state = get_gateway(cfg).state()
 
     click.echo("🔮 AI-помощник")
     click.echo(f"  Статус:     {'✅ Включён' if cfg.ai_enabled else '❌ Отключён'}")
+    click.echo(f"  ML-бэкенд:  {state.get('backend', 'none')}")
     click.echo(f"  Модель:     {'установлена' if model_exists else 'не установлена'}")
-    if cfg.ai_mcp_model_path:
-        click.echo(f"  Путь:       {cfg.ai_mcp_model_path}")
-    click.echo(f"  MCP-порт:   {cfg.ai_mcp_port or 'stdio (подпроцесс)'}")
+    if cfg.ai_model_path:
+        click.echo(f"  Путь:       {cfg.ai_model_path}")
+    click.echo(f"  Порт:       {cfg.ai_port or 'auto (свободный порт)'}")
+    if state.get("reason"):
+        click.echo(f"  Детали:     {state['reason']}")
     click.echo()
     if not model_exists:
         click.echo("  💡 Установи: pentool ai setup")
@@ -82,7 +87,7 @@ def ai_status() -> None:
 
 @ai.command("start")
 def ai_start() -> None:
-    """Start the MCP server (if not already running)."""
+    """Start the ML backend (if not already running)."""
     cfg = get_config()
     if not cfg.ai_enabled:
         click.echo("AI-помощник отключён. Включи в настройках или используй pentool ai setup.")
@@ -92,7 +97,10 @@ def ai_start() -> None:
 
     backend = get_ai(cfg)
     if backend is None:
-        click.echo("Не удалось создать AI-бэкенд. Проверь установку модели.", err=True)
+        click.echo(
+            "Не удалось создать AI-бэкенд. Проверь установку модели и ML-бэкенда (pip install pentool-ml).",
+            err=True,
+        )
         sys.exit(1)
 
     if hasattr(backend, "start"):
@@ -102,9 +110,9 @@ def ai_start() -> None:
 
         ok = asyncio.run(_start())
         if ok:
-            click.echo("✅ MCP-сервер запущен.")
+            click.echo("✅ ML-бэкенд запущен.")
         else:
-            click.echo("❌ Не удалось запустить MCP-сервер.", err=True)
+            click.echo("❌ Не удалось запустить ML-бэкенд.", err=True)
             sys.exit(1)
     else:
         click.echo("Текущий бэкенд не поддерживает ручной запуск.")
@@ -112,28 +120,24 @@ def ai_start() -> None:
 
 @ai.command("stop")
 def ai_stop() -> None:
-    """Stop the MCP server."""
-    # The active backend is tracked globally in services/ai/factory.py via
-    # get_active_backend(); its lifecycle is bound to the process, so this
-    # CLI stop just reports that the server will shut down with pentool.
-    click.echo("MCP-сервер будет остановлен при выходе из pentool.")
+    """Stop the ML backend."""
+    click.echo("ML-бэкенд будет остановлен при выходе из pentool.")
 
 
 @ai.command("remove")
-@click.confirmation_option(prompt="Remove the LLM model and MCP server?")
+@click.confirmation_option(prompt="Remove the LLM model and ML-backend files?")
 def ai_remove() -> None:
-    """Remove the LLM model and MCP-server dependencies."""
+    """Remove the LLM model files."""
     import shutil
 
-    from pentool.services.ai.factory import AI_MCP_DIR, AI_MODELS_DIR
+    from pentool.services.ai.factory import AI_MODELS_DIR
 
     cfg = get_config()
     cfg.ai_enabled = False
-    cfg.ai_mcp_model_path = ""
+    cfg.ai_model_path = ""
 
-    for d in [AI_MODELS_DIR, AI_MCP_DIR]:
-        if d.exists():
-            shutil.rmtree(d)
-            click.echo(f"  Удалено: {d}")
+    if AI_MODELS_DIR.exists():
+        shutil.rmtree(AI_MODELS_DIR)
+        click.echo(f"  Удалено: {AI_MODELS_DIR}")
 
     click.echo("✅ AI-компоненты удалены.")

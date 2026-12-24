@@ -219,6 +219,10 @@ from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)
 
+from pentool.cli.ai_cmd import ai as ai_group  # noqa: E402
+
+cli.add_command(ai_group)
+
 
 @click.group("mcp")
 def mcp_group() -> None:
@@ -232,8 +236,7 @@ def mcp_group() -> None:
 def mcp_serve() -> None:
     """Migration stub: Agent MCP moved to `pentool-mcp`."""
     click.echo(
-        "Agent MCP moved to package `pentool-mcp`: pip install pentool-mcp; "
-        "run: pentool-mcp serve ...",
+        "Agent MCP moved to package `pentool-mcp`: pip install pentool-mcp; run: pentool-mcp serve ...",
         err=True,
     )
     raise SystemExit(2)

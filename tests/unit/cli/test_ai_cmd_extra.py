@@ -13,13 +13,18 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from click.testing import CliRunner
+from pentool.services.ai import factory
 
 from pentool.cli import ai_cmd
-from pentool.services.ai import factory
 
 
 def _config(**overrides: object) -> SimpleNamespace:
-    base: dict[str, object] = {"ai_enabled": True, "ai_mcp_model_path": "", "ai_mcp_port": 0}
+    base: dict[str, object] = {
+        "ai_enabled": True,
+        "ai_model_path": "",
+        "ai_port": 0,
+        "ai_host": "127.0.0.1",
+    }
     base.update(overrides)
     return SimpleNamespace(**base)
 
@@ -36,6 +41,11 @@ class TestAiGroup:
         for name in ("setup", "status", "start", "stop", "remove"):
             assert name in result.output
 
+    def test_ai_group_is_mounted_on_root_cli(self) -> None:
+        from pentool.cli.main import cli
+
+        assert "ai" in cli.commands
+
 
 class TestAiStatus:
     def test_status_shows_disabled_without_model(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -48,10 +58,12 @@ class TestAiStatus:
 
         assert result.exit_code == 0
         assert "Отключён" in result.output
+        assert "ML-бэкенд:" in result.output
         assert "Модель:     не установлена" in result.output
-        assert "MCP-порт:   stdio (подпроцесс)" in result.output
+        assert "Порт:       auto (свободный порт)" in result.output
         assert "pentool ai setup" in result.output
         assert "Путь:" not in result.output
+        assert "MCP" not in result.output
 
     def test_status_shows_enabled_model_path_and_port(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         models = tmp_path / "models"
@@ -61,17 +73,19 @@ class TestAiStatus:
         monkeypatch.setattr(
             ai_cmd,
             "get_config",
-            lambda: _config(ai_enabled=True, ai_mcp_model_path="/models/m.gguf", ai_mcp_port=8080),
+            lambda: _config(ai_enabled=True, ai_model_path="/models/m.gguf", ai_port=8080),
         )
 
         result = _invoke("status")
 
         assert result.exit_code == 0
         assert "Включён" in result.output
+        assert "ML-бэкенд:" in result.output
         assert "Модель:     установлена" in result.output
         assert "Путь:       /models/m.gguf" in result.output
-        assert "MCP-порт:   8080" in result.output
+        assert "Порт:       8080" in result.output
         assert "pentool ai setup" not in result.output
+        assert "MCP" not in result.output
 
 
 class TestAiStart:
@@ -103,7 +117,7 @@ class TestAiStart:
         result = _invoke("start")
 
         assert result.exit_code == 0
-        assert "MCP-сервер запущен" in result.output
+        assert "ML-бэкенд запущен" in result.output
         backend.start.assert_awaited_once()
 
     def test_start_reports_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,7 +128,7 @@ class TestAiStart:
         result = _invoke("start")
 
         assert result.exit_code == 1
-        assert "Не удалось запустить MCP-сервер" in result.output
+        assert "Не удалось запустить ML-бэкенд" in result.output
 
     def test_start_without_start_method_prints_message(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(ai_cmd, "get_config", lambda: _config())
@@ -132,6 +146,8 @@ class TestAiStop:
 
         assert result.exit_code == 0
         assert "остановлен при выходе" in result.output
+        assert "ML-бэкенд" in result.output
+        assert "MCP" not in result.output
 
 
 class TestAiSetup:
@@ -216,30 +232,26 @@ class TestAiSetup:
 
 
 class TestAiRemove:
-    def test_remove_deletes_dirs_and_updates_config(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_remove_deletes_models_and_updates_config(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         models = tmp_path / "models"
-        mcp = tmp_path / "mcp"
         models.mkdir()
-        mcp.mkdir()
         (models / "m.gguf").write_bytes(b"x")
         monkeypatch.setattr(factory, "AI_MODELS_DIR", models)
-        monkeypatch.setattr(factory, "AI_MCP_DIR", mcp)
-        cfg = _config(ai_enabled=True, ai_mcp_model_path="/models/m.gguf")
+        cfg = _config(ai_enabled=True, ai_model_path="/models/m.gguf")
         monkeypatch.setattr(ai_cmd, "get_config", lambda: cfg)
 
         result = _invoke("remove", "--yes")
 
         assert result.exit_code == 0
         assert not models.exists()
-        assert not mcp.exists()
         assert cfg.ai_enabled is False
-        assert cfg.ai_mcp_model_path == ""
+        assert cfg.ai_model_path == ""
         assert "AI-компоненты удалены" in result.output
-        assert result.output.count("Удалено") == 2
+        assert result.output.count("Удалено") == 1
+        assert "MCP" not in result.output
 
     def test_remove_without_dirs_still_succeeds(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(factory, "AI_MODELS_DIR", tmp_path / "absent-models")
-        monkeypatch.setattr(factory, "AI_MCP_DIR", tmp_path / "absent-mcp")
         cfg = _config()
         monkeypatch.setattr(ai_cmd, "get_config", lambda: cfg)
 
