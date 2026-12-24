@@ -15,14 +15,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from textual.app import InvalidThemeError
-
-from pentool import __version__
 from pentool.core.logging import get_logger, setup_logging
 from pentool.proxy.client import ProxyClient
 from pentool.services.project_settings import init_project_db
-from pentool.tui.messages import SendUrlToTarget
 from pentool.utils.custom_headers import get_headers, lightpanda_args
+from textual.app import InvalidThemeError
+
+from pentool import __version__
+from pentool.tui.messages import SendUrlToTarget
 
 logger = get_logger(__name__)
 
@@ -259,7 +259,7 @@ async def on_mount(app: Any) -> None:
     app.run_worker(app._check_for_pro_update(), exclusive=False, thread=False)
 
     # Global AI: if the master switch was left ON (persisted), bring up the
-    # MCP server and make AI controls visible right away. If OFF, hide them.
+    # AI backend and make AI controls visible right away. If OFF, hide them.
     app._start_ai_if_enabled()
 
     # -- DEV-ONLY (promo screencasts) ------------------------------
@@ -417,13 +417,13 @@ async def _seed_pending_urls(app: Any, urls: list[str]) -> None:
     plain_http = bool(getattr(app, "_pending_start_plain_http", False)) or not real
     use_ai = bool(getattr(app, "_pending_start_ai", False))
 
-    # If --ai flag was passed, start the MCP server and enable AI
+    # If --ai flag was passed, start the AI backend and enable AI
     if use_ai:
         try:
             from pentool.services.ai.factory import start_ai
 
             app.run_worker(start_ai(app._cfg, _force=True))
-            logger.info("seed: --ai: starting MCP server")
+            logger.info("seed: --ai: starting AI backend")
         except Exception:
             # --ai did not start: the AI panel stays inactive even though the
             # flag was passed — only a traceback shows the reason.

@@ -11,14 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from textual import on
-from textual.app import App, ComposeResult, InvalidThemeError
-from textual.containers import Horizontal, Vertical
-from textual.css.query import NoMatches
-from textual.widget import Widget
-from textual.widgets import Checkbox, ContentSwitcher, Static
-
-from pentool import __version__
 from pentool.api.proxy_api import ProxyAPI
 from pentool.core.activity import set_activity
 from pentool.core.config import get_config
@@ -36,6 +28,15 @@ from pentool.core.events import (
 from pentool.core.logging import get_logger
 from pentool.proxy.client import ProxyClient
 from pentool.services.proxy_service import ProxyService
+from pentool.utils.custom_headers import get_headers
+from textual import on
+from textual.app import App, ComposeResult, InvalidThemeError
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
+from textual.widget import Widget
+from textual.widgets import Checkbox, ContentSwitcher, Static
+
+from pentool import __version__
 from pentool.tui import app_proxy_feed as proxy_feed
 from pentool.tui import app_startup, module_catalog
 from pentool.tui.header import HeaderProvider
@@ -71,7 +72,6 @@ from pentool.tui.widgets.keyhintbar import SCOPE_GLOBAL, SCOPE_MODULE, module_la
 from pentool.tui.widgets.module_tabs import ModuleTabs
 from pentool.tui.widgets.statusbar import StatusBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
-from pentool.utils.custom_headers import get_headers
 
 if TYPE_CHECKING:
     # Annotation-only: the in-process proxy is imported on demand (see
@@ -2075,8 +2075,8 @@ class PentoolApp(
         # timer that is still mid-fire).
         if "auto_save_enabled" in fields or "auto_save_interval" in fields:
             self.call_after_refresh(self._setup_auto_save)
-        # Global AI master-switch (Settings → AI): when toggled, start the MCP
-        # server (or stop it) and show/hide AI-dependent UI across modules.
+        # Global AI master-switch (Settings → AI): when toggled, start the AI
+        # backend (or stop it) and show/hide AI-dependent UI across modules.
         # start_ai/stop_ai are async and run as workers so the TUI stays live.
         if "ai_enabled" in fields:
             self._sync_ai_global()
@@ -2100,14 +2100,14 @@ class PentoolApp(
             logger.debug("dashboard proxy status not updated: %s", exc)
 
     def _sync_ai_global(self) -> None:
-        """Drive the MCP server + publish AiModeChanged on the EventBus.
+        """Drive the AI backend + publish AiModeChanged on the EventBus.
 
         Each module subscribes to the event itself and hides/shows its own
         AI elements (Intruder, Scanner, Target, Dashboard).
         """
         ai_on = bool(getattr(self._cfg, "ai_enabled", False))
 
-        # 1. MCP server — start/stop
+        # 1. AI backend — start/stop
         from pentool.services.ai.factory import is_ai_running as _is_ai_running
 
         if ai_on and not _is_ai_running():
@@ -2126,7 +2126,7 @@ class PentoolApp(
         get_event_bus().emit(AiModeChanged(enabled=ai_on))
 
     def _start_ai_if_enabled(self) -> None:
-        """On app startup: start the MCP server if the global AI switch is on."""
+        """On app startup: start the AI backend if the global AI switch is on."""
         self._sync_ai_global()
 
     def _update_proxy_screen_labels(self) -> None:
@@ -2394,14 +2394,14 @@ class PentoolApp(
             # the trace will be needed.
             logger.debug("APP: spider pool not shut down: %s", exc)
 
-        # AI MCP server
+        # AI backend
         try:
             from pentool.services.ai.factory import stop_ai
 
             await stop_ai()
         except Exception as exc:
-            # An MCP process that outlived the TUI stays an orphan on the port.
-            logger.debug("APP: AI MCP server not stopped: %s", exc)
+            # An AI backend process that outlived the TUI stays an orphan on the port.
+            logger.debug("APP: AI backend not stopped: %s", exc)
 
     async def action_quit(self) -> None:
         # Deliberate quit underway — _on_exit_app logs it as such instead of as

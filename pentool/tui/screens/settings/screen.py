@@ -5,6 +5,12 @@ from __future__ import annotations
 from enum import Enum
 from pathlib import Path
 
+from pentool.core.error_guard import err
+from pentool.core.logging import get_logger
+from pentool.services.custom_header import CustomHeader
+from pentool.services.custom_header import read as read_custom_header
+from pentool.services.custom_header import save as save_custom_header
+from pentool.services.custom_header import validate as validate_custom_header
 from textual import on
 from textual.app import ComposeResult, InvalidThemeError
 from textual.containers import Horizontal, Vertical
@@ -12,12 +18,6 @@ from textual.css.query import NoMatches
 from textual.timer import Timer
 from textual.widgets import Button, Input, Static, Switch, TabbedContent, TabPane
 
-from pentool.core.error_guard import err
-from pentool.core.logging import get_logger
-from pentool.services.custom_header import CustomHeader
-from pentool.services.custom_header import read as read_custom_header
-from pentool.services.custom_header import save as save_custom_header
-from pentool.services.custom_header import validate as validate_custom_header
 from pentool.tui.markup import esc
 from pentool.tui.mixins.clipboard_paste import ClipboardPasteMixin
 from pentool.tui.screens.module_screen import ModuleScreen
@@ -225,14 +225,14 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                     yield Static(
                         "AI can help with scanning: picking checks, bypassing WAF, "
                         "searching for non-obvious endpoints.\n"
-                        "Requires an installed LLM model. The MCP server is started "
+                        "Requires an installed LLM model. The AI backend is started "
                         "separately from the Dashboard or `pentool ai start`.",
                         classes="settings-hint",
                     )
                     yield Static("─" * 40, classes="license-sep")
                     with Horizontal(classes="row"):
-                        yield Static("MCP port:", classes="row-label")
-                        yield Input(placeholder="0 = stdio", id="set-ai-mcp-port", compact=True)
+                        yield Static("AI port:", classes="row-label")
+                        yield Input(placeholder="0 = stdio", id="set-ai-port", compact=True)
                     with Horizontal(classes="row"):
                         yield Static("Model:", classes="row-label")
                         yield Input(id="set-ai-model-path", compact=True)
@@ -240,11 +240,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                         "Path to the model's GGUF file. If empty, ~/.pentool/ai/models/ is used.",
                         classes="settings-hint",
                     )
-                    # Commit 0f563b3 dropped this button when the enabled switch
-                    # became live-saving, but _save_ai_settings() stayed behind
-                    # the selector: MCP port and model path loaded from config
-                    # and could never be written back. Same shape as the
-                    # Intruder buttons lost in cb11bfd (test_on_selectors_resolve).
+                    # Commit 0f563b3 dropped this button when the enabled switch became
+                    # live-saving, but _save_ai_settings() stayed behind the selector:
+                    # AI port/model path loaded from config and never written back.
                     yield ToolbarButton("Save", "settings-save-ai")
 
             with TabPane("License", id="tab-license"):
@@ -491,7 +489,9 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
             # Opacity: the config float (0.85) is the cycler's value, the label is "85%".
             opacity_val = f"{float(getattr(cfg, 'ui_opacity', 0.85)):.2f}"
             self.query_one("#set-ui-opacity", OptionCycler).set_value(opacity_val)
-            self.query_one("#set-terminal-opacity", OptionCycler).set_value(f"{float(getattr(cfg, 'terminal_opacity', 1.0)):.2f}")
+            self.query_one("#set-terminal-opacity", OptionCycler).set_value(
+                f"{float(getattr(cfg, 'terminal_opacity', 1.0)):.2f}"
+            )
         except Exception:
             # The cycler stays on the first theme in the list while the saved theme
             # is a different one; without this log it looks like the setting reset itself.
@@ -503,7 +503,7 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
 
             cfg = get_config()
             self.query_one("#set-ai-enabled", Switch).value = getattr(cfg, "ai_enabled", False)
-            self.query_one("#set-ai-mcp-port", Input).value = str(getattr(cfg, "ai_mcp_port", 0) or 0)
+            self.query_one("#set-ai-port", Input).value = str(getattr(cfg, "ai_mcp_port", 0) or 0)
             model_path = getattr(cfg, "ai_mcp_model_path", "") or ""
             if model_path:
                 self.query_one("#set-ai-model-path", Input).value = model_path
@@ -873,7 +873,7 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
 
             changes: dict[str, object] = {}
             try:
-                port_v = self.query_one("#set-ai-mcp-port", Input).value.strip()
+                port_v = self.query_one("#set-ai-port", Input).value.strip()
                 changes["ai_mcp_port"] = int(port_v) if port_v else 0
             except Exception:
                 # The port stays as before even though the user changed it: silence

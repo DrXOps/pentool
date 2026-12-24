@@ -30,15 +30,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from textual.app import ComposeResult
-from textual.css.query import NoMatches
-from textual.widget import Widget
-from textual.widgets import Static
-
 from pentool.core.activity import ActivityState, get_activity_state
 from pentool.core.event_bus import get_event_bus
 from pentool.core.events import ActivityChanged
 from pentool.core.logging import get_logger
+from textual.app import ComposeResult
+from textual.css.query import NoMatches
+from textual.widget import Widget
+from textual.widgets import Static
 
 logger = get_logger(__name__)
 
@@ -140,9 +139,10 @@ class ActivityIndicator(Widget):
 
         def _ai_active() -> bool | None:
             try:
-                from pentool.services.ai.provider import is_mcp_busy
+                from pentool.services.ai import provider as ai_provider
 
-                return is_mcp_busy()
+                probe = getattr(ai_provider, "is_model_busy", None) or getattr(ai_provider, "is_mcp_busy", None)
+                return bool(probe()) if callable(probe) else None
             except Exception:
                 return None
 
@@ -160,14 +160,13 @@ class ActivityIndicator(Widget):
 
         return [
             # Only the two magnifiers were an issue: 🔍 and 🔎 are hard to tell apart and
-            # the microscope 🔬 was missing from the font, so Scanner is 🔍 and Recon a
-            # compass 🧭 (exploring terrain).
+            # the microscope 🔬 was missing from the font; Scanner is 🔍 and Recon a 🧭.
             _Tracked("proxy", "🌐", "Proxy", _proxy_active),
             _Tracked("spider", "🕷️", "Spider", _spider_active),
             _Tracked("scanner", "🔍", "Scanner", _scanner_active),
             _Tracked("intruder", "💥", "Intruder", _intruder_active),
             _Tracked("recon", "🧭", "Recon", _recon_active),
-            _Tracked("ai", "🤖", "AI MCP", _ai_active),
+            _Tracked("ai", "🤖", "AI", _ai_active),
         ]
 
     # ── compose / lifecycle ─────────────────────────────────────────────────
@@ -254,7 +253,7 @@ class ActivityIndicator(Widget):
         ai_cfg_changed = ai_cfg_on != self._ai_cfg_on
         self._ai_cfg_on = ai_cfg_on
 
-        # AI has no event source: `is_mcp_busy()` is the only answer.
+        # AI has no event source: the AI backend probe is the only answer.
         for tracked in self._checkers:
             if tracked.key != "ai":
                 continue

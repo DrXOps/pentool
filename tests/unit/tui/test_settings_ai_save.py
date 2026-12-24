@@ -2,7 +2,7 @@
 
 ``0f563b3`` removed ``ToolbarButton("Save", "settings-save-ai")`` when the
 ``ai_enabled`` switch became live-saving, but left ``_save_ai_settings`` and
-its ``@on(..., "#settings-save-ai")`` decorator behind. The MCP port and the
+its ``@on(..., "#settings-save-ai")`` decorator behind. The AI port and the
 model path were still loaded from config into the two ``Input`` widgets and
 still written back by ``_save_ai_settings`` — the only way to reach that code
 was a button that no longer existed.
@@ -67,6 +67,9 @@ class TestAiSaveButton:
             screen = await _open_settings(pilot)
             found = screen.query("#settings-save-ai")
             assert len(found) == 1, "#settings-save-ai is wired to a handler but has no button"
+            labels = [str(widget.render()) for widget in screen.query(".row-label")]
+            assert "AI port:" in labels, f"AI port label missing: {labels!r}"
+            assert "MCP port:" not in labels
 
     async def test_pressing_it_saves_port_and_model_path(self) -> None:
         app = _App()
@@ -74,7 +77,7 @@ class TestAiSaveButton:
             screen = await _open_settings(pilot)
             from pentool.tui.widgets.toolbar_button import ToolbarButton
 
-            screen.query_one("#set-ai-mcp-port").value = "8765"
+            screen.query_one("#set-ai-port").value = "8765"
             screen.query_one("#set-ai-model-path").value = "/tmp/model.gguf"
 
             captured: dict[str, object] = {}

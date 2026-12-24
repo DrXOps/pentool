@@ -8,13 +8,13 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+from pentool.core.logging import get_logger
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.widgets import RichLog, Static, Tree
 
-from pentool.core.logging import get_logger
 from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import DASHBOARD_BINDINGS
 from pentool.tui.markup import esc
@@ -457,12 +457,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
                             id="led-spider-bar",
                             classes="led-item",
                         )
-                        yield Static("[dim]●[/dim] MCP: [dim]OFF[/dim]", id="led-mcp-bar", classes="led-item")
-                        yield Static(
-                            "[dim]●[/dim] AI: [dim]DISABLED[/dim]",
-                            id="led-ai-bar",
-                            classes="led-item",
-                        )
+                        yield Static("[dim]●[/dim] AI: [dim]OFF[/dim]", id="led-ai-bar", classes="led-item")
                         yield Static(
                             "[dim]●[/dim] Scan workers: [dim]—[/dim]",
                             id="led-threads-bar",
@@ -710,7 +705,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             self.notify_user(f"Opened: {os.path.basename(path)}", timeout=3)
 
     def _update_ai_status(self) -> None:
-        """Refresh the AI and MCP status rows in the STATUS block (under MCP)."""
+        """Refresh the AI status row in the STATUS block."""
         try:
             from pentool.services.ai.factory import ai_setup_required
 
@@ -719,34 +714,24 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             needs_setup = ai_setup_required()
             model_ready = not needs_setup  # AI enabled & model present
 
-            mcp_running = False
+            ai_running = False
             try:
-                from pentool.services.ai.provider import is_mcp_running
+                from pentool.services.ai import provider as ai_provider
 
-                mcp_running = is_mcp_running()
+                check = getattr(ai_provider, "is_model_running", None) or getattr(ai_provider, "is_mcp_running", None)
+                ai_running = bool(check()) if callable(check) else False
             except Exception as exc:
                 # Treated as "not running" — the safe outcome, but the indicator can
-                # lie towards "OFF" while the server is alive.
-                logger.debug("dashboard: MCP state unknown, showing OFF: %s", exc)
+                # lie towards "OFF" while the backend is alive.
+                logger.debug("dashboard: AI state unknown, showing OFF: %s", exc)
             try:
-                self.update_mcp_status(running=mcp_running, ready=ai_enabled and model_ready)
+                self.update_ai_status(running=ai_running, ready=ai_enabled and model_ready)
             except Exception as exc:
-                logger.debug("dashboard: MCP status row not updated: %s", exc)
-
-            # AI row directly under MCP: "AI: disabled" / "AI: enabled".
-            try:
-                if ai_enabled:
-                    self._set_led_bar("led-ai-bar", "bold green", "AI: [bold green]ENABLED[/bold green]")
-                else:
-                    self._set_led_bar("led-ai-bar", "dim", "AI: [dim]disabled[/dim]")
-            except Exception as exc:
-                # The AI row stays in its default state: the user has enabled AI,
-                # yet the dashboard still shows DISABLED.
                 logger.debug("dashboard: AI status row not updated: %s", exc)
         except Exception as exc:
-            # The whole block is the AI/MCP status. A failure means the dashboard
+            # The whole block is the AI status. A failure means the dashboard
             # no longer reflects reality; without this log it cannot be noticed.
-            logger.debug("dashboard: AI/MCP status block failed: %s", exc)
+            logger.debug("dashboard: AI status block failed: %s", exc)
 
     @work(group="dashboard-boot")
     async def _boot_animate(self) -> None:
@@ -1000,15 +985,19 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         else:
             self._set_led_bar("led-spider-bar", "dim", "Spider: [dim]IDLE[/dim]")
 
-    def update_mcp_status(self, running: bool, ready: bool = False) -> None:
-        """Update the MCP LED. running=True → MCP subprocess alive; otherwise
+    def update_ai_status(self, running: bool, ready: bool = False) -> None:
+        """Update the AI LED. running=True → AI backend alive; otherwise
         ready=True (AI enabled + model present) → READY (needs start), else OFF."""
         if running:
-            self._set_led_bar("led-mcp-bar", "bold green", "MCP: [bold green]RUNNING[/bold green]")
+            self._set_led_bar("led-ai-bar", "bold green", "AI: [bold green]RUNNING[/bold green]")
         elif ready:
-            self._set_led_bar("led-mcp-bar", "cyan", "MCP: [cyan]READY[/cyan]")
+            self._set_led_bar("led-ai-bar", "cyan", "AI: [cyan]READY[/cyan]")
         else:
-            self._set_led_bar("led-mcp-bar", "dim", "MCP: [dim]OFF[/dim]")
+            self._set_led_bar("led-ai-bar", "dim", "AI: [dim]OFF[/dim]")
+
+    def update_mcp_status(self, running: bool, ready: bool = False) -> None:
+        """Backward-compatible alias for :meth:`update_ai_status`."""
+        self.update_ai_status(running=running, ready=ready)
 
     async def reload_from_project(self, db_path: str) -> None:
         """Recount findings and traffic for the project that is now open."""

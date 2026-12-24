@@ -6,12 +6,13 @@ import asyncio
 import time
 from pathlib import Path
 
+from pentool.core.logging import get_logger
+from pentool.utils.custom_headers import merge_headers
 from textual import work
 from textual.app import ComposeResult
 from textual.css.query import NoMatches
 from textual.widgets import Tree
 
-from pentool.core.logging import get_logger
 from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import TARGET_BINDINGS
 from pentool.tui.markup import esc
@@ -23,7 +24,6 @@ from pentool.tui.mixins.safe_query import safe_query_one
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.resizable import ResizableRow
-from pentool.utils.custom_headers import merge_headers
 
 _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 
@@ -1094,7 +1094,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             from pentool.utils.parser import ParsedRequest
 
             cfg = get_config()
-            # Reuse the already-started MCP server (started on ai_enabled or at
+            # Reuse the already-started AI backend (started on ai_enabled or at
             # app mount) instead of creating a fresh, never-started backend —
             # a fresh get_ai() has no live subprocess, so its generate() fails
             # with "the server is not running".
