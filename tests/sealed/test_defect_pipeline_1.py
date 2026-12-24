@@ -25,16 +25,15 @@ pytest.importorskip("pentool.modules.scanner.oob")
 pytest.importorskip("pentool.modules.scanner.engine")
 
 from pentool.api.scanner_api import ScannerAPI  # noqa: E402
-from pentool.modules.scanner.base import Finding  # noqa: E402
-from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
-from pentool.modules.scanner.oob import OOBHelper  # noqa: E402
-
 from pentool.api.spider_api import SpiderAPI  # noqa: E402
 from pentool.api.target_api import TargetAPI  # noqa: E402
 from pentool.core.config import Config, override_config  # noqa: E402
 from pentool.core.db_schema import init_db  # noqa: E402
 from pentool.core.event_bus import EventBus  # noqa: E402
 from pentool.core.events import FindingDiscovered, ScanFinished  # noqa: E402
+from pentool.modules.scanner.base import Finding  # noqa: E402
+from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
+from pentool.modules.scanner.oob import OOBHelper  # noqa: E402
 from pentool.modules.spider import FormField, SpiderForm, SpiderResult  # noqa: E402
 from pentool.modules.target import SiteMap  # noqa: E402
 from pentool.services import project_settings  # noqa: E402

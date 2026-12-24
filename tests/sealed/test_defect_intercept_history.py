@@ -1014,9 +1014,8 @@ async def test_scanner_close_guard_uses_notify_user(monkeypatch) -> None:
     if not pro_scanner.is_file():
         pytest.skip("PRO scanner tree is not present")
     try:
-        from pentool.tui.screens.scanner.screen import ScannerScreen
-
         import pentool.core.license as license_module
+        from pentool.tui.screens.scanner.screen import ScannerScreen
     except ModuleNotFoundError:
         pytest.skip("PRO scanner tree is not importable")
 

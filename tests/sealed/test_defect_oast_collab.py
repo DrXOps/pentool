@@ -25,15 +25,14 @@ import pytest
 pytest.importorskip("pentool.modules.scanner.oob")
 pytest.importorskip("pentool.modules.scanner.engine")
 
-from pentool.modules.scanner.base import Finding  # noqa: E402
-from pentool.modules.scanner.checks.ssrf import SSRFCheck  # noqa: E402
-from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
-from pentool.modules.scanner.oob import OOBHelper  # noqa: E402
-
 from pentool.core.config import Config  # noqa: E402
 from pentool.core.db_schema import init_db  # noqa: E402
 from pentool.core.event_bus import EventBus  # noqa: E402
 from pentool.core.license import LicenseInfo  # noqa: E402
+from pentool.modules.scanner.base import Finding  # noqa: E402
+from pentool.modules.scanner.checks.ssrf import SSRFCheck  # noqa: E402
+from pentool.modules.scanner.engine import ScanEngine  # noqa: E402
+from pentool.modules.scanner.oob import OOBHelper  # noqa: E402
 from pentool.services import project_settings  # noqa: E402
 from pentool.services.scan_service import ScanConfig, ScanService  # noqa: E402
 from pentool.utils.parser import ParsedRequest, ParsedResponse  # noqa: E402
@@ -488,12 +487,11 @@ async def test_scan_flush_persists_counters(tmp_path, monkeypatch) -> None:
     """ScanService.run writes oast_counters after save_findings (sent from pending, received=last_id)."""
     from unittest.mock import AsyncMock, Mock
 
-    from pentool.api.scanner_api import ScannerAPI
-    from pentool.modules.scanner import oob as oob_module
-
     import pentool.services.oast.counters as counters
     import pentool.services.scan_service as scan_service_module
+    from pentool.api.scanner_api import ScannerAPI
     from pentool.api.spider_api import SpiderAPI
+    from pentool.modules.scanner import oob as oob_module
     from pentool.modules.spider import SpiderResult
 
     db_path = str(tmp_path / "scan_counters.db")
@@ -937,7 +935,6 @@ async def test_scan_counters_received_from_real_engine_poll(tmp_path, monkeypatc
     from unittest.mock import AsyncMock, MagicMock
 
     from pentool.api.scanner_api import ScannerAPI
-
     from pentool.api.spider_api import SpiderAPI
     from pentool.modules.spider import SpiderResult
 
