@@ -28,8 +28,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from pentool.core import license as license_module
-from pentool.mcp import tools
-from pentool.mcp.handlers import intruder_tools
+
+# MCP-SPLIT M5: the MCP server moved out of pentool into the pentool-mcp package.
+# pentool-only CI does not put pentool-mcp on the path -> honest skip there; locally
+# (PYTHONPATH including pentool-mcp/src) the guardrail assertions run against it.
+tools = pytest.importorskip("pentool_mcp.tools")
+intruder_tools = pytest.importorskip("pentool_mcp.handlers.intruder_tools")
 
 # Obviously fake token value; never a real credential.
 FAKE_TOKEN = "sk-fake-qa-token-0123456789abcdef"  # pragma: allowlist secret
