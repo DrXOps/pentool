@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check that release-version carriers agree across the Pentool split repos.
 
-Repos (siblings of the pentool checkout unless overridden in tests):
+Repos (siblings of the pentool checkout unless overridden in tests, or checked out
+inside the pentool workspace at ROOT/<name>; the in-workspace checkout wins when both
+exist):
 - pentool (ROOT): pyproject.toml is the source version; uv.lock package
   `pentool` and optional CHANGELOG.md top heading must agree with it;
   `uv.lock` package `pentool-core` and the `pentool-core` dependency pin must
@@ -26,8 +28,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE_ROOT = ROOT.parent / "pentool-core"
-MCP_ROOT = ROOT.parent / "pentool-mcp"
+
+
+def _find_repo(root: Path, name: str) -> Path:
+    """Find a split repo checkout: nested in the workspace first, then sibling."""
+    for candidate in (root / name, root.parent / name):
+        if candidate.is_dir():
+            return candidate
+    return root.parent / name
+
+
+CORE_ROOT = _find_repo(ROOT, "pentool-core")
+MCP_ROOT = _find_repo(ROOT, "pentool-mcp")
 
 try:  # Python 3.11+
     import tomllib

@@ -1,13 +1,14 @@
 """Tests: tools/check_versions.py — split-repo version carriers.
 
 The real tree is never touched: each test builds a minimal fake workspace in
-tmp_path (pentool root + sibling pentool-core and pentool-mcp) and points the
-loaded tool's ROOT/CORE_ROOT/MCP_ROOT at it.
+tmp_path (pentool root + sibling or nested pentool-core and pentool-mcp) and
+points the loaded tool's ROOT/CORE_ROOT/MCP_ROOT at it.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
 from pathlib import Path
 
 import pytest
@@ -192,3 +193,38 @@ def test_mcp_checkout_is_optional_with_note(version_tree, capsys):
     assert "check_versions: OK" in captured.out
     assert "across 2 carriers" in captured.out
     assert "pentool-mcp checkout absent" in captured.err
+
+
+def test_find_repo_prefers_nested_then_sibling(tmp_path: Path) -> None:
+    module = _load()
+    pentool_root = tmp_path / "work" / "pentool"
+    pentool_root.mkdir(parents=True)
+    sibling_core = tmp_path / "work" / "pentool-core"
+    sibling_core.mkdir()
+    assert module._find_repo(pentool_root, "pentool-core") == sibling_core
+
+    nested_core = pentool_root / "pentool-core"
+    nested_core.mkdir()
+    assert module._find_repo(pentool_root, "pentool-core") == nested_core
+    assert module._find_repo(pentool_root, "pentool-mcp") == tmp_path / "work" / "pentool-mcp"
+
+
+def test_nested_workspace_layout_is_accepted(version_tree, capsys) -> None:
+    module, root = version_tree
+    workspace = root / "ci-workspace"
+    pentool_root = workspace / "pentool"
+    pentool_root.mkdir(parents=True)
+    for filename in ("pyproject.toml", "uv.lock"):
+        shutil.copy(root / filename, pentool_root / filename)
+    shutil.copytree(root / "pentool-core", pentool_root / "pentool-core")
+    shutil.copytree(root / "pentool-mcp", pentool_root / "pentool-mcp")
+
+    module.ROOT = pentool_root
+    module.CORE_ROOT = module._find_repo(pentool_root, "pentool-core")
+    module.MCP_ROOT = module._find_repo(pentool_root, "pentool-mcp")
+
+    assert module.main() == 0
+    captured = capsys.readouterr()
+    assert "check_versions: OK" in captured.out
+    assert "across 5 carriers" in captured.out
+    assert "pentool-core checkout absent" not in captured.err
