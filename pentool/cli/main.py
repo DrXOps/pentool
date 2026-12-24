@@ -211,8 +211,7 @@ def cli(
 
 
 # ── Sub-commands ──────────────────────────────────────────────────────────────
-# `license` and `ai` are the wired groups; the other cli modules stay unmounted
-# (see develop/DONE.md).
+# `license` and `ai` are the wired groups; other cli modules stay unmounted.
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)

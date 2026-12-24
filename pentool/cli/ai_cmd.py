@@ -32,7 +32,6 @@ def ai_setup(force: bool) -> None:
     if not click.confirm("Продолжить установку?"):
         click.echo("Установка отменена.")
         return
-
     cfg = get_config()
 
     async def _run() -> bool:
