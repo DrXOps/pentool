@@ -74,33 +74,26 @@ uv run pentool --version
 
 ---
 
-## Optional: AI Assistant (`pentool[ai]`)
+## Optional: AI/ML Assistant
 
 Pentool can use a local LLM to help with scanning (picking checks, bypassing WAF,
-finding non-obvious endpoints). The AI *MCP server* ships as a **separate PyPI
-package** (`pentool-mcp-server`), maintained in its own repository.
-
-To install the AI extra together with pentool:
+finding non-obvious endpoints). The local ML sidecar ships as the separate
+`pentool-ml` package:
 
 ```bash
-uv tool install pentool --with pentool-mcp-server
-# or:
-pip install "pentool[ai]"
+pip install pentool-ml
+pentool ai setup    # downloads the GGUF model and checks the ML backend
+pentool ai start    # starts the local ML backend (HTTP on 127.0.0.1)
+pentool ai status   # shows ML backend state, port, model path and health
 ```
 
-Then set things up and start the server:
+Legacy stdio server packages are deprecated and are not installed or required at runtime.
+Model weights are distributed separately from the public code and are optional: without
+model files AI tools degrade gracefully and scans continue without AI.
 
-```bash
-pentool ai setup    # downloads the model + installs the MCP server package
-pentool ai start    # runs the MCP server (stdio/port)
-```
-
-When AI is enabled (Settings → AI), the Dashboard shows an MCP status LED
+When AI is enabled (Settings → AI), the Dashboard shows an AI status LED
 (`RUNNING` / `READY` / `OFF`), and the Target module's `🤖 Use AI` crawl checkbox
 adds AI-suggested endpoints after an ordinary crawl.
-
-> Note: if network/pip is unavailable, `pentool ai setup` falls back to an
-> inline stub server so the rest of the AI pipeline still works.
 
 ---
 
@@ -324,6 +317,36 @@ docker compose up
 ```
 
 See [CI/CD Guide](CI_CD.md) for GitHub Actions and GitLab CI examples.
+
+### Agent MCP: native / WSL2 / Docker
+
+The Agent MCP server and skills live in the separate `pentool-mcp` package:
+
+```bash
+uv tool install pentool-mcp
+pentool-mcp install --harness claude-code --dir .
+```
+
+- **Native Linux/macOS** (and native Windows core-only, without JS rendering):
+  `.mcp.json` uses `pentool-mcp serve --project <abs path> --read-only`.
+- **Windows via WSL2**: `pentool-mcp install --harness claude-code --dir <project> --mode wsl`
+  (or `scripts/install.ps1 -Mode wsl -ProjectDir C:\\path`) writes a `wsl.exe -e bash -lc`
+  command with `/mnt/c/...` paths.
+- **Docker** (stdio transport): run with `-i` and **without** `-t`:
+
+  ```bash
+  docker run -i --rm \
+    -v "$PWD/projects:/data" \
+    -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
+    ghcr.io/drxops/pentool-mcp:1.0.0 \
+    serve --project /data/pentool.db --read-only --export-dir /data/exports
+  ```
+
+  License files are mounted read-only; keys are never written into manifests.
+- **Browser**: Lightpanda JS rendering is Linux/WSL only; on Windows/macOS
+  `pentool-mcp browser status` reports `unavailable (platform)` and plain HTTP
+  fallback is used. `pentool-ml` is the local AI sidecar; model weights are private
+  and optional (AI degrades gracefully without them).
 
 ---
 

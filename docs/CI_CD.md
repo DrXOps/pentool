@@ -106,9 +106,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
-      - name: Install pentool with AI
+      - name: Install pentool with AI/ML backend
         run: |
-          uv tool install pentool --with pentool-mcp-server
+          uv tool install pentool
+          uv tool install pentool-ml
           pentool ai setup
 
       - name: Crawl and scan
@@ -210,6 +211,26 @@ docker run -it --rm -p 8080:8080 pentool
 ```bash
 docker compose up
 ```
+
+### Agent MCP in Docker (stdio)
+
+The Agent MCP server ships as `pentool-mcp` and works as a Docker stdio transport.
+Use `-i` and **never** `-t` (a TTY corrupts JSON-RPC on stdout). Mount the project
+directory as `/data` and the license file read-only; never put a license key in a
+manifest:
+
+```bash
+docker run -i --rm \
+  -v "$PWD/projects:/data" \
+  -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
+  ghcr.io/drxops/pentool-mcp:1.0.0 \
+  serve --project /data/pentool.db --read-only --export-dir /data/exports
+```
+
+For native or WSL2 harness installs use `pentool-mcp install --mode native|wsl|docker`.
+Lightpanda JS rendering is Linux/WSL only (Windows/macOS fall back to plain HTTP);
+`pentool-ml` is the optional local AI sidecar and model weights are private.
+
 
 ## Tips
 

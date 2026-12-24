@@ -97,9 +97,41 @@ Pentool auto-detects the binary on `PATH` (or via `~/.local/bin`, `/usr/local/bi
 does not execute JavaScript (falls back to plain HTTP).
 
 > **`--url` browser mode** (loading a page through the proxy) also uses Lightpanda
-> for headless browsing — no separate Playwright/Chromium installation needed.
+> for headless browsing — no separate full browser installation needed.
 > Lightpanda handles JS rendering for the `--url` built-in browser and the Spider module.
 > If it is missing, `pentool --url` asks before downloading it (about 150 MiB, one time). Non-interactive runs (CI) never download: use `--install-browser`, or skip the browser with `--no-browser` (`--url`) / plain HTTP fallback (`--headless` without `--crawl`).
+>
+> **Platform policy:** Lightpanda binaries are Linux-only. On Windows/macOS
+> `pentool-mcp browser status` reports `unavailable (platform)` and rendering falls
+> back to plain HTTP; use Linux, WSL2 or the Docker image for JS rendering.
+
+---
+
+## Optional: AI/ML Assistant
+
+The local AI backend ships as the separate `pentool-ml` package:
+
+```bash
+pip install pentool-ml
+pentool ai setup    # downloads the GGUF model and checks the ML backend
+pentool ai start    # starts the local ML backend (HTTP on 127.0.0.1)
+pentool ai status   # shows ML backend state, port, model path and health
+```
+
+Model weights are distributed privately and are optional; without model files AI
+tools degrade gracefully. Legacy stdio server packages are deprecated and are not
+installed or required at runtime.
+
+---
+
+## Agent MCP delivery modes (native / WSL2 / Docker)
+
+The Agent MCP server and skills live in the separate `pentool-mcp` package
+(`uv tool install pentool-mcp`; then `pentool-mcp install --harness claude-code --dir .`):
+native Linux/macOS (and core-only native Windows) run `pentool-mcp serve --project <abs path> --read-only`;
+Windows harnesses use `--mode wsl` (`wsl.exe -e bash -lc` with `/mnt/c/...` paths); Docker
+uses `docker run -i --rm` without `-t`, mounting the project as `/data` and the license
+file read-only (never keys in manifests).
 
 ---
 

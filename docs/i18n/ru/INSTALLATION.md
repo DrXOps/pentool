@@ -97,11 +97,43 @@ Pentool находит бинарник автоматически (PATH, `~/.lo
 выполняет JavaScript (фолбэк на обычный HTTP).
 
 > **Режим `--url`** (загрузка страницы через прокси во встроенном браузере) также
-> использует Lightpanda — отдельный Playwright/Chromium не нужен. Lightpanda
+> использует Lightpanda — отдельный полноценный браузер не нужен. Lightpanda
 > обрабатывает JS для встроенного браузера и для модуля Spider. Если её нет,
 > `pentool --url` спросит перед загрузкой (~150 МиБ, один раз); неинтерактивные
 > прогоны (CI) не скачивают: используйте `--install-browser`, `--no-browser`
 > (с `--url`) или обычный HTTP-фолбэк (`--headless` без `--crawl`).
+>
+> **Политика платформ:** бинарники Lightpanda есть только под Linux. В Windows/macOS
+> `pentool-mcp browser status` сообщает `unavailable (platform)`, и рендеринг
+> откатывается на обычный HTTP; для JS используйте Linux, WSL2 или Docker-образ.
+
+---
+
+## Опционально: AI/ML-помощник
+
+Локальный AI-бэкенд поставляется отдельным пакетом `pentool-ml`:
+
+```bash
+pip install pentool-ml
+pentool ai setup    # скачивает GGUF-модель и проверяет ML-бэкенд
+pentool ai start    # запускает локальный ML-бэкенд (HTTP на 127.0.0.1)
+pentool ai status   # показывает состояние ML-бэкенда, порт, путь к модели и здоровье
+```
+
+Веса моделей распространяются отдельно и приватно, они необязательны: без файлов
+модели AI-инструменты штатно деградируют. Старые stdio-пакеты сервера устарели
+и не устанавливаются и не требуются в рантайме.
+
+---
+
+## Режимы поставки Agent MCP (native / WSL2 / Docker)
+
+Сервер Agent MCP и навыки живут в отдельном пакете `pentool-mcp`
+(`uv tool install pentool-mcp`; затем `pentool-mcp install --harness claude-code --dir .`):
+нативно Linux/macOS (и core-only Windows) запускают `pentool-mcp serve --project <abs path> --read-only`;
+харнессы в Windows используют `--mode wsl` (`wsl.exe -e bash -lc` с путями `/mnt/c/...`); Docker
+использует `docker run -i --rm` без `-t`, монтируя проект как `/data` и файл лицензии
+только для чтения (ключи никогда не пишутся в манифесты).
 
 ---
 
