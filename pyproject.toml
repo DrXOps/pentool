@@ -128,6 +128,12 @@ target-version = "py310"
 select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]
 
+[tool.ruff.lint.isort]
+# MCP-SPLIT M2: the shared core (including pentool/__init__.py) moved to the
+# pentool-core distribution, so pentool/pentool has no __init__.py here and ruff
+# no longer auto-detects `pentool` as first-party — declare it explicitly.
+known-first-party = ["pentool"]
+
 [tool.ruff.lint.per-file-ignores]
 # В тестах часть приёмов — норма, а не долг:
 #   E731 — лямбда в parametrize читается лучше, чем def-обёртка;
