@@ -221,7 +221,7 @@ def _start_tui(open_last: bool = False) -> None:
                 from pentool.services.ai.factory import install_ai_components
 
                 asyncio.run(install_ai_components(get_config()))
-                print("\n✅ AI assistant installed. MCP server starts from Dashboard.")
+                print("\n✅ AI assistant installed. Local ML backend starts from Dashboard.")
             elif choice == "n":
                 print("\nOK. Install later: pentool ai setup\n")
             else:

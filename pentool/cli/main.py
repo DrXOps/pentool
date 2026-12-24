@@ -226,7 +226,7 @@ cli.add_command(ai_group)
 
 @click.group("mcp")
 def mcp_group() -> None:
-    """Agent MCP server moved to the separate `pentool-mcp` package."""
+    """Agent integration moved to the separate `pentool-mcp` package."""
 
 
 @mcp_group.command(
@@ -234,9 +234,9 @@ def mcp_group() -> None:
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
 )
 def mcp_serve() -> None:
-    """Migration stub: Agent MCP moved to `pentool-mcp`."""
+    """Migration stub: Agent integration moved to `pentool-mcp`."""
     click.echo(
-        "Agent MCP moved to package `pentool-mcp`: pip install pentool-mcp; run: pentool-mcp serve ...",
+        "Agent integration moved to package `pentool-mcp`: pip install pentool-mcp; run: pentool-mcp serve ...",
         err=True,
     )
     raise SystemExit(2)
