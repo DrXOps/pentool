@@ -13,8 +13,18 @@ from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-CORE_ROOT = ROOT.parent / "pentool-core"
-MCP_ROOT = ROOT.parent / "pentool-mcp"
+
+
+def _find_repo(root: Path, name: str) -> Path:
+    """Find a split repo checkout: nested in the workspace first, then sibling."""
+    for candidate in (root / name, root.parent / name):
+        if (candidate / "pyproject.toml").is_file():
+            return candidate
+    return root.parent / name
+
+
+CORE_ROOT = _find_repo(ROOT, "pentool-core")
+MCP_ROOT = _find_repo(ROOT, "pentool-mcp")
 
 _VERSION_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:(a|b|rc)(\d+))?(?:\.post\d+)?$")
 _SPEC_RE = re.compile(r"(>=|<=|==|~=|>|<)\s*([0-9][0-9A-Za-z.\-]*)")
