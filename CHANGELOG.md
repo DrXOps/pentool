@@ -7,7 +7,7 @@ All notable changes to Pentool are documented here. The format follows
 Earlier releases are available on the
 [GitHub releases page](https://github.com/DrXOps/pentool/releases).
 
-## [0.7.0] - unreleased
+## [0.7.0] - 2026-12-24
 
 The split release: the Agent MCP server moves out into its own package and repository
 (`pentool-mcp`), the core, API and service modules move to `pentool-core`, and the in-product MCP
