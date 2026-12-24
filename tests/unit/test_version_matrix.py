@@ -1,7 +1,7 @@
 """M14 compatibility matrix: pentool ↔ pentool-core ↔ pentool-mcp (and optional pro).
 
 The 0.7.0 release train keeps pentool and pentool-core on the same version; pentool-mcp
-uses its own independent 1.0.0 line. Each consumer's `pentool-core` pin must allow the
+uses its own independent 1.0.x line. Each consumer's `pentool-core` pin must allow the
 core version, and both packages pin `pentool-core>=0.7,<0.8`.
 """
 
@@ -117,7 +117,7 @@ def test_pentool_mcp_independent_version_pins_core() -> None:
     mcp_data = _load(mcp_pyproject)
     assert mcp_data["project"]["name"] == "pentool-mcp"
     mcp_version = mcp_data["project"]["version"]
-    assert mcp_version == "1.0.0"
+    assert mcp_version == "1.0.1"
     parsed = _parse_version(mcp_version)
     assert parsed is not None
     assert parsed[0][0] == 1, f"pentool-mcp uses its own 1.x version, got {mcp_version}"

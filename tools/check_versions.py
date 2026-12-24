@@ -13,7 +13,7 @@ exist):
   0.7.0 release) and satisfy the `pentool-core` dependency pin in
   pentool/pyproject.toml; must also equal the editable lock entry in uv.lock.
 - pentool-mcp (MCP_ROOT, skipped with a note if checkout is absent):
-  independent version (1.0.0) shared by pyproject.toml,
+  independent version line (1.0.x) shared by pyproject.toml,
   src/pentool_mcp/server.py SERVER_INFO (+ package __version__ when the dict
   uses __version__) and tests/test_mcp_server.py expected serverInfo; its
   `pentool-core` dependency pin must also allow the core version.
