@@ -20,18 +20,33 @@ is not the same claim as "the tab came back as it was saved".
 from __future__ import annotations
 
 import ast
+import importlib.util
 from pathlib import Path
-
-from textual.app import App, ComposeResult
 
 from pentool.api.intruder_api import AttackType, CharPayloadSource
 from pentool.api.payload_serialization import serialize_payloads
 from pentool.storage.intruder_storage import IntruderStorage
+from textual.app import App, ComposeResult
+
 from pentool.tui.screens.intruder.screen import IntruderScreen
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 
-_SCREEN = Path(__file__).resolve().parents[3] / "pentool" / "tui" / "screens" / "intruder" / "screen.py"
-_STORAGE = Path(__file__).resolve().parents[3] / "pentool" / "storage" / "intruder_storage.py"
+
+def _module_source(dotted: str) -> Path:
+    """Source file of an imported module, resolved through the split package path.
+
+    After the core split `pentool.storage` lives in the sibling `pentool-core`
+    checkout while `pentool.tui` stays in this repository; the import machinery
+    knows which root owns each module.
+    """
+    spec = importlib.util.find_spec(dotted)
+    if spec is None or not spec.origin:
+        raise AssertionError(f"cannot locate source file for {dotted}")
+    return Path(spec.origin)
+
+
+_SCREEN = _module_source("pentool.tui.screens.intruder.screen")
+_STORAGE = _module_source("pentool.storage.intruder_storage")
 
 #: Keys ``_do_load_tabs_from_db`` is allowed to read on top of the storage
 #: contract: ``id`` is the older field name kept for compatibility.

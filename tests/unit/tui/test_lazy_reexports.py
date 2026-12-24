@@ -19,6 +19,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+# Import only the root package (never the facade targets) so `pentool.__path__`
+# lists the split roots from pentool-core, this repository and the PRO overlay.
+import pentool
+
 ROOT = Path(__file__).resolve().parents[3]
 PRO_TREE = ROOT / "pro" / "pentool"
 
@@ -37,10 +41,49 @@ FACADES: tuple[tuple[str, str, str], ...] = (
 )
 
 
+def _package_roots() -> list[Path]:
+    """Directories that can own `pentool.*`, in the app's import order.
+
+    `pentool.__path__` is extended by the core package (`pkgutil.extend_path`), so
+    after the core split it contains the sibling `pentool-core/pentool`, this
+    repository's `pentool` (TUI/CLI) and the PRO overlay. The explicit fallbacks
+    keep resolution working when a test process changes `sys.path`.
+    """
+    roots: list[Path] = []
+    for entry in getattr(pentool, "__path__", []):
+        root = Path(entry)
+        if root not in roots:
+            roots.append(root)
+    for fallback in (ROOT / "pentool", PRO_TREE, ROOT.parent / "pentool-core" / "pentool"):
+        if fallback not in roots:
+            roots.append(fallback)
+    return roots
+
+
+def repo_path(rel: str) -> Path | None:
+    """Resolve a repo-relative path (`pentool/...`) against the split package roots."""
+    parts = Path(rel).parts
+    if not parts or parts[0] != "pentool":
+        return None
+    for base in _package_roots():
+        candidate = base.joinpath(*parts[1:])
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _facade_path(rel: str) -> Path:
+    path = repo_path(rel)
+    assert path is not None, f"cannot locate facade source {rel!r} via pentool.__path__"
+    return path
+
+
 def module_path(dotted: str) -> Path | None:
-    """File that defines *dotted* (PRO overlay counted, as in the app)."""
+    """File that defines *dotted* (core split + PRO overlay counted, as in the app)."""
     rel = dotted.split(".")
-    for base in (ROOT / "pentool", ROOT / "pro" / "pentool"):
+    if not rel or rel[0] != "pentool":
+        return None
+    for base in _package_roots():
         candidate = base.joinpath(*rel[1:])
         if candidate.with_suffix(".py").is_file():
             return candidate.with_suffix(".py")
@@ -137,7 +180,7 @@ def _defined_names(path: Path) -> tuple[set[str], set[str]]:
 def test_every_mapped_name_exists() -> None:
     problems: list[str] = []
     for rel, attribute, layout in FACADES:
-        facade = ROOT / rel
+        facade = _facade_path(rel)
         for public, module in _mapping(facade, attribute, layout):
             path = module_path(module)
             if path is None:
@@ -156,7 +199,7 @@ def test_facades_import_their_targets_lazily() -> None:
     """A facade that imports its target at module level is not lazy at all."""
     problems: list[str] = []
     for rel, attribute, layout in FACADES:
-        facade = ROOT / rel
+        facade = _facade_path(rel)
         tree = ast.parse(facade.read_text(encoding="utf-8"), filename=str(facade))
         modules = {module for _public, module in _mapping(facade, attribute, layout)}
         for node in ast.walk(tree):
