@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pentool"
-version = "0.6.3"
+version = "0.7.0"
 description = "Modern Web Pentesting TUI - Professional security testing tool"
 authors = [
     {name = "Pentool Team", email = "support@pentool.pro"}
@@ -28,7 +28,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "pentool-core>=0.7.0a1,<0.8",
+    "pentool-core>=0.7,<0.8",
     "textual>=0.40.0",
     "textual-fastdatatable>=0.18.0,<0.20",
     "pyarrow>=10.0.0",
