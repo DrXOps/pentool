@@ -235,93 +235,18 @@ def test_runner_outer_failure_returns_one(scan_env, monkeypatch, capsys):
     assert "[scan] Scan failed: loop failed" in out
 
 
-# ── `pentool mcp serve` CLI ───────────────────────────────────────────────────
+# ── `pentool mcp serve` migration stub (M5) ──────────────────────────────────
 
 
-@pytest.fixture
-def serve_patch(monkeypatch):
-    from pentool.mcp import tools as mcp_tools
-
-    served = []
-
-    def _serve(**kwargs):
-        served.append(kwargs)
-
-    monkeypatch.setattr("pentool.mcp.server.serve", _serve)
-    return served, [t["name"] for t in mcp_tools.TOOLS]
-
-
-def test_mcp_serve_defaults_read_only(serve_patch):
-    served, names = serve_patch
+def test_mcp_serve_is_a_migration_stub():
     r = CliRunner().invoke(cli, ["mcp", "serve"])
-    assert r.exit_code == 0, r.output
-    assert served == [
-        {
-            "db_path": None,
-            "read_only": True,
-            "allow_active": False,
-            "unsafe_any_host": False,
-            "allowlist": None,
-            "export_dir": None,
-        }
-    ]
-    assert f"mcp: mode=read-only tools={len(names)} scope=guarded" in r.output
+    assert r.exit_code == 2, r.output
+    assert "pentool-mcp" in r.output
+    assert "pip install pentool-mcp" in r.output
 
 
-def test_mcp_serve_project_db_alias_and_export_dir(serve_patch):
-    served, _ = serve_patch
-    r = CliRunner().invoke(cli, ["mcp", "serve", "--project", "proj.db", "--export-dir", "/tmp/out"])
-    assert r.exit_code == 0, r.output
-    assert served[0]["db_path"] == "proj.db"
-    assert served[0]["export_dir"] == "/tmp/out"
+def test_mcp_serve_stub_accepts_legacy_flags_and_exits_2():
+    r = CliRunner().invoke(cli, ["mcp", "serve", "--project", "proj.db", "--allow-active", "--tool", "docs_list"])
+    assert r.exit_code == 2, r.output
+    assert "pentool-mcp serve" in r.output
 
-    r2 = CliRunner().invoke(cli, ["mcp", "serve", "--project", "proj.db", "--db", "override.db"])
-    assert r2.exit_code == 0, r2.output
-    assert served[1]["db_path"] == "override.db"
-
-
-def test_mcp_serve_active_modes_and_conflicting_flags(serve_patch):
-    served, _ = serve_patch
-    r = CliRunner().invoke(cli, ["mcp", "serve", "--allow-active", "--unsafe-any-host"])
-    assert r.exit_code == 0, r.output
-    assert served[0]["read_only"] is False
-    assert served[0]["allow_active"] is True
-    assert served[0]["unsafe_any_host"] is True
-    assert "mcp: mode=active" in r.output
-    assert "scope=unsafe-any-host" in r.output
-
-    r2 = CliRunner().invoke(cli, ["mcp", "serve", "--no-read-only"])
-    assert r2.exit_code == 0, r2.output
-    assert served[1]["read_only"] is False
-    assert served[1]["allow_active"] is False
-    assert "mcp: mode=active" in r2.output
-
-    r3 = CliRunner().invoke(cli, ["mcp", "serve", "--read-only", "--allow-active"])
-    assert r3.exit_code == 0, r3.output
-    assert served[2]["read_only"] is True
-    assert served[2]["allow_active"] is False
-    assert "staying read-only" in r3.output
-    assert "mcp: mode=read-only" in r3.output
-
-
-def test_mcp_serve_tool_allowlist_and_unknown_tools(serve_patch):
-    served, names = serve_patch
-    first, second = names[0], names[1]
-    r = CliRunner().invoke(cli, ["mcp", "serve", "--tool", f" {first}, {second} ", "--tool", f"{second},"])
-    assert r.exit_code == 0, r.output
-    assert served == [
-        {
-            "db_path": None,
-            "read_only": True,
-            "allow_active": False,
-            "unsafe_any_host": False,
-            "allowlist": [first, second],
-            "export_dir": None,
-        }
-    ]
-    assert f"mcp: mode=read-only tools=2/{len(names)} ({first},{second}) scope=guarded" in r.output
-
-    r2 = CliRunner().invoke(cli, ["mcp", "serve", "--tool", "nope_tool,bad"])
-    assert r2.exit_code == 2
-    assert "unknown tool(s): nope_tool, bad" in r2.output
-    assert len(served) == 1
