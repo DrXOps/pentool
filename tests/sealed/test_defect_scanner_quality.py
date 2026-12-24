@@ -1165,7 +1165,9 @@ def _sql_boolean_post_json_client(kind: str, mode: str):
     """Fake client for POST-form/JSON boolean-blind probes: TRUE/FALSE responses differ or match."""
     base_body = "A" * 200
     original_body = (
-        "username=alice&password=secret" if kind == "post" else '{"username": "alice", "password": "secret"}'
+        "username=alice&password=secret"  # pragma: allowlist secret
+        if kind == "post"
+        else '{"username": "alice", "password": "secret"}'  # pragma: allowlist secret
     )
     calls: list = []
 
