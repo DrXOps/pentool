@@ -56,6 +56,7 @@ class _FakeScanService:
 
 @pytest.fixture
 def scan_env(monkeypatch):
+    pytest.importorskip("pentool.api.scanner_api", reason="PRO overlay not checked out")
     _FakeScanService.instances = []
     _FakeScanService.findings = []
     _FakeScanService.fail = None
@@ -249,4 +250,3 @@ def test_mcp_serve_stub_accepts_legacy_flags_and_exits_2():
     r = CliRunner().invoke(cli, ["mcp", "serve", "--project", "proj.db", "--allow-active", "--tool", "docs_list"])
     assert r.exit_code == 2, r.output
     assert "pentool-mcp serve" in r.output
-
