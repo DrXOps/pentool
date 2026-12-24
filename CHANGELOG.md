@@ -1,0 +1,171 @@
+# Changelog
+
+All notable changes to Pentool are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/).
+
+Earlier releases are available on the
+[GitHub releases page](https://github.com/DrXOps/pentool/releases).
+
+## [0.7.0] - unreleased
+
+The split release: the Agent MCP server moves out into its own package and repository
+(`pentool-mcp`), the core, API and service modules move to `pentool-core`, and the in-product MCP
+sidecar is replaced by the local model gateway (`pentool-ml`). Alongside the split: the OAST
+collaborator is complete, the pipeline stops losing data, the Scanner verifies its hits, and
+Playwright is gone.
+
+### Added
+
+- **OAST collaborator end to end** — with the Settings → Network checkbox on, the Scanner picks
+  up the capture URL automatically and sends OOB payloads; Sent / Received counters are stored per
+  project (`oast_counters`) and survive a restart; interactions received at the end of an active
+  scan become Scanner findings (`oast`; HIGH for `rce` payloads, MEDIUM otherwise) without
+  duplicates; the collaborator token is cached per process.
+- **Pipeline P0** — Stop saves the findings collected so far; the SiteMap stores query variants
+  and POST forms (with a migration for existing project databases); the Scanner enforces the
+  project scope fail-closed (an empty scope denies active tools, an explicit target host is
+  auto-added to the scope); the OOB poll no longer blocks the event loop.
+- **Scanner quality** — typed JSON mutations, multipart text-field mutations, a GraphQL SQLi
+  probe (named honestly), SQLi confirmation via error / boolean / time with TRUE/FALSE probes,
+  RCE confirmation by repeating the echo, a DOM XSS flow check, OAuth probes only on real OAuth
+  parameters, `sensitive_data` key context, `broken_auth` compared with the original response,
+  and header injection points only for headers that are actually present.
+- **`pentool-core` 0.7.0** — core, API and service modules without the TUI, in its own
+  repository `DrXOps/pentool-core`; `pentool` 0.7.0 depends on `pentool-core>=0.7,<0.8`.
+- **`pentool-mcp` 1.0.0** — the Agent MCP server (same 47-tool surface) moved out of `pentool`
+  into `DrXOps/pentool-mcp` (package `pentool_mcp`): `skills/pentool-scan`,
+  `harnesses/claude-code`, one-command install scripts (`scripts/install.sh` / `install.ps1`),
+  CLI `serve` / `install` / `update` / `browser` / `skills` / `doctor` / `pro`, `.mcp.json`,
+  Docker image with a GHCR publish workflow, and a WSL2 install mode.
+- **`pentool-ml`** — the local model sidecar, renamed from `pentool-mcp-server`; `pentool[ai]`
+  now installs `pentool-ml`, and the gateway talks to it over HTTP v1 (`/v1/health`,
+  `/v1/generate`) through `LocalModelBackend`. Model weights and datasets are private
+  artifacts, not part of the public package or repository.
+- **Quality gates** — coverage floors and guards from the previous wave, and a blocking security
+  job in CI.
+
+### Changed
+
+- **UI and CLI without MCP** — AI labels in the dashboard and CLI, `ai_*` config keys (the old
+  `ai_mcp_*` keys are still read as legacy aliases for one release).
+- **Scope policy** — the scan scope check is fail-closed (Option A): the project scope is the
+  only authority; an explicit target is added to the scope automatically.
+- **Browser** — Lightpanda is the only JS-rendering engine (Linux/WSL only; bundled in the
+  `pentool-mcp` Docker image); `--real` capture stays unavailable on Windows/macOS.
+
+### Removed
+
+- **`pentool mcp serve`** — now a migration stub that prints the move to `pentool-mcp` and exits
+  with code 2.
+- **Legacy `pentool-mcp-server` stdio fallback** — removed; the ML layer is installed explicitly
+  (`pentool ai setup`).
+- **Rejected collaborator rooms** — the rooms client, its tests, the `team_collab` feature
+  constant and the worker's room routes are removed.
+- **Playwright / Chromium** — removed from the product code and dependencies.
+- **Docs-only MCP server design** (`mcp-docs-server`) — dropped; docs tools (`docs_list`,
+  `docs_search`, `docs_read`) live in `pentool-mcp`.
+
+### Migration notes
+
+- Install the MCP server separately: `pip install pentool-mcp` and `pentool-mcp install` (or the
+  one-command scripts from `DrXOps/pentool-mcp`). `pentool mcp serve` only prints the stub
+  message and exits 2.
+- `pentool` 0.7.0 requires `pentool-core>=0.7,<0.8`; pip pulls it in together with `pentool`.
+- Scope is the authority: give the project a scope — an empty scope denies active scanning;
+  explicit targets are auto-added to it.
+- `pentool[ai]` now pulls `pentool-ml` instead of `pentool-mcp-server`; old `ai_mcp_*` config
+  keys are read as aliases for one release.
+
+## [0.6.3] - 2026-12-20
+
+A release for out-of-band testing and for the edges that used to break a session: an
+OAST collaborator, window transparency with translucent in-app surfaces, and a pass
+over license gating, the headless CLI and the tabs that used to crash the app.
+
+### Added
+
+- **OAST collaborator** — a Burp-style collaborator for out-of-band testing: a Settings
+  checkbox to enable it, a capture URL, and a `Collab` tab with Sent / Received counters
+  and a table of the interactions that arrived.
+- **Window transparency** — the terminal opacity is a setting (`terminal_opacity`), also
+  toggled with `F3`.
+- **Translucent in-app surfaces** — a separate opacity setting (`ui_opacity`) for the
+  surfaces drawn inside the window.
+
+### Changed
+
+- **Scanner OOB payloads** — out-of-band payloads are now path-based.
+- **Headless CLI exit code** — the headless CLI now sets an exit code.
+- **License gating for the CLI and MCP** — Scanner through the CLI and MCP is gated on the
+  `scanner_pro` license.
+
+### Fixed
+
+- **License checks fail closed** — an expired key is rejected instead of being accepted.
+- **Scanner → Target: the initial host** (BUG-41) — the target host now reaches Target
+  when the scan starts.
+- **Stale tab activation** — activating a tab that was gone crashed the app; Send to
+  Scanner no longer kills the session.
+- **Intruder error message** — an error is no longer reported as an empty message.
+- **Proxy history sort** — sorting the proxy history keeps its rows.
+- **Project dialog** — Enter confirms the typed name.
+- **Headless CLI results** — a headless run no longer reports duplicate findings.
+- **Site copy** — wording in the site copy corrected.
+
+## [0.6.2] - 2026-12-16
+
+A large release: a project-wide custom request header and per-host request limit, a
+Recon module that actually discovers, one progress gauge for the whole TUI, and a
+clipboard paste that no longer freezes the interface.
+
+### Added
+
+- **Per-host request limit** (Settings → Network) — one project-wide cap on requests per
+  second per host, enforced by Scanner, Intruder, Recon, Spider and auto-scope.
+- **Scanner rate cap** — `Max req/s` per scan and `--max-rps` in the CLI.
+- **Custom request header** — a project setting applied to every request Pentool sends
+  to a target (Scanner, Intruder, Repeater, Proxy, Spider, Recon, `--url`, Lightpanda).
+- **Recon: real reconnaissance** — tech-aware wordlists, robots.txt / sitemap.xml / HTML
+  links / JS literals, soft-404 baseline, an exact request counter; Pause, Resume and
+  Stop go through the run control, and results are painted while the run works.
+- **Recon → Target in real time** — discovered endpoints go into the project's SiteMap
+  and a mounted Target tree is repainted as they arrive.
+- **Recon context menus** — right-click (or `m` / Enter) on a subdomain, endpoint or
+  param-fuzz hit: Send to Repeater / Intruder / Scanner, Add to Scope, Copy.
+- **One progress gauge** — the dashboard's CPU scale in Intruder, Recon and Scanner,
+  drawn at half the dashboard's height.
+- **PRO tests in CI** — `.github/workflows/pro-tests.yml` in the private repository.
+
+### Changed
+
+- **Clipboard paste** — the clipboard is read on a worker thread, and Tk is tried before
+  the Windows interop: pasting no longer freezes the UI for seconds under WSL.
+- **Intruder** — Results under Positions in a resizable column, a compact Settings /
+  Actions box, the Smart payload button labelled `🧠 Smart`.
+- **Settings → Network** — the payload-prefix and paste fields are visible again.
+
+### Fixed
+
+- **Recon → Target: the initial host** — the domain you enter and every live
+  subdomain now land in the project's SiteMap at once, even when no endpoint was
+  found; `ReconDiscovered` reaches the UI again (the runner called a missing
+  `EventBus.publish`).
+- **Recon → Repeater no longer opens an empty request** — a row from the
+  subdomain, endpoint or param-fuzz table goes through the same capture path as
+  `pentool --url`, but inside the current project: the host is added to Target,
+  the built-in browser fetches it through the proxy and the captured request
+  (method, headers, body) opens in a new Repeater tab.
+- **License activation and trial** — the client called a blocked `workers.dev` host; it
+  now uses `license.pentool.pro` and names the error type and host when the network fails.
+- **Recon froze the TUI** — DNS lookups ran blocking on the event loop; they now run in
+  a thread bounded by the configured timeout.
+- **TUI first frame** — the first paint after a module switch is settled, and an Intruder
+  tab body mounts before the screen is revealed.
+- **Smart payload button** — carries the brain icon; its tooltip names the feature.
+
+## [0.6.1] - 2026-12-05
+
+A follow-up release for the modules that are used every day: Recon keeps what it
+found, the Repeater hand-off and search work, the Scanner layout follows the owner's
+layout, and Settings can finally show the payload-prefix rows.
