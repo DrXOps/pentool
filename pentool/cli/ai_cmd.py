@@ -1,5 +1,3 @@
-"""CLI commands for managing the AI assistant and local ML backend."""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +28,6 @@ def ai_setup(force: bool) -> None:
     click.echo("⚠️  Для ML-бэкенда нужен пакет pentool-ml: pip install pentool-ml")
     click.echo("⚠️  Это займёт некоторое время в зависимости от скорости интернета.")
     click.echo()
-
     if not click.confirm("Продолжить установку?"):
         click.echo("Установка отменена.")
         return
@@ -120,7 +117,6 @@ def ai_start() -> None:
 
 @ai.command("stop")
 def ai_stop() -> None:
-    """Stop the ML backend."""
     click.echo("ML-бэкенд будет остановлен при выходе из pentool.")
 
 

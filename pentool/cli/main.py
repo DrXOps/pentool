@@ -210,11 +210,8 @@ def cli(
 
 
 # ── Sub-commands ──────────────────────────────────────────────────────────────
-# `license` is the only group wired so far, and it is the one the interface, the site
-# and the docs kept pointing at while it did not exist (`pentool license trial` used to
-# answer "No such command"). The other modules in this package (`scan.py`, `proxy.py`,
-# `ai_cmd.py`, `project.py`) are still unreachable and are tracked for removal in
-# develop/DONE.md — mounting a command that half-works is worse than none.
+# `license` and `ai` are the wired groups; the other cli modules stay unmounted
+# (see develop/DONE.md).
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)
