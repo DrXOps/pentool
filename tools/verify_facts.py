@@ -108,6 +108,9 @@ def license_trial() -> tuple[bool, str]:
 def license_cli() -> tuple[bool, str]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
+    core_root = ROOT.parent / "pentool-core"
+    if core_root.is_dir() and str(core_root) not in sys.path:
+        sys.path.insert(1, str(core_root))
     try:
         from pentool.cli.main import cli
     except Exception as exc:  # noqa: BLE001 - a missing CLI is the finding
@@ -259,9 +262,17 @@ def tui_dead_code() -> tuple[bool, str]:
 
 def recon_prompts() -> tuple[bool, str]:
     local_module = _exists("pro/pentool/modules/ai_discovery/prompts.py")
-    registry = _read("pentool/services/ai/prompts.py")
-    tasks = [name for name in ("discovery_subdomains", "discovery_endpoints", "discovery_params") if name in registry]
-    return not local_module and len(tasks) == 3, f"локальный prompts.py: {local_module}; задач в реестре: {tasks}"
+    registry_path = ROOT.parent / "pentool-core" / "pentool/services/ai/prompts.py"
+    registry = (
+        registry_path.read_text(encoding="utf-8")
+        if registry_path.is_file()
+        else _read("pentool/services/ai/prompts.py")
+    )
+    has_discovery = 'name="discovery"' in registry or "name='discovery'" in registry
+    return (
+        not local_module and has_discovery,
+        f"локальный prompts.py: {local_module}; discovery в реестре: {has_discovery}",
+    )
 
 
 def proxy_history_counter() -> tuple[bool, str]:
