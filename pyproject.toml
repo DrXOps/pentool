@@ -174,9 +174,10 @@ dev = [
 
 [tool.uv.sources]
 # MCP-SPLIT §4.5.4: pentool-core is not on PyPI yet — while the split is in flight
-# the dependency resolves to the sibling clone; replace with the PyPI requirement
-# once pentool-core is published.
-pentool-core = { path = "../pentool-core", editable = true }
+# the dependency resolves to the workspace checkout pentool-core/ (checked out
+# inside this repo's workspace by CI); replace with the PyPI requirement once
+# pentool-core is published.
+pentool-core = { path = "pentool-core", editable = true }
 
 [tool.uv]
 # MCP-SPLIT M9a: the `ai` extra now points at pentool-ml (which replaces the

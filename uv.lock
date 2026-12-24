@@ -1470,7 +1470,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=41.0.0" },
     { name = "lxml", specifier = ">=4.9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.5.0" },
-    { name = "pentool-core", editable = "../pentool-core" },
+    { name = "pentool-core", editable = "pentool-core" },
     { name = "pentool-ml", marker = "extra == 'ai'", specifier = ">=1.0,<2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.4.0" },
     { name = "psutil", specifier = ">=5.9.0" },
@@ -1511,7 +1511,7 @@ dev = [
 [[package]]
 name = "pentool-core"
 version = "0.7.0"
-source = { editable = "../pentool-core" }
+source = { editable = "pentool-core" }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiosqlite" },
