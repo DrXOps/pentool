@@ -14,6 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -41,6 +49,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
@@ -96,6 +112,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -147,6 +171,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -168,6 +200,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
@@ -199,6 +239,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
@@ -236,6 +284,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: sibling pentool-core checkout for [tool.uv.sources] path ../pentool-core.
+      - name: Check out pentool-core (sibling path ../pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: ../pentool-core
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
