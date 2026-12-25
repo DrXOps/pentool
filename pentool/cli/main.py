@@ -200,11 +200,11 @@ def cli(
         ctx.exit(0)
 
 
-# ── Sub-commands ──────────────────────────────────────────────────────────────
-# `license` is the wired group; other cli modules stay unmounted.
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
+from pentool.cli.update_cmd import update as update_cmd  # noqa: E402
 
 cli.add_command(license_group)
+cli.add_command(update_cmd)
 
 
 @click.group("mcp")
