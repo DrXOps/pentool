@@ -658,3 +658,35 @@ async def test_passive_finding_gets_its_id_before_the_callback(tmp_path) -> None
         assert received[0].id == finding.id
     finally:
         await engine.close()
+
+
+async def test_checks_dialog_has_no_ai_controls() -> None:
+    """After the LLM cut the checks dialog has no Select AI button and no AI bypass checkbox."""
+    from textual.app import App
+    from textual.widgets import Static
+
+    from pentool.tui.dialogs.checks_dialog import ChecksDialog
+
+    class _Host(App[None]):
+        def compose(self):
+            yield Static("host")
+            yield ChecksDialog(
+                get_values=lambda: {},
+                set_value=lambda _key, _value: None,
+            )
+
+    app = _Host()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        ids = {str(node.id) for node in app.query("*") if getattr(node, "id", None)}
+        assert "btn-select-all" in ids, f"the checks dialog lost its Select All button: {sorted(ids)!r}"
+        assert "btn-close" in ids, f"the checks dialog lost its Close button: {sorted(ids)!r}"
+        assert "btn-ai-select" not in ids, "the removed Select AI button is still in the checks dialog"
+        assert "chk-ai-bypass" not in ids, "the removed AI bypass checkbox is still in the checks dialog"
+        ai_ids = sorted(
+            node_id
+            for node_id in ids
+            if "ai-select" in node_id or "ai-bypass" in node_id or node_id.startswith(("btn-ai-", "chk-ai-"))
+        )
+        assert ai_ids == [], f"removed AI controls are still rendered in the checks dialog: {ai_ids!r}"
+        assert app._exception is None

@@ -8,8 +8,9 @@ Contract under test:
 - O1: the per-tab Threads/Delay inputs reach IntruderConfig (with the FREE clamps).
 - D2/D3: the tab's primary control starts, pauses and resumes the attack; AttackRunner.resume
   resumes a paused attack without starting a new one; `_header_start_or_resume` is state-aware.
-- D4: toggling AI in Settings reaches the mounted Intruder screen; `_sync_ai_ui` iterates the
-  panel states with the legacy `_tabs` fallback.
+- D4: Smart payloads is a deterministic PRO feature (licence feature `payloads_pro`) with no AI
+  toggle/Settings AI tab dependency; the Smart button is enabled with `payloads_pro`, disabled
+  with the PRO tooltip without it, and opens SmartPayloadsDialog.
 - D5: `result_count` is derived from `all_results`, enables Clear/Export while rows arrive, and
   Clear empties the table, resets the count and keeps the `§` markers.
 - D6: `load_payloads_from_file` dedupes first-seen order; loading into an existing list skips
@@ -22,7 +23,7 @@ import asyncio
 import types
 
 import pytest
-from textual.widgets import Input, ListView, Static, Switch, TabbedContent
+from textual.widgets import Input, ListView, Static
 
 from pentool.api.intruder_api import IntruderAPI
 from pentool.core.event_bus import reset_event_bus
@@ -651,28 +652,75 @@ def test_header_start_action_is_state_aware(monkeypatch) -> None:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# D4 — AI sync on a mounted Intruder screen (SPEC §7)
+# D4 — Smart payloads is deterministic PRO (payloads_pro); AI controls are gone (0.7.1)
 # ══════════════════════════════════════════════════════════════════════════════
 
+_SMART_LABEL = "Smart payloads (PRO)"
+_SMART_ENABLED_TOOLTIP = "Generate context-aware payloads (PRO)"
+_SMART_DISABLED_TOOLTIP = "Available in PRO — open Settings → License to activate"
+_REMOVED_AI_IDS = {
+    "activity-ai",
+    "led-ai-bar",
+    "btn-ai-select",
+    "chk-ai-bypass",
+    "set-ai-enabled",
+    "set-ai-model-path",
+    "set-ai-port",
+    "settings-save-ai",
+    "tab-ai",
+    "--content-tab-tab-ai",
+}
 
-async def test_ai_toggle_in_settings_reaches_the_mounted_intruder_screen(monkeypatch) -> None:
-    """Enabling AI in Settings enables Smart on the mounted Intruder screen and back."""
+
+def _grant_license(monkeypatch, features: list[str]) -> None:
+    import pentool.core.license as license_module
     from pentool.core.license import LicenseInfo
 
-    monkeypatch.setattr(
-        "pentool.core.license.get_session_license",
-        lambda: LicenseInfo(valid=True, plan="pro", features=["payloads_pro"]),
-    )
+    lic = LicenseInfo(valid=True, plan="pro", features=list(features))
+    monkeypatch.setattr(license_module, "get_session_license", lambda: lic)
+    monkeypatch.setattr(license_module, "_session_license", lic, raising=False)
+
+
+def _removed_ai_control_ids(app) -> list[str]:
+    found: set[str] = set()
+    for node in app.query("*"):
+        nid = getattr(node, "id", None)
+        if not nid:
+            continue
+        sid = str(nid)
+        if sid in _REMOVED_AI_IDS or sid.startswith(("btn-ai-", "chk-ai-", "set-ai-")):
+            found.add(sid)
+    return sorted(found)
+
+
+async def test_smart_payloads_works_with_payloads_pro_and_no_ai_controls(monkeypatch) -> None:
+    """With payloads_pro the Smart button is enabled and opens the dialog; no AI controls remain."""
+    _grant_license(monkeypatch, ["payloads_pro"])
     reset_event_bus()
     app = PentoolApp()
     app._cfg.save = lambda: None  # in-memory config only; the isolated Config has no file
     async with app.run_test(size=(170, 46), notifications=True) as pilot:
         await pilot.pause()
+        assert _removed_ai_control_ids(app) == [], (
+            f"AI controls are still rendered on startup: {_removed_ai_control_ids(app)!r}"
+        )
         screen, tab_id = await _open_intruder(pilot)
         button = screen.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
-        assert button.display is True
-        assert button.disabled is True, "Smart must start disabled with AI off"
-        assert "Settings" in button.tooltip and "AI" in button.tooltip, f"AI-off tooltip: {button.tooltip!r}"
+        assert button.display is True, "Smart button must stay visible"
+        assert button.disabled is False, "Smart payloads must be enabled by payloads_pro alone"
+        label = str(button.label)
+        assert _SMART_LABEL in label, f"Smart label must be {_SMART_LABEL!r}: {label!r}"
+        assert "AI" not in label and "🧠" not in label, f"Smart label still mentions AI: {label!r}"
+        assert button.tooltip == _SMART_ENABLED_TOOLTIP, f"enabled tooltip: {button.tooltip!r}"
+        assert "AI" not in button.tooltip and "Settings" not in button.tooltip
+
+        await pilot.click(button)
+        await _settle(pilot, 120, until=lambda: _modal(app, SmartPayloadsDialog) is not None)
+        dialog = _modal(app, SmartPayloadsDialog)
+        assert dialog is not None, "clicking the enabled Smart button did not open SmartPayloadsDialog"
+        await pilot.press("escape")
+        await _settle(pilot, 80, until=lambda: _modal(app, SmartPayloadsDialog) is None)
+        assert _modal(app, SmartPayloadsDialog) is None
 
         await pilot.press("ctrl+comma")
         settings = None
@@ -683,92 +731,37 @@ async def test_ai_toggle_in_settings_reaches_the_mounted_intruder_screen(monkeyp
                 settings = hits.first()
                 break
         assert settings is not None, "Settings screen did not open via ctrl+comma"
-        tabs = settings.query_one("#settings-tabs", TabbedContent)
-        await pilot.click(tabs.get_tab("tab-ai"))
-        switch = settings.query_one("#set-ai-enabled", Switch)
-        await _settle(pilot, 100, until=lambda: switch.region.width > 0)
-        assert switch.region.width > 0, "AI settings tab did not open"
-        assert switch.value is False, "AI switch should start off in the isolated config"
-        await pilot.click(switch)
-        await _settle(pilot, 150, until=lambda: app._cfg.ai_enabled is True and switch.value is True)
-        assert app._cfg.ai_enabled is True, "clicking #set-ai-enabled did not enable AI"
-
-        await pilot.press("I")
-        await _settle(
-            pilot,
-            80,
-            until=lambda: (
-                bool(app.query(IntruderScreen))
-                and not app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton).disabled
-            ),
+        for removed_id in (
+            "#set-ai-enabled",
+            "#set-ai-model-path",
+            "#set-ai-port",
+            "#settings-save-ai",
+            "#tab-ai",
+            "#--content-tab-tab-ai",
+        ):
+            assert not settings.query(removed_id), f"removed AI control {removed_id} is still in Settings"
+        assert _removed_ai_control_ids(app) == [], (
+            f"AI controls are still rendered after opening Settings/Intruder: {_removed_ai_control_ids(app)!r}"
         )
-        button = app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
-        assert button.display is True
-        assert button.disabled is False, f"Smart stayed disabled after enabling AI: {button.tooltip!r}"
-        assert "AI" in button.tooltip or "🧠" in button.tooltip, f"enabled tooltip: {button.tooltip!r}"
-        await pilot.click(button)
-        await _settle(pilot, 120, until=lambda: _modal(app, SmartPayloadsDialog) is not None)
-        dialog = _modal(app, SmartPayloadsDialog)
-        assert dialog is not None, "clicking the active Smart button did not open the Smart Payloads dialog"
-        await pilot.press("escape")
-        await _settle(pilot, 80, until=lambda: _modal(app, SmartPayloadsDialog) is None)
-        assert _modal(app, SmartPayloadsDialog) is None
-
-        # Turning AI off again disables Smart on the still-mounted screen (no remount needed).
-        await pilot.press("ctrl+comma")
-        settings = None
-        for _ in range(150):
-            await pilot.pause()
-            hits = app.query(SettingsScreen)
-            if hits and hits.first().query("#settings-tabs"):
-                settings = hits.first()
-                break
-        assert settings is not None, "Settings screen did not reopen via ctrl+comma"
-        tabs = settings.query_one("#settings-tabs", TabbedContent)
-        await pilot.click(tabs.get_tab("tab-ai"))
-        switch = settings.query_one("#set-ai-enabled", Switch)
-        await _settle(pilot, 100, until=lambda: switch.region.width > 0)
-        await pilot.click(switch)
-        await _settle(pilot, 150, until=lambda: app._cfg.ai_enabled is False and switch.value is False)
-        assert app._cfg.ai_enabled is False, "clicking #set-ai-enabled did not disable AI"
-        await pilot.press("I")
-        await _settle(
-            pilot,
-            80,
-            until=lambda: (
-                bool(app.query(IntruderScreen))
-                and app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton).disabled
-            ),
-        )
-        button = app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
-        assert button.disabled is True, "Smart stayed enabled after turning AI off"
-        assert "Settings" in button.tooltip and "AI" in button.tooltip, f"AI-off tooltip: {button.tooltip!r}"
         assert app._exception is None
 
 
-def test_sync_ai_ui_iterates_panel_states_with_legacy_fallback(monkeypatch) -> None:
-    """_sync_ai_ui visits the panel's states and keeps the legacy _tabs fallback."""
-    t1 = types.SimpleNamespace(tab_id="p-1")
-    t2 = types.SimpleNamespace(tab_id="p-2")
-    fake_panel = types.SimpleNamespace(all_states=[t1, t2])
-    cfg = types.SimpleNamespace(ai_enabled=True)
-    monkeypatch.setattr("pentool.core.config.get_config", lambda: cfg)
-
-    seen: list[tuple[str, bool]] = []
-    with monkeypatch.context() as m:
-        m.setattr(IntruderScreen, "_tc_panel", property(lambda self: fake_panel))
-        panel_screen = object.__new__(IntruderScreen)
-        panel_screen._tabs = []
-        panel_screen._sync_ai_ui_for_tab = lambda tab_id, ai_on: seen.append((tab_id, ai_on))
-        panel_screen._sync_ai_ui()
-    assert seen == [("p-1", True), ("p-2", True)], f"panel states were not visited: {seen}"
-
-    legacy = object.__new__(IntruderScreen)
-    legacy._tabs = [types.SimpleNamespace(tab_id="l-1"), types.SimpleNamespace(tab_id="l-2")]
-    legacy_seen: list[tuple[str, bool]] = []
-    legacy._sync_ai_ui_for_tab = lambda tab_id, ai_on: legacy_seen.append((tab_id, ai_on))
-    legacy._sync_ai_ui()
-    assert legacy_seen == [("l-1", True), ("l-2", True)], f"legacy _tabs fallback lost: {legacy_seen}"
+async def test_smart_payloads_requires_payloads_pro_not_ai(monkeypatch) -> None:
+    """Without payloads_pro the Smart button is visible, disabled and carries the PRO tooltip."""
+    _grant_license(monkeypatch, [])
+    reset_event_bus()
+    app = PentoolApp()
+    app._cfg.save = lambda: None
+    async with app.run_test(size=(170, 46), notifications=True) as pilot:
+        await pilot.pause()
+        screen, tab_id = await _open_intruder(pilot)
+        button = screen.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
+        assert button.display is True, "Smart button must stay visible without payloads_pro"
+        assert button.disabled is True, "Smart must be disabled without the payloads_pro licence"
+        assert _SMART_LABEL in str(button.label), f"Smart label must survive the gate: {button.label!r}"
+        assert button.tooltip == _SMART_DISABLED_TOOLTIP, f"disabled tooltip: {button.tooltip!r}"
+        assert "AI" not in button.tooltip and "Settings → AI" not in button.tooltip
+        assert app._exception is None
 
 
 # ══════════════════════════════════════════════════════════════════════════════

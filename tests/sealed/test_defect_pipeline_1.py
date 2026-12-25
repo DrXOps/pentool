@@ -850,63 +850,56 @@ async def test_crawl_keeps_wildcard_scoped_subdomain(tmp_path, monkeypatch) -> N
     assert not any("other.test" in url for url in seed_urls), f"a foreign host slipped into seeds: {seed_urls!r}"
 
 
-async def test_ai_endpoint_out_of_scope_not_crawled(tmp_path, monkeypatch) -> None:
-    """AI-discovered endpoints on out-of-scope hosts are not crawled and the skip is logged."""
+async def test_scope_crawl_respects_scope_and_has_no_ai_path(tmp_path, monkeypatch) -> None:
+    """After the LLM cut there is no AI crawl path: crawl results are scope-filtered and ScanConfig has no AI fields."""
+    import dataclasses
+    import importlib.util
+
     from pentool.core.events import UrlCrawled
+    from pentool.services import scan_service as scan_service_module
 
     _patch_http(monkeypatch)
-    db_path = str(tmp_path / "ai_scope.db")
+    db_path = str(tmp_path / "scope_no_ai.db")
     await init_db(db_path)
     monkeypatch.setattr(SpiderAPI, "_last_results", {})
-    monkeypatch.setattr(
-        "pentool.services.ai.factory.ensure_backend", AsyncMock(return_value=types.SimpleNamespace(name="fake"))
+
+    scan_fields = {field.name for field in dataclasses.fields(ScanConfig)}
+    assert "use_ai" not in scan_fields, f"ScanConfig still exposes the removed AI switch: {sorted(scan_fields)}"
+    assert "on_ai_action" not in scan_fields, f"ScanConfig still exposes the removed AI callback: {sorted(scan_fields)}"
+    assert importlib.util.find_spec("pentool.modules.scanner.ai_worker") is None, "AIWorker module is still shipped"
+    for attr in ("AIWorker", "ensure_backend", "suggest_endpoints"):
+        assert not hasattr(scan_service_module, attr), f"scan_service still exposes removed AI hook {attr}"
+
+    crawl_result = SpiderResult(
+        base_url="https://example.com",
+        pages=["https://example.com/home", "https://evil.test/out"],
+        forms=[_login_form("https://evil.test/login")],
     )
-
-    class _FakeAIWorker:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            self._waf_bypass_queue = None
-
-        async def run(self):
-            await self.kwargs["on_endpoint"]("https://evil.test/ai-out")
-            await self.kwargs["on_endpoint"]("https://example.com/ai-in")
-            return ["https://example.com/ai-in"]
-
-    monkeypatch.setattr("pentool.modules.scanner.ai_worker.AIWorker", _FakeAIWorker)
-
-    async def fake_crawl(base_url, extra_headers=None, db_path=None, use_cache=True):
-        return SpiderResult(base_url=base_url, pages=[base_url.rstrip("/") + "/p"])
-
-    spider = _spider_mock()
-    spider.crawl = AsyncMock(side_effect=fake_crawl)
+    spider = _spider_mock(crawl_result)
     bus = EventBus()
     events: list = []
     bus.subscribe(UrlCrawled, events.append)
     logs: list[str] = []
     captured: dict = {}
     service = ScanService(_stub_scanner(captured=captured), spider, bus, on_log=logs.append)
-    await service.run(ScanConfig(targets=["https://example.com"], db_path=db_path, use_ai=True, reuse_sitemap=False))
+    await service.run(ScanConfig(targets=["https://example.com"], db_path=db_path, reuse_sitemap=False))
 
     crawled_bases = [
         call.args[0] if call.args else call.kwargs.get("base_url") for call in spider.crawl.await_args_list
     ]
-    assert not any("evil.test" in str(base) for base in crawled_bases), (
-        f"an out-of-scope AI endpoint was crawled: {crawled_bases!r}"
-    )
-    assert any("example.com/ai-in" in str(base) for base in crawled_bases), (
-        f"the in-scope AI endpoint was not crawled: {crawled_bases!r}"
-    )
+    assert crawled_bases == ["https://example.com"], f"crawl followed an out-of-scope link: {crawled_bases!r}"
     assert not any("evil.test" in event.url for event in events), (
-        f"UrlCrawled emitted for an out-of-scope AI endpoint: {[e.url for e in events]!r}"
-    )
-    assert not any("evil.test" in line and "crawling" in line for line in logs), (
-        f"the out-of-scope AI endpoint was logged as crawling: {logs!r}"
-    )
-    assert any("SCOPE" in line and "skipped" in line for line in logs), (
-        f"the out-of-scope AI endpoint skip was not logged: {logs!r}"
+        f"UrlCrawled emitted for an out-of-scope link: {[e.url for e in events]!r}"
     )
     seed_urls = [req.url for req in captured.get("seed_requests", [])]
-    assert not any("evil.test" in url for url in seed_urls), f"an out-of-scope AI page entered seeds: {seed_urls!r}"
+    assert any("example.com/home" in url for url in seed_urls), f"the in-scope page was not scanned: {seed_urls!r}"
+    assert not any("evil.test" in url for url in seed_urls), f"an out-of-scope link entered seeds: {seed_urls!r}"
+    assert any("SCOPE" in line and "skipped" in line for line in logs), (
+        f"the out-of-scope skip was not logged: {logs!r}"
+    )
+    assert not any("AI endpoint" in line or "AIWORKER" in line for line in logs), (
+        f"removed AI crawl logs are still emitted: {logs!r}"
+    )
 
 
 async def test_legacy_cached_pages_are_scope_filtered(tmp_path, monkeypatch) -> None:
