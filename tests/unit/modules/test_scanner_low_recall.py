@@ -58,7 +58,7 @@ def test_vampi_generic_path_segment_is_a_point_and_mutates_encoded() -> None:
     req = _req("http://127.0.0.1:8088/users/v1/name1%27")
     points = mutator.extract_points(req)
     path_points = [p for p in points if p.kind == "path"]
-    assert [p.name for p in path_points] == ["path:name1'"], path_points
+    assert [p.name for p in path_points] == ["path[2]"], path_points
     assert path_points[0].original_value == "name1'", "original value must be URL-decoded"
     mutated = mutator.mutate(req, path_points[0], "' OR 1=1--")
     assert "/users/v1/" in mutated.url
@@ -70,7 +70,8 @@ def test_juice_ftp_file_is_a_path_point_and_query_is_preserved() -> None:
     mutator = RequestMutator()
     ftp_req = _req("http://shop/ftp/package.json.bak%2500.md")
     ftp_points = [p for p in mutator.extract_points(ftp_req) if p.kind == "path"]
-    assert ftp_points and ftp_points[0].name.startswith("path:package.json.bak")
+    assert ftp_points and ftp_points[0].name == "path[1]", ftp_points
+    assert ftp_points[0].original_value.startswith("package.json.bak")
     mutated_ftp = mutator.mutate(ftp_req, ftp_points[0], "../../../../etc/passwd")
     assert "/ftp/../../../../etc/passwd" in mutated_ftp.url, mutated_ftp.url
 
@@ -102,12 +103,12 @@ def test_session_cookies_and_button_params_skipped_by_default() -> None:
     names = [(p.kind, p.name) for p in default_points]
     assert ("get", "id") in names
     assert not any(k == "get" and n in {"Submit", "form", "action"} for k, n in names), names
-    assert not any(k == "cookie" and n == "PHPSESSID" for k, n in names), names
-    assert ("cookie", "sid") in names and ("cookie", "security") in names
+    assert not any(k == "cookie" and n in {"PHPSESSID", "security"} for k, n in names), names
+    assert ("cookie", "sid") in names
 
     opted_in = RequestMutator(inject_cookies=True, inject_buttons=True).extract_points(req)
     opt_names = [(p.kind, p.name) for p in opted_in]
-    assert ("cookie", "PHPSESSID") in opt_names
+    assert ("cookie", "PHPSESSID") in opt_names and ("cookie", "security") in opt_names
     assert ("get", "Submit") in opt_names and ("get", "form") in opt_names
 
 
@@ -386,9 +387,9 @@ async def test_engine_budget_stops_scan_and_does_not_mark_tasks_completed() -> N
 @pytest.mark.asyncio
 async def test_engine_defaults_and_honest_estimate() -> None:
     engine = ScanEngine(db_path=":memory:")
-    assert engine._max_requests == 5000
-    assert engine._max_requests_per_target == 4000
-    assert engine._max_requests_per_check == 4000
+    assert engine._max_requests == 100000
+    assert engine._max_requests_per_target == 50000
+    assert engine._max_requests_per_check == 20000
 
     estimates: list[int] = []
     client = _FastClient()
