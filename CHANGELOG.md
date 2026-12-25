@@ -7,6 +7,20 @@ All notable changes to Pentool are documented here. The format follows
 Earlier releases are available on the
 [GitHub releases page](https://github.com/DrXOps/pentool/releases).
 
+## [0.7.2] - 2026-12-25
+
+### Fixed — `pentool update` command restored
+
+- `pentool update` failed with `Error: No such command 'update'` even though the startup
+  popup and Settings told users to run it. The CLI now mounts the `update` command again
+  (`pentool update` and `pentool update --check`).
+- `pentool update` checks GitHub releases, detects the install method (`uv tool`, `pipx`,
+  `pip`, or a uv venv without pip via `uv pip install --python`), runs the matching upgrade
+  command, and reports clear errors with manual upgrade hints on network/permission/unknown
+  install failures — no traceback.
+- `pentool update --check` prints the installed and latest versions without installing.
+- `pentool-core` version aligned to 0.7.2 (shared 0.7.x train; no core functional changes).
+
 ## [0.7.1] - 2026-12-25
 
 ### Removed — local model assistant cut
