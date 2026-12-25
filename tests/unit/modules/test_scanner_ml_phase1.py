@@ -63,7 +63,10 @@ class _FakeClient:
         self.sent_urls.append(request.url)
         # Distinct body for mutated requests so the engine's baseline diff-skip
         # does not treat every payload response as identical to the baseline.
-        body = "<html>ok</html>" if (request.url or "").endswith(("?id=1", "/")) else "<html>mutated</html>"
+        from urllib.parse import parse_qs, urlparse
+
+        values = [v for vs in parse_qs(urlparse(request.url or "").query).values() for v in vs]
+        body = "<html>ok</html>" if (not values or any(v in {"test", "1", "x"} for v in values)) else "<html>mutated</html>"
         return ParsedResponse(200, "OK", {}, body)
 
     async def get(self, url, headers=None, **kwargs):
@@ -471,3 +474,159 @@ async def test_engine_triage_enforce_and_advisory() -> None:
     findings_o = await engine_o.run_active_on_requests([_req("http://target/")], check_names=["stub_pipe"])
     assert len(findings_o) == 2
     assert not hasattr(noise3, "ml_triage")
+
+
+@pytest.mark.asyncio
+async def test_triage_enforce_drops_all_four_noise_classes() -> None:
+    noise = [f for _rule, f in _noise_samples()]
+    tp = _finding("sqli", "SQL Injection Error-based (GET)", "[get:id] DB(mysql) error: 'SQL syntax'")
+    check = _PipeStub(calls=1, findings=[*noise, tp])
+    seen: list = []
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), ml_triage_mode="enforce")
+    engine.register_check(check)
+    findings = await engine.run_active_on_requests(
+        [_req("http://target/")], check_names=["stub_pipe"], on_finding=seen.append
+    )
+    assert [f.type for f in findings] == ["sqli"]
+    assert [f.type for f in seen] == ["sqli"]
+    triage = engine.get_scan_stats()["summary"]["triage"]
+    assert triage["mode"] == "enforce"
+    assert triage["dropped"] == 4 and triage["advisory"] == 0
+    assert triage["by_rule"] == {
+        "broken_auth_auth_page": 1,
+        "host_header_info": 1,
+        "ssrf_indicator_echo": 1,
+        "xss_php_error_echo": 1,
+    }
+
+
+# ── Phase 1 follow-up: login-bypass early-stop exemption (after7) ─────────────
+
+
+class _LoginPipeStub(BaseCheck):
+    """sqli-like pipeline check declaring the login-bypass attempt floor."""
+
+    name = "sqli"
+    description = "login-bypass pipeline stub"
+    severity = "high"
+    passive = False
+    uses_scan_pipeline = True
+    uses_analyze_api = False
+    login_bypass_min_attempts = 70
+
+    def __init__(self, calls: int = 80, hit_at: int | None = None) -> None:
+        self.calls = calls
+        self.hit_at = hit_at
+        self.sent = 0
+
+    async def scan(self, request, response, http_client, **kwargs):
+        for i in range(self.calls):
+            self.sent += 1
+            await http_client.get(request.url)
+            if self.hit_at is not None and i + 1 == self.hit_at:
+                return [
+                    Finding(
+                        type="sqli",
+                        name="SQL Injection Login Bypass (JSON)",
+                        url=request.url,
+                        severity="high",
+                        parameter="email",
+                    )
+                ]
+        return []
+
+
+class _AnalyzeLoginStub(_AnalyzeStub):
+    login_bypass_min_attempts = 70
+
+
+def test_real_sqli_check_declares_login_bypass_floor() -> None:
+    from pentool.modules.scanner.checks.sqli import SQLiCheck
+
+    assert SQLiCheck.login_bypass_min_attempts == 70
+
+
+@pytest.mark.asyncio
+async def test_early_stop_k12_still_caps_normal_sqli_sweep() -> None:
+    stub = _LoginPipeStub(calls=30)
+    client = _FakeClient()
+    engine = ScanEngine(db_path=":memory:", http_client=client, early_stop_cap=12)
+    engine.register_check(stub)
+    await engine.run_active_on_requests([_req("http://dvwa/vulnerabilities/sqli/?id=1")], check_names=["sqli"])
+    task = engine.get_scan_stats()["tasks"][0]
+    assert task["attempts_sent"] == 12
+    assert task["stop_reason"] == "early_stop"
+    assert stub.sent >= 13, "payload loop continues with inert responses after the cap"
+    assert client.get_calls <= 13, "only 12 attempts + 1 fingerprint reach the real client"
+
+
+@pytest.mark.asyncio
+async def test_early_stop_k12_login_bypass_task_reaches_attempt_66() -> None:
+    # Credential field (email) on a login path.
+    stub = _LoginPipeStub(calls=80, hit_at=66)
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=12)
+    engine.register_check(stub)
+    findings = await engine.run_active_on_requests(
+        [_req("http://juice/rest/user/login?email=test")], check_names=["sqli"]
+    )
+    assert len(findings) == 1
+    assert findings[0].name == "SQL Injection Login Bypass (JSON)"
+    task = engine.get_scan_stats()["tasks"][0]
+    assert task["attempts_sent"] == 66
+    assert task["hit_index"] == 66
+    assert task["stop_reason"] == "done"
+    assert task["finding_count"] == 1 and task["finding_types"] == ["sqli"]
+
+    # Login-like path alone (non-credential query param name) also exempts.
+    stub_path = _LoginPipeStub(calls=80, hit_at=66)
+    engine_path = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=12)
+    engine_path.register_check(stub_path)
+    findings_path = await engine_path.run_active_on_requests([_req("http://app/auth/step?x=1")], check_names=["sqli"])
+    assert len(findings_path) == 1
+    task_path = engine_path.get_scan_stats()["tasks"][0]
+    assert task_path["attempts_sent"] == 66 and task_path["stop_reason"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_early_stop_login_bypass_floor_still_caps_at_70() -> None:
+    stub = _LoginPipeStub(calls=100, hit_at=None)
+    client = _FakeClient()
+    engine = ScanEngine(db_path=":memory:", http_client=client, early_stop_cap=12)
+    engine.register_check(stub)
+    await engine.run_active_on_requests([_req("http://juice/rest/user/login?email=test")], check_names=["sqli"])
+    task = engine.get_scan_stats()["tasks"][0]
+    assert task["attempts_sent"] == 70
+    assert task["stop_reason"] == "early_stop"
+    assert client.get_calls <= 71
+
+
+@pytest.mark.asyncio
+async def test_early_stop_default_off_unchanged_for_login_tasks() -> None:
+    stub = _LoginPipeStub(calls=20, hit_at=None)
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine.register_check(stub)
+    await engine.run_active_on_requests([_req("http://juice/rest/user/login?email=test")], check_names=["sqli"])
+    task = engine.get_scan_stats()["tasks"][0]
+    assert task["attempts_sent"] == 20
+    assert task["stop_reason"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_early_stop_login_exemption_analyze_branch() -> None:
+    payloads = [f"p{i}" for i in range(80)]
+    check = _AnalyzeLoginStub(payloads, hit_on="p65")
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=12)
+    engine.register_check(check)
+    findings = await engine.run_active_on_requests(
+        [_req("http://juice/rest/user/login?email=test")], check_names=["sqli"]
+    )
+    assert len(findings) == 1
+    task = engine.get_scan_stats()["tasks"][0]
+    assert task["attempts_sent"] == 66 and task["hit_index"] == 66 and task["stop_reason"] == "done"
+
+    normal = _AnalyzeLoginStub(payloads, hit_on=None)
+    engine_n = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=12)
+    engine_n.register_check(normal)
+    await engine_n.run_active_on_requests([_req("http://dvwa/vulnerabilities/sqli/?id=1")], check_names=["sqli"])
+    task_n = engine_n.get_scan_stats()["tasks"][0]
+    assert task_n["attempts_sent"] == 12 and task_n["stop_reason"] == "early_stop"
