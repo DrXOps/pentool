@@ -3,7 +3,7 @@
 > **तेज़, आसान, बिना लैग।** टर्मिनल में निर्धारक स्कैनर इंटेलिजेंस — सही चेक
 > चुनता है, WAF बायपास करता है, छिपे एंडपॉइंट खोजता है। कोई भारी IDE नहीं, कोई लैग नहीं।
 
-[![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
+[![PyPI version](https://img.shields.io/pypi/v/pentool?cacheSeconds=300&v=0.7.2)](https://pypi.org/project/pentool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/pentool)](https://pypi.org/project/pentool/)
 [![CI](https://github.com/DrXOps/pentool/actions/workflows/tests.yml/badge.svg)](https://github.com/DrXOps/pentool/actions)
 [![License](https://img.shields.io/github/license/DrXOps/pentool)](../../../LICENSE)
