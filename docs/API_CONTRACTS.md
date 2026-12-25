@@ -467,7 +467,7 @@ Modules whose real state lives in SQLite (Repeater, Spider, Intruder tab state) 
 
 ## ReconAPI *(PRO)*
 
-**File:** `pro/pentool/modules/ai_discovery/runner.py` — lives in the `pentool-pro`
+**Module:** PRO Recon runner — lives in the `pentool-pro`
 package (obfuscated, license-gated), not in the FREE `pentool` distribution. The
 module screen is `pro/pentool/tui/screens/recon/screen.py`; access is guarded by the
 Recon license feature (`PentoolApp._switch_to` closes the module without it).
