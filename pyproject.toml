@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pentool"
 version = "0.7.1"
-description = "Terminal web-pentesting suite: proxy, Repeater, Intruder, scanner and AI assistant, plus an MCP server for AI agents"
+description = "Terminal web-pentesting suite: proxy, Repeater, Intruder, scanner and reconnaissance, plus an MCP server for AI agents"
 authors = [
     {name = "Pentool Team", email = "support@pentool.pro"}
 ]
@@ -13,7 +13,7 @@ readme = "README.md"
 license = {text = "AGPL-3.0"}
 requires-python = ">=3.10"
 keywords = [
-    "pentesting", "security", "burp", "proxy", "scanner", "intruder", "mcp", "ai", "ai-agents",
+    "pentesting", "security", "burp", "proxy", "scanner", "intruder", "mcp", "ai-agents",
     "model-context-protocol", "terminal", "tui", "security-tools", "pentest",
 ]
 classifiers = [
@@ -48,9 +48,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ai = [
-    "pentool-ml>=1.0,<2",
-]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -183,9 +180,3 @@ dev = [
 # pentool-core is published.
 pentool-core = { path = "pentool-core", editable = true }
 
-[tool.uv]
-# MCP-SPLIT M9a: the `ai` extra now points at pentool-ml (which replaces the
-# archived pentool-mcp-server). pentool-ml is not on PyPI yet (M10d external
-# gate) and the sibling repo has no pyproject.toml, so it is excluded from the
-# lock graph until its first publish — remove this key when pentool-ml ships.
-exclude-dependencies = ["pentool-ml"]

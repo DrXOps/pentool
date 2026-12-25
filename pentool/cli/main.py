@@ -52,13 +52,6 @@ from pentool.core.logging import setup_logging
     default=False,
     help="Download the Lightpanda JS browser (~150 MiB, one time) without asking.",
 )
-@click.option(
-    "--ai",
-    "cli_ai",
-    is_flag=True,
-    default=False,
-    help="Enable AI-assisted scanning (endpoint discovery, WAF bypass, payload gen).",
-)
 @click.option("--last", "cli_last", is_flag=True, default=False, help="Auto-open the most recent project on TUI start.")
 @click.option(
     "--crawl",
@@ -92,7 +85,6 @@ def cli(
     headless: bool,
     cli_no_browser: bool,
     cli_install_browser: bool,
-    cli_ai: bool,
     cli_last: bool,
     cli_output: str | None,
     cli_checks: str | None,
@@ -149,7 +141,6 @@ def cli(
                 concurrency=cli_threads,
                 delay=cli_delay,
                 max_rps=cli_max_rps,
-                use_ai=cli_ai,
                 crawl=cli_crawl,
                 crawl_depth=cli_depth,
                 max_pages=cli_max_pages,
@@ -185,7 +176,6 @@ def cli(
             app = PentoolApp()
             app._pending_start_urls = urls
             app._pending_start_browser = browser
-            app._pending_start_ai = cli_ai
             app.run()
     elif (cli_last or config_path) and not ctx.invoked_subcommand:
         # `--last` and `--config FILE` both mean "start the TUI"; `--config` used to
@@ -211,14 +201,10 @@ def cli(
 
 
 # ── Sub-commands ──────────────────────────────────────────────────────────────
-# `license` and `ai` are the wired groups; other cli modules stay unmounted.
+# `license` is the wired group; other cli modules stay unmounted.
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)
-
-from pentool.cli.ai_cmd import ai as ai_group  # noqa: E402
-
-cli.add_command(ai_group)
 
 
 @click.group("mcp")

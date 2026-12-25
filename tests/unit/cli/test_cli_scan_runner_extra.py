@@ -151,7 +151,6 @@ def test_runner_full_scan_no_crawl_with_events_and_report(scan_env, capsys):
         concurrency=3,
         delay=0.5,
         max_rps=4.0,
-        use_ai=True,
         output="/tmp/report.json",
         crawl=False,
     )
@@ -159,7 +158,7 @@ def test_runner_full_scan_no_crawl_with_events_and_report(scan_env, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "[scan] Skipping crawl" in out
-    assert "[scan] Active scan on 1 target(s) checks=['xss'] threads=3 delay=0.5s max_rps=4.0 use_ai=True" in out
+    assert "[scan] Active scan on 1 target(s) checks=['xss'] threads=3 delay=0.5s max_rps=4.0..." in out
     assert "  scan log line" in out
     assert "  [HIGH] XSS — https://a.test/?q=1" in out
     assert "  [LOW] Info — https://a.test/" in out
@@ -179,7 +178,7 @@ def test_runner_full_scan_no_crawl_with_events_and_report(scan_env, capsys):
     assert cfg["max_pages"] == 100
     assert cfg["db_path"] == "proj.db"
     assert cfg["resume"] is True
-    assert cfg["use_ai"] is True
+    assert "use_ai" not in cfg
     assert service.kwargs["spider_api"] is None
 
 

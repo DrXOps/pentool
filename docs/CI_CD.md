@@ -14,7 +14,6 @@ pentool --url https://example.com --headless --output report.json
 pentool --url https://example.com --headless \\
     --check xss,sqli,lfi,ssti \\
     --threads 20 --delay 0.2 \\
-    --ai \\
     --crawl --depth 3 --max-pages 100 \\
     --format html --output results/report.html
 ```
@@ -30,13 +29,10 @@ pentool --url https://example.com --headless \\
 | `--threads N` | 10 | Parallel scan threads |
 | `--delay SEC` | 0.0 | Delay between requests |
 | `--max-rps N` | 0 (unlimited) | Hard cap on requests per second for the whole scan; applies to every request (checks, fingerprint, baseline) |
-| `--ai` | — | Enable AI-assisted scanning (endpoint discovery, WAF bypass, payload gen). Launches MCP server. |
 | `--no-browser` | — | With `--url`: skip the built-in browser, make one plain HTTP request. |
 | `--install-browser` | — | Download the Lightpanda JS browser (~150 MiB, one time) without asking. |
 | `--crawl` | — | Crawl the target before scanning |
 | `--crawl --js` | — | Crawl with JS rendering (Lightpanda) |
-| `--crawl --ai` | — | Crawl + AI endpoint discovery |
-| `--crawl --js --ai` | — | Full: crawl + JS + AI |
 | `--crawl` | — | Crawl target before scanning |
 | `--depth N` | 3 | Crawl depth |
 | `--max-pages N` | 100 | Max crawl pages |
@@ -88,7 +84,7 @@ jobs:
           path: scan-report.html
 ```
 
-### Full Pipeline with AI
+### Full Pipeline with crawl and JS
 
 ```yaml
 name: Full Security Audit
@@ -106,17 +102,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v3
 
-      - name: Install pentool with AI/ML backend
-        run: |
-          uv tool install pentool
-          uv tool install pentool-ml
-          pentool ai setup
+      - name: Install pentool
+        run: uv tool install pentool
 
       - name: Crawl and scan
         run: |
           pentool --url ${{ secrets.TARGET_URL }} --headless \\
             --threads 20 --delay 0.3 \\
-            --ai \\
             --crawl --depth 5 --max-pages 200 \\
             --format json --output results.json
 
@@ -230,7 +222,6 @@ docker run -i --rm \
 
 For native or WSL2 harness installs use `pentool-mcp install --harness claude-code|cursor|codex|dsh --mode native|wsl|docker`.
 Lightpanda JS rendering is Linux/WSL only (Windows/macOS fall back to plain HTTP);
-`pentool-ml` is the optional local AI sidecar and model weights are private.
 
 
 ## Tips
@@ -256,4 +247,3 @@ Lightpanda JS rendering is Linux/WSL only (Windows/macOS fall back to plain HTTP
 - **Scan hangs** — reduce `--threads`, add `--delay`
 - **Too many false positives** — narrow `--check` list
 - **Crawl finds nothing** — ensure Lightpanda binary is installed
-- **AI not working** — run `pentool ai setup` first

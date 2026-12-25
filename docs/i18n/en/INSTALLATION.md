@@ -107,21 +107,6 @@ does not execute JavaScript (falls back to plain HTTP).
 
 ---
 
-## Optional: AI/ML Assistant
-
-The local AI backend ships as the separate `pentool-ml` package:
-
-```bash
-pip install pentool-ml
-pentool ai setup    # downloads the GGUF model and checks the ML backend
-pentool ai start    # starts the local ML backend (HTTP on 127.0.0.1)
-pentool ai status   # shows ML backend state, port, model path and health
-```
-
-Model weights are distributed privately and are optional; without model files AI
-tools degrade gracefully. Legacy stdio server packages are deprecated and are not
-installed or required at runtime.
-
 ---
 
 ## Agent MCP delivery modes (native / WSL2 / Docker)

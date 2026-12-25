@@ -8,7 +8,6 @@ resolution-markers = [
 ]
 
 [manifest]
-excludes = ["pentool-ml"]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -1471,7 +1470,6 @@ requires-dist = [
     { name = "lxml", specifier = ">=4.9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.5.0" },
     { name = "pentool-core", editable = "pentool-core" },
-    { name = "pentool-ml", marker = "extra == 'ai'", specifier = ">=1.0,<2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.4.0" },
     { name = "psutil", specifier = ">=5.9.0" },
     { name = "pyarrow", specifier = ">=10.0.0" },

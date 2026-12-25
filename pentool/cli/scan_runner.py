@@ -4,8 +4,8 @@ Eliminates duplication between ``cli/scan.py`` (scan active) and ``cli/headless.
 (run_headless_scan). Both entry points use the same class.
 
 Uses ``ScanService`` (instead of calling ScannerAPI directly), which provides:
-- Fingerprint → tech_profile → AIWorker via _on_fingerprint
-- Correct payload/WAF queues
+- Fingerprint → tech_profile
+- Correct payload queues
 - Crawling via SpiderAPI
 - A single lifecycle (stop, error handling)
 """
@@ -61,7 +61,6 @@ class ScanRunner:
         concurrency: int = 5,
         delay: float = 0.0,
         max_rps: float = 0.0,
-        use_ai: bool = False,
         crawl: bool = False,
         crawl_depth: int = 3,
         max_pages: int = 100,
@@ -74,7 +73,6 @@ class ScanRunner:
         self.concurrency = concurrency
         self.delay = delay
         self.max_rps = max_rps
-        self.use_ai = use_ai
         self.crawl = crawl
         self.crawl_depth = crawl_depth
         self.max_pages = max_pages
@@ -84,7 +82,7 @@ class ScanRunner:
         """Execute the scan and return exit code (0 = success).
 
         Uses ``ScanService`` for the full lifecycle:
-        crawl → fingerprint → AIWorker → active scan → save.
+        crawl → fingerprint → active scan → save.
         """
         from pentool.core.license import get_session_license
 
@@ -185,15 +183,13 @@ class ScanRunner:
                 max_pages=self.max_pages,
                 db_path=cfg.db_path,
                 resume=not self.crawl,  # if crawl is off — use the URLs as is
-                use_ai=self.use_ai,
             )
 
             click.echo(
                 f"[scan] Active scan on {len(self.urls)} target(s) "
                 f"checks={self.check_names or 'all'} "
                 f"threads={self.concurrency} delay={self.delay}s "
-                f"max_rps={self.max_rps or 'unlimited'} "
-                f"use_ai={self.use_ai}..."
+                f"max_rps={self.max_rps or 'unlimited'}..."
             )
 
             try:

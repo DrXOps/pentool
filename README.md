@@ -1,7 +1,7 @@
-# ⚡ Pentool — AI-Powered Web Pentesting, Right in Your Terminal
+# ⚡ Pentool — Web Pentesting, Right in Your Terminal
 
-> **Fast, easy, lightweight.** An AI assistant drives your pentest in the terminal —
-> picks the right checks, bypasses WAF, finds hidden endpoints. No heavy IDE, no lag.
+> **Fast, easy, lightweight.** Deterministic scanner intelligence in the terminal —
+> the right checks, adaptive payloads, hidden endpoints. No heavy IDE, no lag.
 
 [![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/pentool)](https://pypi.org/project/pentool/)
@@ -14,10 +14,10 @@
 ---
 
 Pentool is a **terminal-based (TUI) security tool** for penetration testers and security
-researchers. It combines HTTP interception, vulnerability scanning, automated attacks, AI
-assistance and data analysis in one terminal.
+researchers. It combines HTTP interception, vulnerability scanning, automated attacks and
+data analysis in one terminal.
 
-**Your AI in the loop:** point it at a URL once — Pentool starts the proxy, generates and
+**Ready in one command:** point it at a URL once — Pentool starts the proxy, generates and
 imports a trusted CA certificate into a headless browser, sends the first request and fills
 the project. You start auditing immediately, without manual setup.
 
@@ -75,8 +75,9 @@ measured on — on every platform, including Windows through WSL.
 - **🤝 OAST Collaborator (PRO)** — capture URL, Sent/Received counters and the Collab tab
   (hotkey `L`); interactions received at the end of a scan become `oast` findings. Honest limit:
   path-based capture URLs catch HTTP callbacks, not DNS-only lookups.
-- **🧭 Recon (PRO)** — subdomains via certificate transparency and AI, CDN detection, real
-  IP discovery; findings land in Target with a `source=recon` marker.
+- **🧭 Recon (PRO)** — subdomains via certificate transparency and DNS wordlists, CDN
+  detection, real IP discovery, deterministic endpoint priority; findings land in Target
+  with a `source=recon` marker.
 - **🔐 Decoder · Comparer · Sequencer** (Utils) — 19 encode/decode/hash operations with
   chaining, side-by-side diff, token entropy analysis with FIPS tests.
 - **🧩 Plugins** — extend the tool without touching the core; PRO plugins add scanners,
@@ -102,16 +103,12 @@ measured on — on every platform, including Windows through WSL.
 - **🧱 [`pentool-core`](https://github.com/DrXOps/pentool-core)** — shared core library (config,
   storage, API, services, modules, proxy) without TUI dependencies; installed automatically as a
   dependency of `pentool` and `pentool-mcp`.
-- **🧠 [`pentool-ml`](https://github.com/DrXOps/pentool-ml)** — optional local AI/ML backend
-  (HTTP on 127.0.0.1) behind the AI gateway. Code is public; pre-trained model weights and
-  datasets are distributed privately. Without model files AI degrades gracefully.
 - **📦 Docker** — `docker build -t pentool .` for the TUI/CLI, or the optional MCP image
   `ghcr.io/drxops/pentool-mcp` (`docker run -i --rm`, no `-t`); the TUI itself needs no Docker.
 
 ```
 pentool (TUI + CLI) ──┬─> pentool-core (shared core) <─ pentool-pro (private wheels)
 pentool-mcp (MCP) ────┘
-pentool-ml (optional local model sidecar) <─ pentool-core AI gateway
 ```
 
 ---
@@ -161,7 +158,6 @@ pentool --url https://example.com --headless --output result.json
 pentool --url https://example.com --headless \
     --check xss,sqli,info_leak \
     --threads 20 --delay 0.2 \
-    --ai \
     --crawl --depth 3 --max-pages 100 \
     --format html --output report.html
 ```
@@ -177,7 +173,6 @@ pentool --url https://example.com --headless \
 | `--threads N` | 10 | Parallel threads |
 | `--delay SEC` | 0.0 | Delay between requests |
 | `--max-rps N` | 0 (unlimited) | Hard cap on requests per second for the whole scan |
-| `--ai` | — | AI-assisted scanning (endpoint discovery, WAF bypass, payload generation) |
 | `--crawl` | — | Crawl the target before scanning |
 | `--depth N` | 3 | Crawl depth |
 | `--max-pages N` | 100 | Max pages to crawl |

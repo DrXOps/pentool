@@ -9,8 +9,23 @@ Earlier releases are available on the
 
 ## [0.7.1] - 2026-12-25
 
-Scanner recall/quality train, ML Phase 1 hooks (all default OFF until the after8 bench
-finalizes the values — see TBD note below) and the presentation pass.
+### Removed — local model assistant cut
+
+- The built-in LLM assistant was removed completely: `pentool ai` CLI group and `--ai` flag,
+  first-run model download prompt, `pentool/services/ai/**` gateway/provider/factory/prompts,
+  `pentool-ml` extra and sidecar integration, AI fields/controls in Settings, Dashboard,
+  Target and Scanner (Use AI, Select AI, AI bypass), PRO `AIWorker` + payload/WAF/verify
+  queues, LLM calls in Recon, `LLMAnalyzer` stub and the local model download.
+- Deterministic equivalents stay in the scanner/ML layer: heuristic confidence scoring
+  (`HeuristicScorer`, shown as heuristic confidence), deterministic Recon (crt.sh + DNS/
+  endpoint/param wordlists + status/size/form endpoint ranking), PRO Intruder Smart Payloads
+  (`payloads_pro.generate_smart_payloads`, independent of any AI toggle) and the scanner ML
+  layer (early-stop cap 12, payload ordering, triage rules, dedup, scan stats).
+- Docs/site/marketing/READMEs/package metadata cleaned of assistant/model/sidecar claims;
+  Agent MCP positioning (`pentool-mcp`) and deterministic scanner intelligence wording kept.
+
+Scanner recall/quality train, deterministic scanner ML layer (release defaults enabled),
+removal of the local model assistant and the presentation pass.
 
 ### Scanner (PRO)
 
@@ -31,8 +46,8 @@ finalizes the values — see TBD note below) and the presentation pass.
 - **Budget & performance**: request budget defaults 200k total / 100k per-target /
   30k per-check with per-URL-prefix target buckets; `ScanConfig` overrides unchanged
   (`0` = unlimited).
-- **ML Phase 1 hooks** (wired via `ScanConfig`: `early_stop_cap`, `payload_order`,
-  `ml_triage_mode`, `scan_stats_path`; all default OFF):
+- **Scanner ML layer** (wired via `ScanConfig`: `early_stop_cap`, `payload_order`,
+  `ml_triage_mode`, `scan_stats_path`, `dedup_tasks`; release defaults ON as listed below):
   - per-task scan stats (`attempts_sent`, `hit_index`, `stop_reason`, `check`,
     `primary_type`, `finding_count`, `elapsed_ms`; JSON at `scan_stats_path` and
     `get_scan_stats()` on engine/orchestrator/ScannerAPI);
@@ -75,17 +90,17 @@ finalizes the values — see TBD note below) and the presentation pass.
 ### Presentation and machine-discoverability pass (no product code changes)
 
 - **README**: new "Agent MCP, core and the ecosystem" section (links to `pentool-mcp`,
-  `pentool-core`, `pentool-ml`, Docker image, one-command install, ecosystem diagram); honest
+  `pentool-core`, Docker image, one-command install, ecosystem diagram); honest
   Lightpanda wording for Spider; OAST Collaborator (PRO) feature bullet.
 - **Docs site** (`pentool.pro`): new `#mcp` section (47 tools, 4 skills, 4 harnesses, install
-  commands), "Eleven tabs, eleven jobs" + Collab card, honest local-AI wording (weights
-  distributed separately), optional MCP Docker note next to the no-Docker TUI line;
+  commands), "Eleven tabs, eleven jobs" + Collab card, deterministic Recon wording,
+  optional MCP Docker note next to the no-Docker TUI line;
   `robots.txt`, `sitemap.xml` (en/ru/zh/hi with hreflang), 1200×630 OG image, `og:image`
   dimensions, `twitter:image` and JSON-LD `SoftwareApplication`.
 - **Installation / CI docs** (en/ru): all 4 harnesses (`claude-code`, `cursor`, `codex`, `dsh`),
   4 skills, GHCR tag `1.0.3` (`:1`, `:latest`), native/WSL2/Docker delivery modes.
 - **Package metadata** (`pyproject.toml`): description names the MCP server for agents,
-  keywords include `mcp`, `ai`, `ai-agents`, `model-context-protocol`, `terminal`, `tui`,
+  keywords include `mcp`, `ai-agents`, `model-context-protocol`, `terminal`, `tui`,
   Homepage/Documentation point at `pentool.pro`, `Development Status :: 4 - Beta`.
 - **LICENSE**: canonical full GNU AGPL-3.0 text (GitHub license detection now reports AGPL-3.0).
 - **Version matrix**: expects `pentool-mcp` 1.0.3 (independent 1.0.x line).

@@ -100,8 +100,7 @@ docker run -i --rm \
 ```
 
 Для нативной или WSL2 установки: `pentool-mcp install --harness claude-code|cursor|codex|dsh --mode native|wsl|docker`.
-JS-рендеринг Lightpanda — только Linux/WSL; `pentool-ml` — опциональный локальный AI-sidecar,
-веса моделей приватные.
+JS-рендеринг Lightpanda — только Linux/WSL.
 
 ## Чтение отчёта
 

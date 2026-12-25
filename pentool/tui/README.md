@@ -96,8 +96,7 @@ Textual резолвит такие методы **по MRO**, поэтому о
 | `EventBus` (App) | `PentoolApp.on_mount` | `_on_exit_app` |
 | `Config.add_observer` | `PentoolApp.on_mount` | `_on_exit_app` |
 
-Хендлер хранится в атрибуте, иначе отписка невозможна. Образец —
-`mixins/ai_sync.py::AiModeSyncMixin`.
+Хендлер хранится в атрибуте, иначе отписка невозможна.
 
 ## 6. Слои
 

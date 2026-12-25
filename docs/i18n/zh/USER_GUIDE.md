@@ -268,7 +268,6 @@ Scanner 自动发现漏洞。
 - **WAF Detection** — 自动检测 WAF
 - **Smart Payloads** — 适应 WAF 绕过的 payloads
 - **Advanced Checks:** HTTP Smuggling、Deserialization、IDOR
-- **AI Analysis** — 本地模型在您自己的机器上运行（默认关闭，仅作提示，不是结论）
 
 ---
 
@@ -358,8 +357,7 @@ Spider 自动爬取 Web 应用程序并构建地图。
 ### 启动爬取（在 Target 模块中）
 
 1. 在 Site Map 树中选定主机（单个）或设定 scope（全部）
-2. （可选）勾选工具栏中的 **`🤖 Use AI`** — 爬取后 AI 补充不易发现的端点并加入 Site Map
-3. 点击 **`🕷 Crawl Scope`**（scope 内所有主机）或 **`🕷 Crawl Host`**（选定的主机）
+2. 点击 **`🕷 Crawl Scope`**（scope 内所有主机）或 **`🕷 Crawl Host`**（选定的主机）
 
 ### 结果
 

@@ -183,7 +183,7 @@ def _warn_pro_mismatch(warning: str) -> None:
 
 
 def _start_tui(open_last: bool = False) -> None:
-    """Start the Pentool TUI with ancillary setup (AI dialog, ping, kill orphans).
+    """Start the Pentool TUI with ancillary setup (ping, kill orphans).
 
     Args:
         open_last: auto-open the most recent project at startup.
@@ -196,38 +196,6 @@ def _start_tui(open_last: bool = False) -> None:
         threading.Thread(target=send_first_run_ping, daemon=True).start()
     except Exception:
         logger.debug("first-run ping failed", exc_info=True)
-
-    # AI first-run dialog: prompt to install LLM if not set up yet
-    try:
-        from pentool.services.ai.factory import ai_setup_required, get_ai_system_requirements, get_model_size_mb
-
-        if ai_setup_required():
-            ts = get_ai_system_requirements()
-            print()
-            print("╔════════════════════════════════════════╗")
-            print("║ 🔮 AI assistant                       ║")
-            print(f"║  Model: LFM2.5-350M-heretic  ~{get_model_size_mb()} MB       ║")
-            print(f"║  RAM:   {ts['ram']}  |  CPU-only               ║")
-            print("║                                        ║")
-            print("║ Install AI assistant?                  ║")
-            print("║  [Y] Yes  [N] No  [S] Skip            ║")
-            print("╚════════════════════════════════════════╝")
-            choice = input("> ").strip().lower()
-            if choice == "y":
-                print("\nInstalling AI assistant...")
-                import asyncio
-
-                from pentool.core.config import get_config
-                from pentool.services.ai.factory import install_ai_components
-
-                asyncio.run(install_ai_components(get_config()))
-                print("\n✅ AI assistant installed. Local ML backend starts from Dashboard.")
-            elif choice == "n":
-                print("\nOK. Install later: pentool ai setup\n")
-            else:
-                print("\nSkipped. Install later: pentool ai setup\n")
-    except Exception:
-        logger.debug("AI setup dialog failed", exc_info=True)
 
     _startup_mark("orphan cleanup start")
     _kill_orphaned_pentool()

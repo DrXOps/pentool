@@ -74,27 +74,6 @@ uv run pentool --version
 
 ---
 
-## Optional: AI/ML Assistant
-
-Pentool can use a local LLM to help with scanning (picking checks, bypassing WAF,
-finding non-obvious endpoints). The local ML sidecar ships as the separate
-`pentool-ml` package:
-
-```bash
-pip install pentool-ml
-pentool ai setup    # downloads the GGUF model and checks the ML backend
-pentool ai start    # starts the local ML backend (HTTP on 127.0.0.1)
-pentool ai status   # shows ML backend state, port, model path and health
-```
-
-Legacy stdio server packages are deprecated and are not installed or required at runtime.
-Model weights are distributed separately from the public code and are optional: without
-model files AI tools degrade gracefully and scans continue without AI.
-
-When AI is enabled (Settings → AI), the Dashboard shows an AI status LED
-(`RUNNING` / `READY` / `OFF`), and the Target module's `🤖 Use AI` crawl checkbox
-adds AI-suggested endpoints after an ordinary crawl.
-
 ---
 
 ## Platform-Specific Instructions
@@ -352,8 +331,7 @@ pentool-mcp install --harness claude-code --dir .   # or: cursor | codex | dsh |
   License files are mounted read-only; keys are never written into manifests.
 - **Browser**: Lightpanda JS rendering is Linux/WSL only; on Windows/macOS
   `pentool-mcp browser status` reports `unavailable (platform)` and plain HTTP
-  fallback is used. `pentool-ml` is the local AI sidecar; model weights are private
-  and optional (AI degrades gracefully without them).
+  fallback is used.
 
 ---
 
