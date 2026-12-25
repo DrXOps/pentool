@@ -191,19 +191,28 @@ async def test_time_blind_requires_repeat_and_fresh_baseline(monkeypatch) -> Non
             waf_variants=lambda p: [],
         )
 
-    # Load-induced spike: payload looks slow but a fresh baseline is just as
-    # slow, so the confirmation threshold rises and the probe is NOT reported.
-    # calls: baseline x3, payload (5s), fresh baseline (6s), repeat payload (5s)
-    load = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.0, 20.0, 26.0, 30.0, 35.0]
+    # High-latency baseline (loaded target): sweep is skipped before any payload.
+    slow = [0.0, 3.0, 0.0, 3.1, 0.0, 3.05]
+    assert await run(monkeypatch, slow) is None
+
+    # Load-induced spike: payload looks slow but the fresh baseline samples are
+    # just as slow, so the sweep aborts and the probe is NOT reported.
+    # calls: baseline x3, payload (5s), fresh baseline x2 (6s, 6s) -> abort
+    load = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.0, 20.0, 26.0, 30.0, 36.0]
     assert await run(monkeypatch, load) is None
 
-    # Genuine delay: payload is slow twice while the fresh baseline is fast.
-    real = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.1, 20.0, 20.01, 30.0, 35.2]
+    # Genuine delay: payload is slow twice while fresh baseline samples are
+    # fast and the two delays are consistent.
+    real = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.1, 20.0, 20.01, 22.0, 22.02, 30.0, 35.2]
     hit = await run(monkeypatch, real)
     assert hit is not None
     _mutated, payload, base_now, threshold, elapsed, _label, _resp = hit
     assert payload == "' AND SLEEP(5)--"
     assert elapsed >= 4.5 and base_now < 1.0 and threshold >= 4.5
+
+    # Inconsistent repeat (13s then 2s): a single spike is not confirmed.
+    flaky = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 23.0, 30.0, 30.01, 32.0, 32.02, 40.0, 42.0]
+    assert await run(monkeypatch, flaky) is None
 
 
 # ── XSS: error pages, title-only reflection, JSON, payload cap ─────────────────
@@ -387,9 +396,9 @@ async def test_engine_budget_stops_scan_and_does_not_mark_tasks_completed() -> N
 @pytest.mark.asyncio
 async def test_engine_defaults_and_honest_estimate() -> None:
     engine = ScanEngine(db_path=":memory:")
-    assert engine._max_requests == 100000
-    assert engine._max_requests_per_target == 50000
-    assert engine._max_requests_per_check == 20000
+    assert engine._max_requests == 200000
+    assert engine._max_requests_per_target == 100000
+    assert engine._max_requests_per_check == 30000
 
     estimates: list[int] = []
     client = _FastClient()

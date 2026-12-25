@@ -244,9 +244,9 @@ def test_engine_dedup_key_normalizes_mutated_path_segment() -> None:
 def test_budget_defaults_and_facade_passthrough() -> None:
     engine = ScanEngine(db_path=":memory:")
     assert (engine._max_requests, engine._max_requests_per_target, engine._max_requests_per_check) == (
+        200000,
         100000,
-        50000,
-        20000,
+        30000,
     )
 
     from pentool.api.scanner_api import ScannerAPI
