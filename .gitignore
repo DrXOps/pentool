@@ -31,6 +31,9 @@ docs/modules/
 project.json
 testpayloads.txt
 
+# Local dev link to sibling pentool-core (scripts/dev-setup-wsl.sh)
+/pentool-core/
+
 # PRO files — live in pro/ submodule (docxqwerty/pentool-pro)
 # These are NOT in the public pentool repo; they are delivered via
 # 'pentool license activate' -> downloaded to ~/.pentool/pro/ from

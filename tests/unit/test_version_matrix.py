@@ -88,7 +88,7 @@ def test_pentool_core_sibling_and_pin_coherence() -> None:
     core_data = _load(core_pyproject)
     assert core_data["project"]["name"] == "pentool-core"
     core_version = core_data["project"]["version"]
-    assert core_version == "0.7.1"
+    assert core_version == "0.7.2"
     parsed = _parse_version(core_version)
     assert parsed is not None
     assert parsed[0][:2] == (0, 7), f"pentool-core must stay on the 0.7 train, got {core_version}"
@@ -96,7 +96,7 @@ def test_pentool_core_sibling_and_pin_coherence() -> None:
     pentool_data = _load(ROOT / "pyproject.toml")
     assert pentool_data["project"]["name"] == "pentool"
     pentool_version = pentool_data["project"]["version"]
-    assert pentool_version == "0.7.1"
+    assert pentool_version == "0.7.2"
     assert pentool_version == core_version, "pentool and pentool-core share the 0.7.x train"
     pin = _core_pin(ROOT / "pyproject.toml")
     assert pin == ">=0.7,<0.8"

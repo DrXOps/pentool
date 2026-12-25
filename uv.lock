@@ -1410,7 +1410,7 @@ wheels = [
 
 [[package]]
 name = "pentool"
-version = "0.7.1"
+version = "0.7.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -1508,7 +1508,7 @@ dev = [
 
 [[package]]
 name = "pentool-core"
-version = "0.7.1"
+version = "0.7.2"
 source = { editable = "pentool-core" }
 dependencies = [
     { name = "aiohttp" },
