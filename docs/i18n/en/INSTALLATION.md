@@ -119,8 +119,8 @@ The Agent MCP server and skills live in the separate `pentool-mcp` package
 - **Native Linux/macOS** (and core-only native Windows) run `pentool-mcp serve --project <abs path> --read-only`.
 - **Windows via WSL2** harnesses use `--mode wsl` (`wsl.exe -e bash -lc` with `/mnt/c/...` paths).
 - **Docker** uses `docker run -i --rm` without `-t`, mounting the project as `/data` and the license
-  file read-only (never keys in manifests); image tags `1.0.3`, `1`, `latest`
-  (`ghcr.io/drxops/pentool-mcp:1.0.3`).
+  file read-only (never keys in manifests); image tags `1.0.4`, `1`, `latest`
+  (`ghcr.io/drxops/pentool-mcp:1.0.4`).
 
 ---
 

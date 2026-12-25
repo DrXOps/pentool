@@ -88,14 +88,14 @@ pipeline {
 
 Сервер Agent MCP поставляется пакетом `pentool-mcp` (47 инструментов, 4 навыка: `pentool-recon`,
 `pentool-scan`, `pentool-proxy`, `pentool-report`; 4 харнесса: `claude-code`, `cursor`, `codex`,
-`dsh`) и работает как Docker stdio-транспорт (теги `1.0.3`, `1`, `latest`). Используйте `-i` и
+`dsh`) и работает как Docker stdio-транспорт (теги `1.0.4`, `1`, `latest`). Используйте `-i` и
 никогда `-t`:
 
 ```bash
 docker run -i --rm \
   -v "$PWD/projects:/data" \
   -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
-  ghcr.io/drxops/pentool-mcp:1.0.3 \
+  ghcr.io/drxops/pentool-mcp:1.0.4 \
   serve --project /data/pentool.db --read-only --export-dir /data/exports
 ```
 

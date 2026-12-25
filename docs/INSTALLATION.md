@@ -317,14 +317,14 @@ pentool-mcp install --harness claude-code --dir .   # or: cursor | codex | dsh |
 - **Windows via WSL2**: `pentool-mcp install --harness claude-code --dir <project> --mode wsl`
   (or `scripts/install.ps1 -Mode wsl -ProjectDir C:\\path`) writes a `wsl.exe -e bash -lc`
   command with `/mnt/c/...` paths.
-- **Docker** (stdio transport): run with `-i` and **without** `-t` (tags: `1.0.3`, `1`,
+- **Docker** (stdio transport): run with `-i` and **without** `-t` (tags: `1.0.4`, `1`,
   `latest`):
 
   ```bash
   docker run -i --rm \
     -v "$PWD/projects:/data" \
     -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
-    ghcr.io/drxops/pentool-mcp:1.0.3 \
+    ghcr.io/drxops/pentool-mcp:1.0.4 \
     serve --project /data/pentool.db --read-only --export-dir /data/exports
   ```
 

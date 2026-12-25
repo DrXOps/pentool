@@ -105,13 +105,13 @@ pipeline {
 
 The Agent MCP server ships as `pentool-mcp` (47 tools, 4 skills: `pentool-recon`, `pentool-scan`,
 `pentool-proxy`, `pentool-report`; 4 harnesses: `claude-code`, `cursor`, `codex`, `dsh`) and
-works as a Docker stdio transport (tags `1.0.3`, `1`, `latest`). Use `-i` and never `-t`:
+works as a Docker stdio transport (tags `1.0.4`, `1`, `latest`). Use `-i` and never `-t`:
 
 ```bash
 docker run -i --rm \
   -v "$PWD/projects:/data" \
   -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
-  ghcr.io/drxops/pentool-mcp:1.0.3 \
+  ghcr.io/drxops/pentool-mcp:1.0.4 \
   serve --project /data/pentool.db --read-only --export-dir /data/exports
 ```
 
