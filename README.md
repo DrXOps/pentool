@@ -111,6 +111,11 @@ pentool (TUI + CLI) ──┬─> pentool-core (shared core) <─ pentool-pro (p
 pentool-mcp (MCP) ────┘
 ```
 
+**Where to find it:** [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.DrXOps/pentool-mcp)
+(`io.github.DrXOps/pentool-mcp` 1.0.4) · [Glama](https://glama.ai/mcp/servers/DrXOps/pentool-mcp)
+· [Skillful](https://skillful.sh/mcp/pentool-mcp) · [PyPI](https://pypi.org/project/pentool/)
+· [pentool-mcp on PyPI](https://pypi.org/project/pentool-mcp/)
+
 ---
 
 ## Quick start
