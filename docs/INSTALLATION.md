@@ -155,6 +155,40 @@ uv run pytest tests/unit/
 uv run pytest tests/ --cov=pentool --cov-report=html
 ```
 
+### WSL / Linux local checkout (split layout)
+
+Since the MCP split, the `pentool/` checkout contains the app (TUI/CLI) and the sibling
+`pentool-core/` checkout provides the shared backend. `uv sync` needs the core checkout at
+`./pentool-core` (the CI workspace layout). A stale pre-split `.venv` (editable `pentool 0.6.x`
+without `pentool-core`) fails with `ModuleNotFoundError: No module named 'pentool'`.
+
+```bash
+cd /mnt/c/Users/DocX/Projects/pentool
+# Recreate .venv + link core + install PRO overlay + verify (recommended)
+bash scripts/dev-setup-wsl.sh
+
+# Manual equivalent:
+ln -sfn ../pentool-core pentool-core   # uv path source (gitignored)
+rm -rf .venv
+uv sync --frozen --no-editable         # installs pentool + pentool-core into .venv
+mkdir -p ~/.pentool/pro
+cp -R pro/pentool ~/.pentool/pro/pentool
+cp -R pro/codeenigma_runtime ~/.pentool/pro/codeenigma_runtime
+source .venv/bin/activate
+pentool --version && pentool --help
+```
+
+If `uv` is not installed in WSL, install it (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
+or use the pip fallback in the script (`pip install ../pentool-core` then `pip install .`).
+Run tests from the checkout with the sibling core on `PYTHONPATH`:
+
+```bash
+PYTHONPATH="$PWD:$PWD/pentool-core:$PWD/pro" uv run pytest tests/unit/ -q
+```
+
+`pentool-mcp` stays an independent package (`uv tool install pentool-mcp`), not required for
+the TUI.
+
 ---
 
 ## Dependencies
