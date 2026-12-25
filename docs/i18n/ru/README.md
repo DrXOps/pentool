@@ -3,7 +3,7 @@
 > **Быстро, легко, без тормозов.** Детерминированный сканер-интеллект в терминале —
 > правильные проверки, адаптивные payload'ы, скрытые эндпоинты. Без тяжёлых IDE и лагов.
 
-[![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
+[![PyPI version](https://img.shields.io/pypi/v/pentool?cacheSeconds=300&v=0.7.2)](https://pypi.org/project/pentool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/pentool)](https://pypi.org/project/pentool/)
 [![CI](https://github.com/DrXOps/pentool/actions/workflows/tests.yml/badge.svg)](https://github.com/DrXOps/pentool/actions)
 [![License](https://img.shields.io/github/license/DrXOps/pentool)](../../../LICENSE)

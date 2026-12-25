@@ -3,7 +3,7 @@
 > **Fast, easy, lightweight.** Deterministic scanner intelligence in the terminal —
 > the right checks, adaptive payloads, hidden endpoints. No heavy IDE, no lag.
 
-[![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
+[![PyPI version](https://img.shields.io/pypi/v/pentool?cacheSeconds=300&v=0.7.2)](https://pypi.org/project/pentool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/pentool)](https://pypi.org/project/pentool/)
 [![CI](https://github.com/DrXOps/pentool/actions/workflows/tests.yml/badge.svg)](https://github.com/DrXOps/pentool/actions)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)

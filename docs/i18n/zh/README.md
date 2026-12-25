@@ -3,7 +3,7 @@
 > **快速、简单、不卡顿。** 终端内的确定性扫描智能 — 挑选合适的检测、
 > 绕过 WAF、发现隐藏端点。无需重型 IDE，不卡不拖。
 
-[![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
+[![PyPI version](https://img.shields.io/pypi/v/pentool?cacheSeconds=300&v=0.7.2)](https://pypi.org/project/pentool/)
 [![Python versions](https://img.shields.io/pypi/pyversions/pentool)](https://pypi.org/project/pentool/)
 [![CI](https://github.com/DrXOps/pentool/actions/workflows/tests.yml/badge.svg)](https://github.com/DrXOps/pentool/actions)
 [![License](https://img.shields.io/github/license/DrXOps/pentool)](../../../LICENSE)
