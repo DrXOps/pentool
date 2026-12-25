@@ -243,11 +243,11 @@ async def test_broken_auth_skips_login_endpoints_and_cookie_only_legacy() -> Non
     assert await check.scan(login_req, None, UsefulClient()) == []
 
     # DVWA/bWAPP-like cookie-auth pages: identical 200 page is not a finding.
-    page = "<html><body><h1>Admin</h1><input type='hidden' name='csrf' value='A1B2C3D4E5F6'></body></html>"
+    page = "<html><body><h1>Admin</h1><input type='hidden' name='csrf' value='{csrf}'></body></html>"
 
     class SamePageClient:
         async def get(self, url, headers=None, **kwargs):
-            token = "AAAABBBBCCCCDDDD" if any(k.lower() == "cookie" for k in (headers or {})) else "ZZZZYYYYXXXXWWWW"
+            token = "csrf-value-bbb" if any(k.lower() == "cookie" for k in (headers or {})) else "csrf-value-zzz"
             return ParsedResponse(200, "OK", {"content-type": "text/html"}, page.replace("{csrf}", token))
 
     for url in ("http://dvwa/vulnerabilities/api/", "http://bwapp/admin/"):
@@ -283,7 +283,7 @@ async def test_sqli_detects_path_injection_when_seed_already_errors() -> None:
 
 @pytest.mark.asyncio
 async def test_sqli_login_bypass_on_json_login() -> None:
-    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.c2lnbmF0dXJl"
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0.c2lnbmF0dXJl"  # pragma: allowlist secret
     ok_body = '{"authentication":{"token":"' + token + '","bid":1}}'
     fail_body = '{"error":"Invalid email or password"}'
 
