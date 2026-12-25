@@ -6,6 +6,8 @@ dist/
 build/
 .eggs/
 .env
+.env.*
+!.env.example
 .venv
 *.sqlite
 *.db
@@ -20,10 +22,7 @@ prompts/
 coverage.json
 .coverage
 .pytest_cache/
-"fix comment"
-handFIX/
 specs/
-docs/ARCHITECTURE_AUDIT.md
 docs/SCANNER_MODERNIZATION_PLAN.md
 docs/SELF_PROMPT.md
 docs/SCANNER_PROMO.md
@@ -32,15 +31,9 @@ docs/modules/
 project.json
 testpayloads.txt
 
-# Временные файлы документации (не в git)
-CHANGELOG.md
-DEPLOY_INSTRUCTIONS.md
-SECURITY_CHECKLIST.md
-website_donate_block.html
-
 # PRO files — live in pro/ submodule (docxqwerty/pentool-pro)
 # These are NOT in the public pentool repo; they are delivered via
-# 'pentool license activate' → downloaded to ~/.pentool/pro/ from
+# 'pentool license activate' -> downloaded to ~/.pentool/pro/ from
 # the private GitHub Release built by pentool-pro CI.
 pentool/modules/scanner/
 pentool/modules/intruder_turbo.py
@@ -50,29 +43,11 @@ pentool/plugins/builtin/scanner_pro.py
 pentool/api/scanner_api.py
 pentool/tui/screens/scanner/
 
-# pentool-mcp-server — separate Git repository (DrXOps/pentool-mcp-server),
-# installed via the PyPI extra `pentool[ai]`. Kept out of this repo to avoid
-# embedding a nested git repo.
-ai_server/
-
 # Original screenshots with Cyrillic names
 screens/Снимок*
 
-# Local scratch/debug files
-t.py
-
 # Cloudflare Wrangler local runtime state (`.wrangler/` — miniflare KV/cache)
 .wrangler/
-
-# Stray curl-output / scan-report scratch files dropped into the repo root
-# during manual testing (single-letter names, JSON/HTML). Never commit these.
-/1
-/21
-/cb
-/fg
-/gf
-/gh
-/ry
 
 # Load-testing payload files (multi-hundred-MB) — generated on demand by
 # tests/perf/gen_payload_file.py, never committed
@@ -84,28 +59,22 @@ tests/perf/load_*.md
 
 # >>> DEV-ONLY: минисервер координат для промо-скринкастов (см. memory) <<<
 # Код только локальный (требуется для xdotool-кликов при видеозаписи).
-# В релиз не включается; в app.py вызывается необязательным try/except import.
+# В релиз не включается; в app.py вызывается необязательный try/except import.
 tools/dev/
 
 # Аудиты и промо — не нужны в репозитории (локальные артефакты)
 docs/audit/
 docs/promo/
-pentool/t.py
 
 # Скринкаст-дебаг и случайные файлы
 dbgcoords2.py
 frame_raw.png
 tools/pentool_promocoords.py
 
-# Документация архитектуры — пока не готова, переехала в memory/
-docs/ARCHITECTURE.md
-promo_assets/
-promo_assets/
-
 # Изолированные рабочие копии для параллельных агентов (scripts/ai/worktree)
 .worktrees/
 
-# Журналы AI-автоматизации: события вызовов и логи агента (ai/run report)
+# Журналы автоматизации: события вызовов и логи агента (ai/run report)
 ai/logs/
 
 # Скачанные пакеты (не исходники проекта)
@@ -127,15 +96,11 @@ tui-lab/
 # ── Внутренние инструменты разработки (2026-11-21) ──────────────────────────
 # Остаются у разработчика локально, но не в репозитории: установке и работе
 # приложения они не нужны, а в публичном списке файлов выглядят как мусор.
-# NB: якорь `/ai/` — только корневая папка локальных AI-инструментов.
-# Без якоря правило матчило ЛЮБУЮ папку `ai`, в т.ч. `pentool/services/ai/`:
-# новый файл gateway.py молча не попал в git и уронил сбор unit-тестов в CI
-# (test_ai_gateway.py: ImportError cannot import name 'gateway').
+# NB: якорь `/ai/` — только корневая папка локальных инструментов.
 /ai/
 ailog.sh
 README-starter-kit.md
 docs/plan_tabs_repeater_intruder.md
-docs/promo/
 
 # Animated software presentation (local only, never published to the site)
 presentation/
@@ -151,6 +116,10 @@ awesome-catalogs.md
 # Cloudflare API token for deploys/route setup — NEVER commit
 .cfkey
 *.cfkey
+
+# TLS / private keys — NEVER commit
+*.pem
+*.key
 
 # Session-local scratch files (helpers, commit messages) — never part of the repo.
 /.session-*

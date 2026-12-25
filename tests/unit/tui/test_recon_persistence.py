@@ -13,19 +13,19 @@ from pathlib import Path
 
 import pytest
 
-PRO = Path(__file__).resolve().parents[3] / "pro" / "pentool" / "modules" / "ai_discovery" / "store.py"
+PRO = Path(__file__).resolve().parents[3] / "pro" / "pentool" / "modules" / "recon" / "store.py"
 
 pytestmark = pytest.mark.skipif(not PRO.is_file(), reason="PRO tree not checked out")
 
 if PRO.is_file():
-    from pentool.modules.ai_discovery.runner import (
+    from pentool.modules.recon.runner import (
         DiscoveryReport,
         EndpointResult,
         ParamFuzzResult,
         RealIPResult,
         SubdomainResult,
     )
-    from pentool.modules.ai_discovery.store import ReconReportStore
+    from pentool.modules.recon.store import ReconReportStore
     from pentool.tui.screens.recon.screen import ReconScreen
 
 

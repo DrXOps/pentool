@@ -74,8 +74,6 @@
   "pentool/utils/dns_resolver.py": 4,
   "pentool/utils/lightpanda.py": 3,
   "pro/pentool/api/scan_orchestrator.py": 1,
-  "pro/pentool/modules/ai_discovery/runner.py": 8,
-  "pro/pentool/modules/scanner/ai_analyzer.py": 1,
   "pro/pentool/modules/scanner/ai_worker.py": 12,
   "pro/pentool/modules/scanner/base.py": 2,
   "pro/pentool/modules/scanner/baseline.py": 1,
@@ -101,5 +99,7 @@
   "pro/pentool/plugins/builtin/scanner_pro.py": 8,
   "pro/pentool/tui/dialogs/checks_dialog.py": 1,
   "pro/pentool/tui/screens/recon/screen.py": 4,
-  "pro/pentool/tui/screens/scanner/screen.py": 20
+  "pro/pentool/tui/screens/scanner/screen.py": 20,
+  "pro/pentool/modules/recon/runner.py": 6,
+  "pro/pentool/modules/scanner/heuristic_analyzer.py": 1
 }
