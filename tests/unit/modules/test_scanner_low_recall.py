@@ -427,7 +427,9 @@ def test_request_budget_caps() -> None:
 @pytest.mark.asyncio
 async def test_engine_budget_stops_scan_and_does_not_mark_tasks_completed() -> None:
     client = _FastClient()
-    engine = ScanEngine(db_path=":memory:", http_client=client, max_requests=20)
+    # Explicit early_stop_cap=0 so the request budget (not the AttemptGate) is
+    # the cap under test and budget-truncated tasks stay resumable.
+    engine = ScanEngine(db_path=":memory:", http_client=client, max_requests=20, early_stop_cap=0)
     engine.register_check(SQLiCheck())
     req = _req("http://example.com/page?id=1")
     findings = await engine.run_active_on_requests(seed_requests=[req])

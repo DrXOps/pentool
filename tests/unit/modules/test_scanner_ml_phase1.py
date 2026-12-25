@@ -152,7 +152,7 @@ async def test_engine_payload_order_analyze_branch() -> None:
     assert check.seen == ["' OR 1=1#", "'", "admin'--"]
 
     off_check = _AnalyzeStub(shuffled)
-    engine2 = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine2 = ScanEngine(db_path=":memory:", http_client=_FakeClient(), payload_order=False)
     engine2.register_check(off_check)
     await engine2.run_active_on_requests([_req()], check_names=["sqli"])
     assert off_check.seen == shuffled
@@ -193,7 +193,15 @@ async def test_engine_payload_order_base_active_check_and_flag() -> None:
 async def test_scan_stats_analyze_branch_and_file(tmp_path) -> None:
     stats_path = tmp_path / "stats.json"
     check = _AnalyzeStub(["a", "b", "' OR 1=1#", "c"], hit_on="' OR 1=1#")
-    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), scan_stats_path=str(stats_path))
+    engine = ScanEngine(
+        db_path=":memory:",
+        http_client=_FakeClient(),
+        scan_stats_path=str(stats_path),
+        early_stop_cap=0,
+        payload_order="off",
+        ml_triage_mode="off",
+        dedup_tasks=False,
+    )
     engine.register_check(check)
     findings = await engine.run_active_on_requests([_req()], check_names=["sqli"])
     assert len(findings) == 1
@@ -209,6 +217,7 @@ async def test_scan_stats_analyze_branch_and_file(tmp_path) -> None:
     }
     assert data["summary"]["duplicate_groups"] == 0
     assert data["summary"]["dedup_saved"] == 0
+    assert data["summary"]["dedup_potential_saved"] == 0
     assert data["summary"]["dedup_applied"] is False
     assert data["summary"]["tasks_total"] == 1
     assert data["summary"]["tasks_with_findings"] == 1
@@ -293,7 +302,7 @@ async def test_early_stop_pipeline_cap_and_off_default() -> None:
     assert client.get_calls <= 4, "only cap attempts + 1 fingerprint hit the real client"
 
     uncapped = _PipeStub(calls=10)
-    engine2 = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine2 = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=0)
     engine2.register_check(uncapped)
     await engine2.run_active_on_requests([_req("http://target/")], check_names=["stub_pipe"])
     task2 = engine2.get_scan_stats()["tasks"][0]
@@ -481,7 +490,7 @@ async def test_engine_triage_enforce_and_advisory() -> None:
         "X-Forwarded-Host: evil.pentool.test reflected in response body",
     )
     check_o = _PipeStub(calls=1, findings=[noise3, tp])
-    engine_o = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine_o = ScanEngine(db_path=":memory:", http_client=_FakeClient(), ml_triage_mode="off")
     engine_o.register_check(check_o)
     findings_o = await engine_o.run_active_on_requests([_req("http://target/")], check_names=["stub_pipe"])
     assert len(findings_o) == 2
@@ -613,14 +622,36 @@ async def test_early_stop_login_bypass_floor_still_caps_at_70() -> None:
 
 
 @pytest.mark.asyncio
-async def test_early_stop_default_off_unchanged_for_login_tasks() -> None:
+async def test_early_stop_explicit_off_unchanged_for_login_tasks() -> None:
     stub = _LoginPipeStub(calls=20, hit_at=None)
-    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), early_stop_cap=0)
     engine.register_check(stub)
     await engine.run_active_on_requests([_req("http://juice/rest/user/login?email=test")], check_names=["sqli"])
     task = engine.get_scan_stats()["tasks"][0]
     assert task["attempts_sent"] == 20
     assert task["stop_reason"] == "done"
+
+
+def test_engine_release_defaults() -> None:
+    engine = ScanEngine(db_path=":memory:")
+    assert engine._early_stop_cap == 12
+    assert engine._payload_order == "prior"
+    assert engine._ml_triage_mode == "enforce"
+    assert engine._dedup_tasks is True
+    assert engine._scan_stats_path == ""
+
+    from pentool.api.scanner_api import ScannerAPI
+
+    api = ScannerAPI(db_path=":memory:")
+    e = api._get_engine()
+    assert (e._early_stop_cap, e._payload_order, e._ml_triage_mode, e._dedup_tasks) == (
+        12,
+        "prior",
+        "enforce",
+        True,
+    )
+    api.configure_engine(early_stop_cap=0, payload_order=False, ml_triage_mode="off", dedup_tasks=False)
+    assert (e._early_stop_cap, e._payload_order, e._ml_triage_mode, e._dedup_tasks) == (0, "off", "off", False)
 
 
 @pytest.mark.asyncio

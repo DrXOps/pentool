@@ -5,10 +5,12 @@
   .map/.woff/...) while extensionless API path parameters (VAmPI
   /users/v1/<name>, Juice /api/...) keep their point.
 - Template dedup (engine task planning): one task per identical
-  (method, path, point_kind, point_name, check) shape keeping the
-  lexicographically first URL representative; `dedup_tasks` flag (default off =
-  dry-run counters only); scan_stats exposes duplicate_groups / dedup_saved /
-  dedup_applied and config echo includes dedup_tasks.
+  (scheme, host:port, method, path, point_kind, point_name, check) shape keeping the
+  lexicographically first URL representative; `dedup_tasks` flag (default ON in
+  release defaults; False = dry-run counters only); scan_stats exposes
+  duplicate_groups / dedup_saved (actual removals) / dedup_potential_saved
+  (dry-run estimate) / dedup_applied and config echo includes dedup_tasks.
+  Different hosts with the same path/parameter are never collapsed (sealed contract).
 """
 
 from __future__ import annotations
@@ -141,14 +143,15 @@ def _seed_requests() -> list[ParsedRequest]:
 @pytest.mark.asyncio
 async def test_dedup_off_is_dry_run_counters_only() -> None:
     stub = _UrlAwareStub(hit_url="http://dvwa/vulnerabilities/fi/?page=file1.php")
-    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient())
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), dedup_tasks=False)
     engine.register_check(stub)
     findings = await engine.run_active_on_requests(_seed_requests(), check_names=["stub_pipe"])
     stats = engine.get_scan_stats()
     assert stats["config"]["dedup_tasks"] is False
     assert stats["summary"]["tasks_total"] == 4
     assert stats["summary"]["duplicate_groups"] == 1
-    assert stats["summary"]["dedup_saved"] == 2
+    assert stats["summary"]["dedup_saved"] == 0
+    assert stats["summary"]["dedup_potential_saved"] == 2
     assert stats["summary"]["dedup_applied"] is False
     # All three fi variants ran (representative not collapsed), finding kept.
     fi_urls = sorted(u for u in stub.seen_urls if "/fi/" in u)
@@ -173,6 +176,7 @@ async def test_dedup_on_keeps_finding_producing_representative_deterministically
     assert stats["summary"]["tasks_total"] == 2
     assert stats["summary"]["duplicate_groups"] == 1
     assert stats["summary"]["dedup_saved"] == 2
+    assert stats["summary"]["dedup_potential_saved"] == 2
     assert stats["summary"]["dedup_applied"] is True
     assert sorted(stub.seen_urls) == [
         "http://dvwa/vulnerabilities/fi/?page=file1.php",
@@ -193,10 +197,32 @@ async def test_dedup_on_keeps_finding_producing_representative_deterministically
 
 
 @pytest.mark.asyncio
+async def test_dedup_never_collapses_different_hosts() -> None:
+    stub = _UrlAwareStub(hit_url=None)
+    engine = ScanEngine(db_path=":memory:", http_client=_FakeClient(), dedup_tasks=True)
+    engine.register_check(stub)
+    await engine.run_active_on_requests(
+        [_req("http://a.test/item?id=1"), _req("http://b.test/item?id=1")],
+        check_names=["stub_pipe"],
+    )
+    stats = engine.get_scan_stats()
+    assert stats["summary"]["tasks_total"] == 2
+    assert stats["summary"]["duplicate_groups"] == 0
+    assert stats["summary"]["dedup_saved"] == 0
+    assert stats["summary"]["dedup_potential_saved"] == 0
+    assert stats["summary"]["dedup_applied"] is False
+    assert sorted(stub.seen_urls) == ["http://a.test/item?id=1", "http://b.test/item?id=1"]
+
+
+@pytest.mark.asyncio
 async def test_dedup_tasks_api_passthrough() -> None:
     from pentool.api.scanner_api import ScannerAPI
 
     api = ScannerAPI(db_path=":memory:")
+    engine = api._get_engine()
+    assert engine._dedup_tasks is True, "release default: template dedup is ON"
+    api.configure_engine(dedup_tasks=False)
+    assert engine._dedup_tasks is False
     api.configure_engine(dedup_tasks=True)
     engine = api._get_engine()
     assert engine._dedup_tasks is True

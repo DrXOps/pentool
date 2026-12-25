@@ -50,18 +50,27 @@ finalizes the values — see TBD note below) and the presentation pass.
     fonts, archives, `.pdf`, `.map`, `.json`, plus page/script extensions); extensionless
     API path parameters (VAmPI `/users/v1/<name>`, Juice `/api/...`) keep their point
     (after7: 16 632 requests / 10.6 % saved, 0 findings lost);
-  - template dedup (`dedup_tasks`, default OFF = dry-run counters): one task per
-    identical `(method, path, point_kind, point_name, check)` shape keeps the
-    lexicographically first URL representative; `scan_stats` exposes `duplicate_groups`,
-    `dedup_saved` and `dedup_applied` (after7: 157 147 → 114 006 attempts, −27.5 %, all
-    findings kept);
-  - login-bypass exemption verified live on Juice JSON login with `early_stop_cap=12` +
-    `payload_order=prior`: `email` finding at attempt 5 (hit_index 5), `password` task
-    capped at 70 (`early_stop`), expected after8 TP 35/35 at ~23.4k requests.
-- **TBD after after8 bench**: final default values for `early_stop_cap` (candidate 12),
-  `payload_order` (candidate `prior`), `ml_triage_mode` (candidate `advisory`) and
-  `dedup_tasks` (candidate off/true after dry-run check) — placeholders, to be finalized
-  from the after8 measurement.
+  - template dedup (`dedup_tasks`, release default ON): one task per identical
+    `(scheme, host:port, method, path, point_kind, point_name, check)` shape keeps the
+    lexicographically first URL representative (different hosts are never collapsed);
+    `scan_stats` exposes `duplicate_groups`, `dedup_saved`
+    (actual tasks removed; 0 when dedup is off), `dedup_potential_saved` (dry-run
+    estimate) and `dedup_applied` (after7: 157 147 → 114 006 attempts, −27.5 %, all
+    findings kept; after8 with defaults: 12 347 requests, −92.1 %);
+  - login-bypass exemption verified live on Juice JSON login with `early_stop_cap=12`
+    + `payload_order=prior`: `email` SQLi found at attempt 5 (hit_index 5), `password`
+    task capped at 70 (`early_stop`), after8 TP 35/35 at 12 347 requests / 308.9 s
+    with K=8 (K=12: 26 939 requests / 501.6 s, TP 35/35);
+  - broken_auth probe resilience: failed probes (`Server disconnected` under load) are
+    retried once; a failed baseline probe aborts the task as inconclusive and failed
+    stripped/bypass/verb probes are skipped, removing the after8 HTTP-verb-override
+    false positive on DVWA `xss_s` (real 401→200 verb-override bypasses still report).
+- **Release defaults (after8 validated)**: `early_stop_cap=12` (K=8 validated on labs
+  with max sweep hit index 6; 12 kept as safety margin), `payload_order=prior`,
+  `ml_triage_mode=enforce`, `dedup_tasks=true`, `scan_stats_path=""`; every knob remains
+  configurable via `ScanConfig` / `configure_engine` (0 / `"off"` / `False` switch off).
+  after8 combined profile: TP 35/35 reachable, FN 0, FP 0, 12 347 requests (−92.1 %),
+  308.9 s (−77.0 %), 0 noise findings.
 
 ### Presentation and machine-discoverability pass (no product code changes)
 
