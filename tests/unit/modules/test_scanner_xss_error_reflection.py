@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 import pytest
 
+pytest.importorskip("pentool.modules.scanner", reason="PRO scanner overlay not checked out")
+
 from pentool.modules.scanner.checks.xss import XSSCheck, _is_error_reflection
 from pentool.utils.parser import ParsedRequest, ParsedResponse
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from textual.widgets import Input, ListView, Static, Switch
+from textual.widgets import Input, ListView, Static
 
 from pentool.api.intruder_api import AttackType, IntruderAPI
 from pentool.core.event_bus import reset_event_bus
@@ -18,7 +18,6 @@ from pentool.tui.app import PentoolApp
 from pentool.tui.dialogs.intruder_generate import GenerateDialog
 from pentool.tui.dialogs.intruder_smart_payloads import SmartPayloadsDialog
 from pentool.tui.screens.intruder.screen import IntruderScreen
-from pentool.tui.screens.settings.screen import SettingsScreen
 from pentool.tui.widgets.gauge import GaugeBar
 from pentool.tui.widgets.toolbar_button import ToolbarButton
 from pentool.utils.parser import ParsedRequest, ParsedResponse
@@ -295,34 +294,32 @@ class TestIntruderAttack:
             assert start_btn.label == "▶▶ Resume", f"paused attack shows {start_btn.label!r}"
             assert app._exception is None
 
-    async def test_smart_button_is_disabled_and_click_is_a_noop_when_ai_off(self, monkeypatch) -> None:
-        """S11: AI off → Smart is visible, disabled with the Settings hint; click opens nothing."""
+    async def test_smart_button_disabled_without_payloads_pro_click_is_noop(self, monkeypatch) -> None:
+        """S11: no payloads_pro licence -> Smart is visible, disabled with the PRO hint; click opens nothing."""
         from pentool.core.license import LicenseInfo
+        from pentool.tui.pro_gate import PRO_REQUIRED_TOOLTIP
 
         monkeypatch.setattr(
             "pentool.core.license.get_session_license",
-            lambda: LicenseInfo(valid=True, plan="pro", features=["payloads_pro"]),
+            lambda: LicenseInfo(valid=True, plan="free", features=[]),
         )
         reset_event_bus()
         app = PentoolApp()
         async with app.run_test(size=(170, 46), notifications=True) as pilot:
             await pilot.pause()
             screen, tab_id = await _open_intruder(pilot)
-            assert app._cfg.ai_enabled is False
             button = screen.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
-            assert button.display is True, "Smart button must stay visible when AI is off"
-            assert button.disabled is True, "Smart button must be disabled when AI is off"
-            assert "Settings" in button.tooltip and "AI" in button.tooltip, (
-                f"AI-off tooltip does not point to Settings → AI: {button.tooltip!r}"
-            )
+            assert button.display is True, "Smart button must stay visible without payloads_pro"
+            assert button.disabled is True, "Smart button must be disabled without payloads_pro"
+            assert button.tooltip == PRO_REQUIRED_TOOLTIP, f"disabled tooltip: {button.tooltip!r}"
 
             await pilot.click(button)
             await pilot.pause(0.2)
             assert _modal(app, SmartPayloadsDialog) is None, "clicking a disabled Smart opened a dialog"
             assert app._exception is None
 
-    async def test_enabling_ai_in_settings_activates_smart_and_opens_dialog(self, monkeypatch) -> None:
-        """S11: Settings → AI switch on → Smart becomes active and its click opens the dialog."""
+    async def test_smart_button_enabled_with_payloads_pro_opens_dialog(self, monkeypatch) -> None:
+        """S11: payloads_pro licence -> deterministic Smart button is active and opens the dialog."""
         from pentool.core.license import LicenseInfo
 
         monkeypatch.setattr(
@@ -331,48 +328,14 @@ class TestIntruderAttack:
         )
         reset_event_bus()
         app = PentoolApp()
-        app._cfg.save = lambda: None  # in-memory config only; the e2e Config has no file
         async with app.run_test(size=(170, 46), notifications=True) as pilot:
             await pilot.pause()
             screen, tab_id = await _open_intruder(pilot)
             button = screen.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
-            assert button.disabled is True
-
-            await pilot.press("ctrl+comma")
-            settings = None
-            for _ in range(150):
-                await pilot.pause()
-                hits = app.query(SettingsScreen)
-                if hits and hits.first().query("#settings-tabs"):
-                    settings = hits.first()
-                    break
-            assert settings is not None, "Settings screen did not open via ctrl+comma"
-            from textual.widgets import TabbedContent
-
-            tabs = settings.query_one("#settings-tabs", TabbedContent)
-            await pilot.click(tabs.get_tab("tab-ai"))
-            switch = settings.query_one("#set-ai-enabled", Switch)
-            await _settle(pilot, 100, until=lambda: switch.region.width > 0)
-            assert switch.region.width > 0, "AI settings tab did not open"
-            assert switch.value is False, "AI switch should start off in the isolated config"
-
-            await pilot.click(switch)
-            await _settle(pilot, 150, until=lambda: app._cfg.ai_enabled is True and switch.value is True)
-            assert app._cfg.ai_enabled is True, "clicking #set-ai-enabled did not enable AI"
-
-            await pilot.press("I")
-            await _settle(
-                pilot,
-                60,
-                until=lambda: (
-                    bool(app.query(IntruderScreen))
-                    and not app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton).disabled
-                ),
-            )
-            button = app.query_one(f"#btn-payload-smart-{tab_id}", ToolbarButton)
             assert button.display is True
-            assert button.disabled is False, f"Smart stayed disabled after enabling AI: {button.tooltip!r}"
-            assert "AI" in button.tooltip or "🧠" in button.tooltip, f"enabled tooltip: {button.tooltip!r}"
+            assert button.disabled is False, f"Smart stayed disabled with payloads_pro: {button.tooltip!r}"
+            assert button.label == "Smart payloads (PRO)"
+            assert button.tooltip == "Generate context-aware payloads (PRO)"
 
             await pilot.click(button)
             await _settle(pilot, 120, until=lambda: _modal(app, SmartPayloadsDialog) is not None)
