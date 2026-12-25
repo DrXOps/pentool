@@ -107,7 +107,7 @@ in_whitelist() {
     CMakeLists.txt | Makefile | justfile | Justfile | Taskfile* | \
     Dockerfile* | docker-compose*.yml | docker-compose*.yaml | compose*.yml | \
     uv.lock | \
-    .dockerignore | .gitignore | .gitattributes | .gitmodules | .gitkeep | \
+    .dockerignore | .gitignore | .gitattributes | .gitmodules | .gitkeep | .mailmap | \
     .editorconfig | .pre-commit-config.yaml | .env.example | .env.template | .env.sample | \
     .secrets.baseline) return 0 ;;
   esac

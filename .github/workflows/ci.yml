@@ -72,6 +72,18 @@ jobs:
       - name: Version carriers agree with pyproject.toml
         run: uv run python tools/check_versions.py
 
+      - name: Documentation rules
+        run: uv run python tools/check_docs.py
+
+      - name: File size ratchet
+        run: uv run python tools/check_file_size.py
+
+      - name: English comments ratchet
+        run: uv run python tools/check_english_comments.py
+
+      - name: Logging policy ratchet
+        run: uv run python tools/check_logging_policy.py
+
       - name: Test-lock — manifest and commit rules
         run: |
           set -euo pipefail
