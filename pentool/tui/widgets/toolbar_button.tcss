@@ -26,10 +26,6 @@ ToolbarButton.disabled {
 ToolbarButton.warn {
     color: $warning;
 }
-ToolbarButton.pro-locked {
-    color: $text-muted;
-    text-style: dim;
-}
 /* ContentPanel wrap toggle sets these classes (widgets/content_panel.py). */
 ToolbarButton.variant-success {
     color: $success;

@@ -1,8 +1,8 @@
-"""Unit tests: tui/screens/target/screen.py — crawl flows, tech detect, AI endpoints.
+"""Unit tests: tui/screens/target/screen.py — deterministic crawl flows and tech detect.
 
 TargetScreen is mounted in a tiny Textual host (no PentoolApp, no project DB).
-The SpiderAPI, TechDetector and AI boundaries are replaced by fakes/mocks, so
-no network, no subprocess and no real crawl is started.
+The SpiderAPI and tech-detector boundaries are replaced by fakes/mocks, so no
+network, no subprocess and no real crawl is started.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -328,7 +327,7 @@ class TestCrawlHostsWorker:
             assert any("crawl failed for" in str(c) for c in log.exception.call_args_list)
 
     @pytest.mark.asyncio
-    async def test_crawl_worker_ai_endpoints_and_error_tolerance(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_crawl_worker_error_tolerance_logs_failures(self, monkeypatch: pytest.MonkeyPatch) -> None:
         api = _FakeTargetApi(tree={"example.com": [_FakeNode("/")]})
         monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
         log = MagicMock()
@@ -351,21 +350,6 @@ class TestCrawlHostsWorker:
             notify = MagicMock()
             screen.notify_user = notify  # type: ignore[method-assign]
             screen.call_after_refresh = MagicMock()  # type: ignore[method-assign]
-            screen._use_ai = True
-            ai = AsyncMock(return_value=3)
-            screen._ai_suggest_endpoints = ai  # type: ignore[method-assign]
-
-            await _unwrap("_crawl_hosts_worker")(screen, ["example.com"])
-
-            ai.assert_awaited_once()
-            messages = [call.args[0] for call in notify.call_args_list]
-            assert "AI endpoints added: 3" in messages
-
-            # AI returned nothing -> no extra toast
-            notify.reset_mock()
-            screen._ai_suggest_endpoints = AsyncMock(return_value=0)  # type: ignore[method-assign]
-            await _unwrap("_crawl_hosts_worker")(screen, ["example.com"])
-            assert not any("AI endpoints added" in call.args[0] for call in notify.call_args_list)
 
             # indicator/save/callback failures are logged, crawl still finishes
             log.reset_mock()
@@ -381,7 +365,6 @@ class TestCrawlHostsWorker:
                     raise RuntimeError("no redraw")
 
             screen.call_after_refresh = flaky_after  # type: ignore[method-assign]
-            screen._use_ai = False
 
             await _unwrap("_crawl_hosts_worker")(screen, ["example.com"])
 
@@ -390,6 +373,7 @@ class TestCrawlHostsWorker:
             assert any("save failed" in str(c) for c in log.exception.call_args_list)
             assert any("lazy add failed" in str(c) for c in log.exception.call_args_list)
             assert any("tree refresh not scheduled" in str(c) for c in log.exception.call_args_list)
+            assert [call.args[0] for call in notify.call_args_list][-1].startswith("Crawl done:")
             api.save_error = None
             api.add_error = None
 
@@ -507,201 +491,3 @@ class TestAutoDetectTech:
             detect.return_value = {"language": "Ruby"}
             await screen._auto_detect_tech("example.com")
             assert _tech_labels() == ["Ruby"], "tech re-detection must replace the old leaf, not stack a second one"
-
-
-class _FakeResponse:
-    def __init__(self, status: int) -> None:
-        self.status = status
-
-    async def __aenter__(self) -> "_FakeResponse":
-        return self
-
-    async def __aexit__(self, *exc_info: object) -> bool:
-        return False
-
-
-class _FakeSession:
-    def __init__(
-        self,
-        *,
-        head_raises: set[str] | None = None,
-        get_raises: set[str] | None = None,
-        statuses: dict[str, tuple[int, int]] | None = None,
-    ) -> None:
-        self.head_raises = head_raises or set()
-        self.get_raises = get_raises or set()
-        self.statuses = statuses or {}
-        self.head_calls: list[str] = []
-        self.get_calls: list[str] = []
-
-    async def __aenter__(self) -> "_FakeSession":
-        return self
-
-    async def __aexit__(self, *exc_info: object) -> bool:
-        return False
-
-    def head(self, url: str, ssl: bool = False):
-        self.head_calls.append(url)
-        if url in self.head_raises:
-            raise RuntimeError("HEAD unsupported")
-        head_status, _get_status = self.statuses.get(url, (503, 500))
-        return _FakeResponse(head_status)
-
-    def get(self, url: str, ssl: bool = False):
-        self.get_calls.append(url)
-        if url in self.get_raises:
-            raise RuntimeError("GET failed")
-        _head_status, get_status = self.statuses.get(url, (503, 500))
-        return _FakeResponse(get_status)
-
-
-class TestAiSuggestEndpoints:
-    @pytest.mark.asyncio
-    async def test_returns_zero_when_ai_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        api = _FakeTargetApi(tree={"example.com": [_FakeNode("/")]})
-        from pentool.core import config as config_mod
-        from pentool.services import ai as ai_pkg
-
-        cfg = SimpleNamespace(ai_enabled=False)
-        monkeypatch.setattr(config_mod, "get_config", lambda: cfg)
-        monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
-
-        async with _mounted(api) as (_host, screen, _pilot):
-            assert await screen.wait_sitemap_ready(timeout=2.0) is True
-            monkeypatch.setattr(ai_pkg, "get_active_backend", lambda: None)
-            monkeypatch.setattr(ai_pkg, "get_ai", lambda cfg: None)
-            assert await screen._ai_suggest_endpoints(api, "https://example.com/") == 0
-
-            backend = MagicMock()
-            start = AsyncMock(return_value=False)
-            monkeypatch.setattr(ai_pkg, "get_ai", lambda cfg: backend)
-            monkeypatch.setattr(ai_pkg, "start_ai", start)
-            assert await screen._ai_suggest_endpoints(api, "https://example.com/") == 0
-            start.assert_awaited_once()
-
-            monkeypatch.setattr(ai_pkg, "start_ai", AsyncMock(return_value=True))
-            monkeypatch.setattr(ai_pkg, "get_active_backend", lambda: None)
-            assert await screen._ai_suggest_endpoints(api, "https://example.com/") == 0
-
-            # outer exception path -> warning and 0
-            log = MagicMock()
-            monkeypatch.setattr(target_module, "logger", log)
-            monkeypatch.setattr(config_mod, "get_config", MagicMock(side_effect=RuntimeError("config broken")))
-            assert await screen._ai_suggest_endpoints(api, "https://example.com/") == 0
-            assert log.warning.called
-
-    @pytest.mark.asyncio
-    async def test_returns_zero_when_suggestions_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        api = _FakeTargetApi(tree={"example.com": [_FakeNode("/")]})
-        api.paths["example.com"] = [_FakeNode("/"), _FakeNode("/known")]
-        from pentool.core import config as config_mod
-        from pentool.services import ai as ai_pkg
-
-        backend = MagicMock()
-        monkeypatch.setattr(config_mod, "get_config", lambda: SimpleNamespace(ai_enabled=False))
-        monkeypatch.setattr(ai_pkg, "get_active_backend", lambda: backend)
-        monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
-        monkeypatch.setattr("pentool.services.tech_detector.get_cached_tech", lambda url: None)
-        monkeypatch.setattr("pentool.services.tech_detector.detect_tech", AsyncMock(return_value=None))
-        suggest = AsyncMock(return_value=[])
-        monkeypatch.setattr("pentool.services.ai_endpoints.suggest_endpoints", suggest)
-
-        async with _mounted(api) as (_host, screen, _pilot):
-            assert await screen.wait_sitemap_ready(timeout=2.0) is True
-            assert await screen._ai_suggest_endpoints(api, "https://example.com/") == 0
-            suggest.assert_awaited_once()
-            kwargs = suggest.await_args.kwargs
-            assert kwargs["known_urls"] == {"https://example.com/known"}
-            assert kwargs["known_links"] == ["https://example.com/known"]
-            assert kwargs["tech"] == ""
-            assert callable(kwargs["on_raw"])
-
-    @pytest.mark.asyncio
-    async def test_suggestions_are_validated_and_added(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        api = _FakeTargetApi(
-            tree={"example.com": [_FakeNode("/")], "broken.example": [_FakeNode("/", host="broken.example")]}
-        )
-        api.paths["example.com"] = [_FakeNode("/"), _FakeNode("/known")]
-        from pentool.core import config as config_mod
-        from pentool.services import ai as ai_pkg
-
-        backend = MagicMock()
-        monkeypatch.setattr(config_mod, "get_config", lambda: SimpleNamespace(ai_enabled=False))
-        monkeypatch.setattr(ai_pkg, "get_active_backend", lambda: backend)
-        monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
-        monkeypatch.setattr("pentool.services.tech_detector.get_cached_tech", lambda url: {"spa": True})
-        detect = AsyncMock(return_value=SimpleNamespace(to_context_dict=lambda: {"language": "PHP"}))
-        monkeypatch.setattr("pentool.services.tech_detector.detect_tech", detect)
-        items = [
-            {"method": "get", "path": "/ok"},
-            {"method": "post", "path": "admin"},
-            {"method": "GET", "path": "/bad"},
-            {"method": "GET", "path": "/geterr"},
-            {"method": "GET", "path": "/addfail"},
-        ]
-        suggest = AsyncMock(return_value=items)
-        monkeypatch.setattr("pentool.services.ai_endpoints.suggest_endpoints", suggest)
-        log = MagicMock()
-        monkeypatch.setattr(target_module, "logger", log)
-        monkeypatch.setattr(target_module, "merge_headers", MagicMock(return_value={"X-Test": "1"}))
-
-        session = _FakeSession(
-            head_raises={"https://example.com/admin"},
-            get_raises={"https://example.com/geterr"},
-            statuses={
-                "https://example.com/ok": (200, 200),
-                "https://example.com/admin": (500, 200),
-                "https://example.com/bad": (503, 500),
-                "https://example.com/geterr": (503, 500),
-                "https://example.com/addfail": (500, 200),
-            },
-        )
-        session_factory = MagicMock(return_value=session)
-        monkeypatch.setattr("aiohttp.ClientSession", session_factory)
-
-        async with _mounted(api) as (_host, screen, _pilot):
-            assert await screen.wait_sitemap_ready(timeout=2.0) is True
-            real_get_paths = api.get_paths
-
-            def get_paths(host: str):
-                if host == "broken.example":
-                    raise RuntimeError("paths unreadable")
-                return real_get_paths(host)
-
-            api.get_paths = get_paths  # type: ignore[method-assign]
-
-            added = await screen._ai_suggest_endpoints(api, "https://example.com")
-
-            assert added == 3
-            detect.assert_awaited_once_with("https://example.com", js_render=True)
-            assert suggest.await_args.kwargs["tech"] == str({"language": "PHP"})
-            assert session_factory.call_args.kwargs["headers"] == {"X-Test": "1"}
-            added_urls = [(req.method, req.url, count) for req, count in api.added]
-            assert ("GET", "https://example.com/ok", False) in added_urls
-            assert ("POST", "https://example.com/admin", False) in added_urls
-            assert ("GET", "https://example.com/addfail", False) in added_urls
-            assert all("/bad" not in url and "/geterr" not in url for _m, url, _c in added_urls)
-            assert any("paths for" in str(c) and "not read for AI context" in str(c) for c in log.debug.call_args_list)
-            assert any("HEAD probe failed" in str(c) for c in log.debug.call_args_list)
-            assert any("GET probe failed" in str(c) for c in log.debug.call_args_list)
-
-            # on_raw callback logs only empty-item dict results
-            on_raw = suggest.await_args.kwargs["on_raw"]
-            log.info.reset_mock()
-            on_raw({"items": [], "raw": "raw text"})
-            on_raw({"items": [{"path": "/x"}]})
-            on_raw("plain string")
-            assert log.info.call_count == 2
-            first_call, second_call = log.info.call_args_list
-            assert first_call.args[1] == "https://example.com"
-            assert first_call.args[2] == 0
-            assert first_call.args[3].startswith("RAW:")
-            assert second_call.args[2] == 1
-            assert second_call.args[3] == ""
-
-            # add_request failure is logged and the endpoint is not counted
-            api.add_error = RuntimeError("map locked")
-            log.debug.reset_mock()
-            added = await screen._ai_suggest_endpoints(api, "https://example.com")
-            assert added == 0
-            assert any("not added" in str(c) for c in log.debug.call_args_list)

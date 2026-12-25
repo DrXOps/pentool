@@ -37,11 +37,6 @@ ActivityIndicator .activity-glyph.idle {
     text-style: dim;
     opacity: 60%;
 }
-ActivityIndicator .activity-glyph.ai-disabled {
-    color: $text-muted;
-    text-style: strike;
-    opacity: 40%;
-}
 /* Active, "on" phase of the blink — highlighted cell background so the
    glyph visibly flashes even though the emoji glyph itself won't take the
    $success foreground color on most terminals. */

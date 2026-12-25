@@ -1271,13 +1271,6 @@ class PentoolApp(
         # Row 2 of the header belongs to the active screen: rebuild it from the
         # new module's spec (or hide it when the module has none).
         self._refresh_header()
-        # Refresh AI-dependent UI whenever we switch to Target: the "🤖 Use AI"
-        # checkbox visibility tracks the global ai_enabled, and this must be
-        # re-applied when the Target screen is (re)shown — otherwise a checkbox
-        # that was hidden while the screen wasn't mounted stays hidden even
-        # after the user enables AI globally.
-        if module_id == "target":
-            self._sync_ai_global()
         # Re-paint any visible toasts on top after the content swap, so they
         # don't end up hidden underneath the freshly-shown tab (Textual's
         # toast rack can sit below a tab's own layers after a switch).
@@ -1499,7 +1492,6 @@ class PentoolApp(
           - Proxy status (running / stopped)
           - EventBus subscriber count
           - Spider activity
-          - AI server status
 
         Returns a dict suitable for ``pentool status --verbose``.
         """
@@ -1532,14 +1524,6 @@ class PentoolApp(
             # The fields simply will not appear in the output — but the status reader
             # must understand that their absence means "we failed", not "no bus".
             status["eventbus"] = f"error: {exc}"
-
-        # AI status
-        try:
-            from pentool.services.ai.factory import is_ai_running
-
-            status["ai_running"] = is_ai_running()
-        except Exception:
-            status["ai_running"] = False
 
         return status
 
@@ -2075,11 +2059,6 @@ class PentoolApp(
         # timer that is still mid-fire).
         if "auto_save_enabled" in fields or "auto_save_interval" in fields:
             self.call_after_refresh(self._setup_auto_save)
-        # Global AI master-switch (Settings → AI): when toggled, start the AI
-        # backend (or stop it) and show/hide AI-dependent UI across modules.
-        # start_ai/stop_ai are async and run as workers so the TUI stays live.
-        if "ai_enabled" in fields:
-            self._sync_ai_global()
 
     def _update_status(self) -> None:
         try:
@@ -2098,36 +2077,6 @@ class PentoolApp(
             # The proxy is already started/stopped; the dashboard will be left with
             # the previous state — the most noticeable of the "stuck" indicators.
             logger.debug("dashboard proxy status not updated: %s", exc)
-
-    def _sync_ai_global(self) -> None:
-        """Drive the AI backend + publish AiModeChanged on the EventBus.
-
-        Each module subscribes to the event itself and hides/shows its own
-        AI elements (Intruder, Scanner, Target, Dashboard).
-        """
-        ai_on = bool(getattr(self._cfg, "ai_enabled", False))
-
-        # 1. AI backend — start/stop
-        from pentool.services.ai.factory import is_ai_running as _is_ai_running
-
-        if ai_on and not _is_ai_running():
-            from pentool.services.ai.factory import start_ai as _start_ai
-
-            self.run_worker(_start_ai(self._cfg))
-        elif not ai_on and _is_ai_running():
-            from pentool.services.ai.factory import stop_ai as _stop_ai
-
-            self.run_worker(_stop_ai())
-
-        # 2. Notify every module through the EventBus
-        from pentool.core.event_bus import get_event_bus
-        from pentool.core.events import AiModeChanged
-
-        get_event_bus().emit(AiModeChanged(enabled=ai_on))
-
-    def _start_ai_if_enabled(self) -> None:
-        """On app startup: start the AI backend if the global AI switch is on."""
-        self._sync_ai_global()
 
     def _update_proxy_screen_labels(self) -> None:
         try:
@@ -2393,15 +2342,6 @@ class PentoolApp(
             # os._exit, so this is safe; but if the hard exit is ever removed,
             # the trace will be needed.
             logger.debug("APP: spider pool not shut down: %s", exc)
-
-        # AI backend
-        try:
-            from pentool.services.ai.factory import stop_ai
-
-            await stop_ai()
-        except Exception as exc:
-            # An AI backend process that outlived the TUI stays an orphan on the port.
-            logger.debug("APP: AI backend not stopped: %s", exc)
 
     async def action_quit(self) -> None:
         # Deliberate quit underway — _on_exit_app logs it as such instead of as

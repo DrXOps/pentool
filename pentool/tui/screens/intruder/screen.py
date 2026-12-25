@@ -42,10 +42,10 @@ from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import INTRUDER_BINDINGS
 from pentool.tui.markup import esc
 from pentool.tui.messages import SendToRepeater
-from pentool.tui.mixins.ai_sync import AiModeSyncMixin
 from pentool.tui.mixins.autosave import AutoSaveMixin
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.request_context_menu import RequestContextMenuMixin
+from pentool.tui.pro_gate import PRO_REQUIRED_TOOLTIP
 from pentool.tui.screens.base import BaseModuleScreen
 from pentool.tui.screens.intruder.attack_runner import AttackRunner
 from pentool.tui.screens.intruder.payload_sources import PayloadSources
@@ -274,7 +274,6 @@ class IntruderScreen(
     AutoSaveMixin,
     SortableTableMixin,
     RequestContextMenuMixin,
-    AiModeSyncMixin,
 ):
     """Intruder module screen — per-tab isolated full UI."""
 
@@ -597,9 +596,8 @@ class IntruderScreen(
         # No dividers: one flat row of payload actions, same look as the module
         # header and the Repeater toolbar. Short labels keep the row inside the
         # panel width.
-        # The brain icon is the same one the dialog title and the result toast use
-        # ("🧠 Smart Payload Generator"); the bare "Smart" label read like a plain
-        # generator next to "Generate" (owner report, bugs-tui BUG-42).
+        # Smart payloads is deterministic PRO functionality: the button stays
+        # visible and opens SmartPayloadsDialog when payloads_pro is licensed.
         payloads_toolbar = Toolbar(
             Label("Payload set:"),
             ToolbarButton("Set 1 ▼", self._wid(tab_id, _TabId.BTN_PAYLOAD_SET)),
@@ -609,10 +607,9 @@ class IntruderScreen(
             ToolbarButton("Load", self._wid(tab_id, _TabId.BTN_PAYLOAD_LOAD)),
             ToolbarButton("Generate", self._wid(tab_id, _TabId.BTN_PAYLOAD_GENERATE)),
             ToolbarButton(
-                "🧠 Smart",
+                "Smart payloads (PRO)",
                 self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART),
-                classes="pro-locked",
-                tooltip="Generate payloads with AI",
+                tooltip=PRO_REQUIRED_TOOLTIP,
             ),
             id=self._wid(tab_id, _TabId.PAYLOAD_BUTTONS_TOOLBAR),
         )
@@ -809,9 +806,9 @@ class IntruderScreen(
         except Exception as exc:
             logger.debug("_mount_tab_body: %s", exc)
             return
-        # New tabs start with their AI control visible; match the current mode
-        # right away instead of waiting for the next AiModeChanged (F-022).
-        self.call_after_refresh(self._apply_ai_visibility_after_mount, tab_id)
+        # New tabs start with the PRO gate applied; match the current licence
+        # right away instead of waiting for the next refresh.
+        self.call_after_refresh(self._apply_smart_gate_after_mount, tab_id)
         # Tooltips are set here: the tab buttons enter the DOM on this very line.
         self._apply_tab_tooltips(tab_id)
         # Tab content — right after mounting, without deferring to yet another
@@ -864,14 +861,12 @@ class IntruderScreen(
         except Exception:
             logger.debug("intruder: tab body layout settle failed for %s", tab_id, exc_info=True)
 
-    def _apply_ai_visibility_after_mount(self, tab_id: str) -> None:
-        """Re-apply AI visibility once a freshly mounted tab is in the DOM."""
+    def _apply_smart_gate_after_mount(self, tab_id: str) -> None:
+        """Re-apply the PRO gate once a freshly mounted tab is in the DOM."""
         try:
-            from pentool.core.config import get_config
-
-            self._sync_ai_ui_for_tab(tab_id, bool(get_config().ai_enabled))
+            self._sync_smart_gate_for_tab(tab_id)
         except Exception as exc:
-            logger.debug("_apply_ai_visibility_after_mount: %s", exc)
+            logger.debug("_apply_smart_gate_after_mount: %s", exc)
 
     # ── TabbedContentPanel message handlers ───────────────────────────────
     # When the user switches tabs, TabbedContentPanel posts
@@ -1470,11 +1465,11 @@ class IntruderScreen(
         self._load_tabs_from_db(pristine_tab_id)
         self._load_state_from_db()
         self._apply_license_limits()
-        self._init_ai_sync()
+        self._sync_smart_gates()
 
     def on_show(self) -> None:
         self._rebuild_table_data()
-        self._sync_ai_ui()
+        self._sync_smart_gates()
         # The screen is revealed only now: a tab body mounted while it was hidden
         # was laid out at a zero size, and without this nudge the first open
         # paints only the top of the tab (see `_settle_tab_body`).
@@ -1482,59 +1477,44 @@ class IntruderScreen(
         if active is not None:
             self.call_after_refresh(self._settle_tab_body, active.tab_id)
 
-    # ── AI sync ──────────────────────────────────────────────────────────
+    # ── Smart payloads PRO gate ────────────────────────────────────────────
 
-    def _ai_tab_ids(self) -> list[str]:
-        """Tab ids that own an AI-gated control (the live panel's states, else the legacy list)."""
+    def _smart_tab_ids(self) -> list[str]:
+        """Tab ids that own a Smart payloads control (live panel states, else legacy list)."""
         try:
             ids = [t.tab_id for t in self._tc_panel.all_states]
         except Exception as exc:  # noqa: BLE001 - bare screens in unit tests have no panel
-            logger.debug("_sync_ai_ui: tab panel unavailable: %s", exc)
+            logger.debug("_sync_smart_gates: tab panel unavailable: %s", exc)
             ids = []
         return ids or [t.tab_id for t in getattr(self, "_tabs", [])]
 
-    def _sync_ai_ui(self) -> None:
-        """Show/hide the AI-gated controls according to ``Config.ai_enabled``.
+    def _sync_smart_gates(self) -> None:
+        """Apply the PRO gate to every tab's Smart payloads button."""
+        for tab_id in self._smart_tab_ids():
+            self._sync_smart_gate_for_tab(tab_id)
 
-        The controls are addressed by id, one per tab, because every tab owns its
-        own toolbar: ``btn-payload-smart-<tab_id>``. A class query would work
-        too, but it would silently skip a tab whose UI is not mounted yet, and
-        the class name (``pro-locked``) does not say what the control gates
-        (REPORT.md F-022). Tabs still being built are skipped here and caught
-        by ``_sync_ai_ui_for_tab`` when their UI mounts.
-        """
-        try:
-            from pentool.core.config import get_config
+    def _sync_smart_gate_for_tab(self, tab_id: str) -> None:
+        """Apply the PRO state to one tab's Smart payloads button, if it is mounted.
 
-            ai_on = bool(get_config().ai_enabled)
-            for tab_id in self._ai_tab_ids():
-                self._sync_ai_ui_for_tab(tab_id, ai_on)
-        except Exception as exc:
-            logger.debug("_sync_ai_ui: %s", exc)
-
-    def _sync_ai_ui_for_tab(self, tab_id: str, ai_on: bool) -> None:
-        """Apply the AI state to one tab's gated control, if it is mounted.
-
-        The Smart button stays **visible** in both modes: hiding it made the feature look
-        removed, and the user cannot discover what to enable. With AI off it is disabled and
-        its tooltip says where to turn AI on.
+        The button stays visible in both licence states (hiding it made the feature
+        look removed); without payloads_pro it is disabled and the tooltip says how
+        to activate PRO. Generation is deterministic from payloads_pro.generate_smart_payloads.
         """
         try:
             button = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART)}", ToolbarButton)
         except NoMatches:
-            return  # tab UI is being (re)built; on_mount will call back
+            return  # tab UI is being (re)built; mount will call back
         from pentool.core.license import get_session_license
-        from pentool.tui.pro_gate import apply_gates
+        from pentool.tui.pro_gate import apply_pro_gate
 
         try:
             pro_on = bool(get_session_license().has_feature("payloads_pro"))
         except Exception:
             pro_on = False
-        apply_gates(
+        apply_pro_gate(
             button,
-            ai_on=ai_on,
-            pro_on=pro_on,
-            on_tooltip="🧠 Generate payloads with AI",
+            pro_on,
+            on_tooltip="Generate context-aware payloads (PRO)",
         )
 
     def _sync_attack_type_ui(self, tab: _IntruderTabState) -> None:
@@ -2619,7 +2599,7 @@ class IntruderScreen(
         info = get_session_license()
         if not info.has_feature("payloads_pro"):
             self.notify_user(
-                "🔒 Smart Payloads requires PRO license — go to Settings → License",
+                "Smart payloads require a PRO license — go to Settings → License",
                 severity="warning",
                 timeout=4,
             )
@@ -2630,7 +2610,7 @@ class IntruderScreen(
         if payloads:
             added = self._append_to_active_set(payloads)
             self._refresh_payload_list()
-            self.notify_user(f"🧠 Smart: added {added:,} payloads", timeout=3)
+            self.notify_user(f"Smart payloads: added {added:,} payloads", timeout=3)
 
     # ── Attack start/stop/pause/resume ────────────────────────────────────
 

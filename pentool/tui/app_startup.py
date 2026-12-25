@@ -258,10 +258,6 @@ async def on_mount(app: Any) -> None:
     # since the PRO package otherwise only downloads once, at activation.
     app.run_worker(app._check_for_pro_update(), exclusive=False, thread=False)
 
-    # Global AI: if the master switch was left ON (persisted), bring up the
-    # AI backend and make AI controls visible right away. If OFF, hide them.
-    app._start_ai_if_enabled()
-
     # -- DEV-ONLY (promo screencasts) ------------------------------
     # Mini-server with widget coordinates for precise xdotool clicks while
     # recording video. Hooked up STRICTLY optionally and never breaks a
@@ -415,29 +411,6 @@ async def _seed_pending_urls(app: Any, urls: list[str]) -> None:
     # `real` stays False, so the browser fetch is skipped — but the request must
     # still happen, or the seeded project opens with an empty HTTP History.
     plain_http = bool(getattr(app, "_pending_start_plain_http", False)) or not real
-    use_ai = bool(getattr(app, "_pending_start_ai", False))
-
-    # If --ai flag was passed, start the AI backend and enable AI
-    if use_ai:
-        try:
-            from pentool.services.ai.factory import start_ai
-
-            app.run_worker(start_ai(app._cfg, _force=True))
-            logger.info("seed: --ai: starting AI backend")
-        except Exception:
-            # --ai did not start: the AI panel stays inactive even though the
-            # flag was passed — only a traceback shows the reason.
-            logger.exception("seed: --ai start failed")
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            cfg.ai_enabled = True
-        except Exception:
-            # The --ai flag only stays on in config: if writing it failed, the
-            # next launch will already be without AI, and without a log entry
-            # there is no way to guess that.
-            logger.exception("seed: --ai flag not persisted")
 
     # Start the proxy so --real traffic (and subsequent manual use) can be
     # intercepted and land in the project.

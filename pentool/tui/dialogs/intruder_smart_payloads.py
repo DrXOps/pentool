@@ -1,4 +1,4 @@
-"""PRO Smart Payload Generator dialog — context-aware payloads."""
+"""PRO Smart payloads dialog — deterministic context-aware payloads."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ logger = get_logger(__name__)
 
 
 class SmartPayloadsDialog(BaseDialog):
-    """PRO Smart Payload Generator — dialog for generating context-aware payloads."""
+    """PRO Smart payloads — dialog for deterministic context-aware payloads."""
 
     DEFAULT_CSS = _CSS
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             with Horizontal(id="title-bar"):
-                yield Static("🧠 Smart Payload Generator (PRO)")
+                yield Static("Smart Payloads (PRO)")
                 yield Button("✕", id="btn-close-smart")
             with Horizontal(classes="row"):
                 yield Label("Context:")
@@ -109,8 +109,8 @@ class SmartPayloadsDialog(BaseDialog):
             )
             self.dismiss(payloads)
         except Exception as exc:
-            logger.error("Smart Payload Generator failed: %s", exc, exc_info=True)
-            self.notify_user(f"Smart Payload Generator failed: {exc}", severity="error", timeout=5)
+            logger.error("Smart payloads failed: %s", exc, exc_info=True)
+            self.notify_user(f"Smart payloads failed: {exc}", severity="error", timeout=5)
             self.dismiss(None)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

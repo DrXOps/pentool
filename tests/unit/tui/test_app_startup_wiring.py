@@ -54,7 +54,6 @@ class _Cfg:
         self.theme = "textual-dark"
         self.recent_projects: list[str] = []
         self.projects_dir = "projects"
-        self.ai_enabled = False
         self.observers: list[object] = []
         for key, value in overrides.items():
             setattr(self, key, value)
@@ -74,7 +73,6 @@ class _FakeApp:
         self._pending_open_last = False
         self._pending_start_browser = False
         self._pending_start_plain_http = False
-        self._pending_start_ai = False
         self._hints_module = ""
         self.calls: list[tuple] = []
         self.workers: list[tuple[str, dict]] = []
@@ -147,9 +145,6 @@ class _FakeApp:
 
     def _refresh_tab_locks(self) -> None:
         self.calls.append(("tab_locks",))
-
-    def _start_ai_if_enabled(self) -> None:
-        self.calls.append(("ai",))
 
     async def _prewarm_ca(self) -> None:
         return None
@@ -249,7 +244,9 @@ async def test_on_mount_daemon_startup_wires_everything(monkeypatch) -> None:
     assert pyarrow_calls == ["release"]
     assert ("terminal warning", {"severity": "warning", "timeout": 6}) in app.notices
     assert ("opacity",) in app.calls and ("signals",) in app.calls and ("autosave",) in app.calls
-    assert ("tab_locks",) in app.calls and ("ai",) in app.calls
+    assert ("tab_locks",) in app.calls
+    assert ("ai",) not in app.calls
+    assert not hasattr(app, "_pending_start_ai")
     assert app._cfg.observers == [app._cfg_observer_cb]
     assert app.theme == "textual-dark"
     assert [name for name, _kw in app.workers] == ["_prewarm_ca", "_check_for_updates", "_check_for_pro_update"]
@@ -424,13 +421,12 @@ async def test_auto_open_last_project_opens_existing_recent(monkeypatch, tmp_pat
 
 
 class _SeedApp:
-    def __init__(self, *, browser: bool = True, ai: bool = False, fail_switch: bool = False) -> None:
+    def __init__(self, *, browser: bool = True, fail_switch: bool = False) -> None:
         self._cfg = SimpleNamespace(cert_dir="/certs")
         self._pm = SimpleNamespace(switch_project_db_awaited=self._switch)
         self._proxy = SimpleNamespace(is_running=False, host="127.0.0.1", port=8080)
         self._pending_start_browser = browser
         self._pending_start_plain_http = False
-        self._pending_start_ai = ai
         self.fail_switch = fail_switch
         self.events: list[tuple] = []
         self.posted: list = []
@@ -627,36 +623,6 @@ async def test_seed_pending_urls_fetch_error_notifies_through_err_and_finalizes(
     assert errors == [("--url browser fetch failed", app, {"severity": "warning"})]
     assert ("finalize", (10, 11)) in app.events
     assert app.notices[-1][0].startswith("New project for 1 URL(s)")
-
-
-@pytest.mark.asyncio
-async def test_seed_pending_urls_ai_flag_starts_worker_and_persists(monkeypatch) -> None:
-    monkeypatch.setattr(
-        app_startup,
-        "asyncio",
-        SimpleNamespace(
-            sleep=_no_sleep,
-            get_running_loop=asyncio.get_running_loop,
-            wait_for=asyncio.wait_for,
-        ),
-    )
-    monkeypatch.setattr("pentool.tui.mixins.auto_scope._force_scope_host", lambda host, app: None)
-    started: list[tuple] = []
-
-    def _start_ai(cfg, **kwargs):  # noqa: ANN001, ANN003, ANN202
-        started.append((cfg, kwargs))
-        return _noop()
-
-    cfg = SimpleNamespace(ai_enabled=False)
-    monkeypatch.setattr("pentool.services.ai.factory.start_ai", _start_ai)
-    monkeypatch.setattr("pentool.core.config.get_config", lambda: cfg)
-    app = _SeedApp(browser=True, ai=True)
-
-    await app_startup._seed_pending_urls(app, ["https://example.com/"])
-
-    assert started == [(app._cfg, {"_force": True})]
-    assert cfg.ai_enabled is True
-    assert app.workers == ["_noop"]
 
 
 # ── browser / HTTP fallback fetch ────────────────────────────────────────────

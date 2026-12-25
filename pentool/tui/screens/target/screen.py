@@ -16,14 +16,12 @@ from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import TARGET_BINDINGS
 from pentool.tui.markup import esc
 from pentool.tui.messages import SendHostToScanner, SendToRepeater, SyncScopeToProxy
-from pentool.tui.mixins.ai_sync import AiModeSyncMixin
 from pentool.tui.mixins.autosave import AutoSaveMixin
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.safe_query import safe_query_one
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.resizable import ResizableRow
-from pentool.utils.custom_headers import merge_headers
 
 _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 
@@ -130,7 +128,7 @@ def _format_tech_profile(profile: dict) -> str:
     return " | ".join(parts) if parts else ""
 
 
-class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, ModuleScreen):
+class TargetScreen(ContentClipboardMixin, AutoSaveMixin, ModuleScreen):
     """Tree view of discovered hosts and URLs."""
 
     DEFAULT_CSS = _CSS
@@ -174,36 +172,20 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         "clear": "action_clear",
         "export": "action_export_json",
         "recon": "_header_open_recon",
-        "ai": "_toggle_use_ai",
     }
 
-    #: "Use AI" for the crawl (a header toggle now, not a checkbox in its own row).
-    _use_ai: bool = False
     #: Class-level defaults so a bare `object.__new__(TargetScreen)` in a test
     #: reads them without the constructor having run.
     _sitemap_loading: bool = False
     _load_serial: int = 0
 
-    def _toggle_use_ai(self) -> None:
-        """Header "AI: ON/OFF" toggle (the action is disabled while AI mode is off)."""
-        from pentool.core.config import get_config
-
-        if not bool(get_config().ai_enabled):
-            return
-        self._use_ai = not self._use_ai
-
     def header_spec(self) -> HeaderSpec:
-        """Scope, crawl and the "Use AI" toggle — one row of buttons, no extra row."""
-        from pentool.core.config import get_config
-
-        ai_on = bool(getattr(get_config(), "ai_enabled", False))
-        ai_label = f"🤖 AI: {'ON' if self._use_ai else 'OFF'}"
+        """Scope and crawl actions — one row of buttons, no extra row."""
         return HeaderSpec(
             actions=(
                 HeaderAction("add_scope", "★ Add to Scope"),
                 HeaderAction("remove_scope", "✖ Remove from Scope"),
                 HeaderAction("scope_rules", "⚙ Scope"),
-                HeaderAction("ai", ai_label, enabled=ai_on),
                 HeaderAction("crawl_scope", "🕷 Crawl Scope"),
                 HeaderAction("crawl_host", "🕷 Crawl Host"),
                 HeaderAction("export", "📄 Export JSON"),
@@ -223,16 +205,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             yield ContentPanel("Details", id="detail-panel", widget_type="richlog", wrap=True, role="text-readonly")
 
     def on_mount(self) -> None:
-        """Apply the AI gate to the crawl checkbox (the section itself stays visible)."""
-        self._sync_ai_ui()
-        if False:  # pragma: no cover - kept for the old call shape
-            try:
-                self.query_one("#ai-crawl-box").display = False
-            except NoMatches as exc:
-                # The AI block stays visible while AI is off — exactly the
-                # mismatch this code was written to prevent.
-                logger.debug("target: AI crawl box not hidden on mount: %s", exc)
-        self._init_ai_sync()
         # A freshly mounted Target (lazy screens are born on the first visit) has
         # never read the project's site map: without this the tree stayed empty
         # on a plain launch, because only a project switch used to start the read.
@@ -240,8 +212,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             self._load_sitemap()
 
     def on_show(self) -> None:
-        """Sync the AI UI and repaint the tree from the live (shared) SiteMap."""
-        self._sync_ai_ui()
+        """Repaint the tree from the live (shared) SiteMap."""
         try:
             if self._sitemap_ready.is_set():
                 # Recon and Proxy write into the shared map while this screen is
@@ -300,21 +271,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 # The active-crawl counter stays inflated: the progress
                 # indicator shows a crawl that no longer exists.
                 logger.exception("on_unmount: spider_crawl_finished failed")
-
-    def _sync_ai_ui(self) -> None:
-        """AI turned off: the crawl must not keep asking for AI endpoints.
-
-        The control itself is a header button now: it stays in the row (disabled with AI off),
-        so there is nothing to hide — only the state to clamp.
-        """
-        try:
-            from pentool.core.config import get_config
-
-            if not bool(get_config().ai_enabled) and self._use_ai:
-                self._use_ai = False
-            self.refresh_header()
-        except Exception:
-            logger.warning("target: AI UI not synced", exc_info=True)
 
     def project_export(self) -> dict:
         """Site map data for the JSON project file."""
@@ -935,8 +891,7 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
     # runs from here, in Target. These two toolbar triggers call SpiderAPI
     # directly and feed discovered pages back into the SiteMap, matching what
     # Send to Scanner/context menu users would expect from "crawl this scope".
-    # The "🤖 Use AI" toolbar checkbox adds AI-suggested endpoints (see
-    # _ai_suggest_endpoints) after each host's crawl.
+    #
 
     def action_crawl_scope(self) -> None:
         """Crawl every in-scope host (falls back to all known hosts if scope
@@ -1001,9 +956,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
             # user sees a minute of silence with no sign of work. A traceback
             # because the on-screen counter now diverges from reality for good.
             logger.exception("target: spider indicator not started")
-        # "🤖 AI" header toggle — when on, add AI-suggested endpoints after each crawl.
-        use_ai = bool(self._use_ai)
-        logger.info("action_crawl_scope: use_ai=%s (header toggle)", use_ai)
         total_pages = 0
         total_endpoints = 0
         total_js = 0
@@ -1051,10 +1003,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
                 total_endpoints += len(result.endpoints)
                 total_js += len(result.js_files)
                 total_errors += len(result.errors)
-                if use_ai:
-                    ai_added = await self._ai_suggest_endpoints(api, url)
-                    if ai_added:
-                        self.notify_user(f"AI endpoints added: {ai_added}", timeout=3)
         except asyncio.CancelledError:
             raise  # re-raise after cleanup
         finally:
@@ -1081,129 +1029,6 @@ class TargetScreen(ContentClipboardMixin, AiModeSyncMixin, AutoSaveMixin, Module
         if total_errors:
             msg += f", {total_errors} error(s)"
         self.notify_user(msg, severity="information")
-
-    async def _ai_suggest_endpoints(self, api, url: str) -> int:
-        """Ask the AI for non-obvious endpoints and register them in the SiteMap.
-
-        Returns how many endpoints were added (0 if AI is off or returned nothing).
-        Called from _crawl_hosts_worker when the "🤖 Use AI" checkbox is set.
-        """
-        try:
-            from pentool.core.config import get_config
-            from pentool.services.ai import get_active_backend, get_ai, start_ai
-            from pentool.utils.parser import ParsedRequest
-
-            cfg = get_config()
-            # Reuse the already-started AI backend (started on ai_enabled or at
-            # app mount) instead of creating a fresh, never-started backend —
-            # a fresh get_ai() has no live subprocess, so its generate() fails
-            # with "the server is not running".
-            # i18n-ok: the message is quoted from the backend, not our prose
-            backend = get_active_backend()
-            if backend is None:
-                backend = get_ai(cfg)
-                if backend is None:
-                    return 0
-                ok = await start_ai(cfg)
-                if not ok:
-                    return 0
-                backend = get_active_backend()
-            if backend is None:
-                return 0
-
-            from pentool.services.ai_endpoints import suggest_endpoints
-
-            known_urls: set[str] = set()
-            for h in api.get_hosts():
-                try:
-                    for node in api.get_paths(h):
-                        if node.path and node.path != "/":
-                            known_urls.add(f"https://{h}{node.path}")
-                except Exception as exc:
-                    # One host returned no paths — the AI suggestion gets poorer,
-                    # but the crawl continues. The record names the host.
-                    logger.debug("target: paths for %s not read for AI context: %s", h, exc)
-                    continue
-
-            # Use js_render for SPA to get full rendered HTML
-            from pentool.services.tech_detector import detect_tech, get_cached_tech
-
-            cached = get_cached_tech(url)
-            use_js = bool(cached and cached.get("spa"))
-            tech_profile_raw = await detect_tech(url, js_render=use_js)
-            tech_profile = (
-                tech_profile_raw
-                if tech_profile_raw is None
-                else getattr(tech_profile_raw, "to_context_dict", lambda: str(tech_profile_raw))()
-            )
-
-            def _log_raw(result) -> None:  # noqa: ANN001
-                if isinstance(result, dict):
-                    count = len(result.get("items") or [])
-                    logger.info(
-                        "_ai_suggest_endpoints: %s gen result items=%d %s",
-                        url,
-                        count,
-                        "RAW:" + str(result.get("raw", ""))[:120] if count == 0 else "",
-                    )
-
-            items = await suggest_endpoints(
-                backend,
-                url=url,
-                tech=str(tech_profile or ""),
-                known_urls=known_urls,
-                known_links=sorted(known_urls),
-                on_raw=_log_raw,
-            )
-            if not items:
-                return 0
-
-            added = 0
-            import aiohttp as _aiohttp
-
-            _timeout = _aiohttp.ClientTimeout(total=5)
-            async with _aiohttp.ClientSession(timeout=_timeout, headers=merge_headers()) as session:
-                for item in items:
-                    method = str(item.get("method", "GET")).upper()
-                    path = str(item.get("path", "")).strip()
-                    if not path.startswith("/"):
-                        path = "/" + path
-                    full_url = f"{url}{path}"
-                    # Validate endpoint with a quick HEAD (fallback to GET)
-                    valid = False
-                    try:
-                        async with session.head(full_url, ssl=False) as resp:
-                            if resp.status < 500:
-                                valid = True
-                    except Exception as exc:
-                        # HEAD is unsupported by the server or the network dropped:
-                        # GET is tried below. Expected, yet the reason matters.
-                        logger.debug("target: HEAD probe failed for %s: %s", full_url, exc)
-                    if not valid:
-                        try:
-                            async with session.get(full_url, ssl=False) as resp:
-                                if resp.status < 500:
-                                    valid = True
-                        except Exception as exc:
-                            # Both probes failed — the endpoint is discarded as
-                            # nonexistent even though it could be alive.
-                            logger.debug("target: GET probe failed for %s: %s", full_url, exc)
-                    if not valid:
-                        continue
-                    # count=False: AI-suggested paths are discoveries, not real HTTP —
-                    # a repeated suggestion must not inflate the node counter.
-                    try:
-                        api.add_request(ParsedRequest(method=method, url=full_url), count=False)
-                        added += 1
-                    except Exception as exc:
-                        # The AI-suggested endpoint did not reach the map — the
-                        # "added" counter below will under-report.
-                        logger.debug("target: AI endpoint %s not added: %s", full_url, exc)
-                        continue
-            return added
-        except Exception as exc:
-            logger.warning("_ai_suggest_endpoints failed: %s", exc, exc_info=True)
-            return 0
 
     def action_export_json(self) -> None:
         from pentool.tui.dialogs.file_selector import FileSelectorDialog, FileSelectorMode

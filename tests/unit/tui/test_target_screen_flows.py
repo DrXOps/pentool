@@ -624,7 +624,7 @@ class TestScopeActions:
         monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
         from pentool.core import config as config_mod
 
-        cfg = SimpleNamespace(ai_enabled=False, scope=[], save=MagicMock())
+        cfg = SimpleNamespace(scope=[], save=MagicMock())
         monkeypatch.setattr(config_mod, "get_config", lambda: cfg)
 
         async with _mounted(api) as (host, screen, _pilot):
@@ -680,7 +680,7 @@ class TestScopeActions:
         monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
         from pentool.core import config as config_mod
 
-        cfg = SimpleNamespace(ai_enabled=False, scope=[], save=MagicMock())
+        cfg = SimpleNamespace(scope=[], save=MagicMock())
         monkeypatch.setattr(config_mod, "get_config", lambda: cfg)
 
         async with _mounted(api) as (host, screen, _pilot):
@@ -895,12 +895,8 @@ class TestClearExportProjectLifecycle:
 
 class TestShowUnmountAndLifecycleHooks:
     @pytest.mark.asyncio
-    async def test_header_spec_and_ai_toggle(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_header_spec_has_no_ai_action(self, monkeypatch: pytest.MonkeyPatch) -> None:
         api = _FakeTargetApi(tree={})
-        from pentool.core import config as config_mod
-
-        cfg = SimpleNamespace(ai_enabled=False)
-        monkeypatch.setattr(config_mod, "get_config", lambda: cfg)
         monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
 
         async with _mounted(api) as (_host, screen, _pilot):
@@ -910,53 +906,16 @@ class TestShowUnmountAndLifecycleHooks:
                 "add_scope",
                 "remove_scope",
                 "scope_rules",
-                "ai",
                 "crawl_scope",
                 "crawl_host",
                 "export",
                 "recon",
                 "clear",
             ]
-            ai_action = next(a for a in spec.actions if a.action == "ai")
-            assert ai_action.enabled is False
-            assert ai_action.label == "🤖 AI: OFF"
-
-            screen._toggle_use_ai()
-            assert screen._use_ai is False
-
-            cfg.ai_enabled = True
-            spec = screen.header_spec()
-            assert next(a for a in spec.actions if a.action == "ai").enabled is True
-            screen._toggle_use_ai()
-            assert screen._use_ai is True
-            assert next(a for a in screen.header_spec().actions if a.action == "ai").label == "🤖 AI: ON"
-            screen._toggle_use_ai()
-            assert screen._use_ai is False
-
-    @pytest.mark.asyncio
-    async def test_sync_ai_ui_clamps_and_logs_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        api = _FakeTargetApi(tree={})
-        from pentool.core import config as config_mod
-
-        cfg = SimpleNamespace(ai_enabled=False)
-        monkeypatch.setattr(config_mod, "get_config", lambda: cfg)
-        monkeypatch.setattr("pentool.services.tech_detector.get_tech_cache", lambda host: None)
-
-        async with _mounted(api) as (_host, screen, _pilot):
-            assert await screen.wait_sitemap_ready(timeout=2.0) is True
-            screen._use_ai = True
-            refresh = MagicMock()
-            screen.refresh_header = refresh  # type: ignore[method-assign]
-
-            screen._sync_ai_ui()
-            assert screen._use_ai is False
-            refresh.assert_called_once_with()
-
-            log = MagicMock()
-            monkeypatch.setattr(target_module, "logger", log)
-            monkeypatch.setattr(config_mod, "get_config", MagicMock(side_effect=RuntimeError("config broken")))
-            screen._sync_ai_ui()
-            assert log.warning.called
+            assert not any("AI" in action.label for action in spec.actions)
+            assert not hasattr(screen, "_use_ai")
+            assert not hasattr(screen, "_toggle_use_ai")
+            assert not hasattr(screen, "_sync_ai_ui")
 
     @pytest.mark.asyncio
     async def test_on_show_refreshes_or_loads(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -967,11 +926,8 @@ class TestShowUnmountAndLifecycleHooks:
             assert await screen.wait_sitemap_ready(timeout=2.0) is True
             after = MagicMock()
             screen.call_after_refresh = after  # type: ignore[method-assign]
-            sync = MagicMock()
-            screen._sync_ai_ui = sync  # type: ignore[method-assign]
 
             screen.on_show()
-            sync.assert_called_once_with()
             after.assert_called_once_with(screen._refresh_tree)
 
             screen._sitemap_ready.clear()

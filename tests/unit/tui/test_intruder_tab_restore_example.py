@@ -122,9 +122,10 @@ def test_on_mount_restores_tabs_before_loading_state(monkeypatch) -> None:
     )
     monkeypatch.setattr(screen, "_load_state_from_db", lambda: order.append("load_state"), raising=False)
     monkeypatch.setattr(screen, "_apply_license_limits", lambda: order.append("license"), raising=False)
-    monkeypatch.setattr(screen, "_init_ai_sync", lambda: order.append("ai"), raising=False)
+    monkeypatch.setattr(screen, "_sync_smart_gates", lambda: order.append("smart"), raising=False)
 
     IntruderScreen.on_mount(screen)
 
     assert "load_tabs:tab-pristine" in order, "tabs are never restored otherwise"
     assert order.index("load_tabs:tab-pristine") < order.index("load_state")
+    assert "smart" in order

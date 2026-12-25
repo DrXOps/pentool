@@ -10,7 +10,7 @@ from textual.app import ComposeResult, InvalidThemeError
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.timer import Timer
-from textual.widgets import Button, Input, Static, Switch, TabbedContent, TabPane
+from textual.widgets import Button, Input, Static, TabbedContent, TabPane
 
 from pentool.core.error_guard import err
 from pentool.core.logging import get_logger
@@ -50,7 +50,6 @@ SETTINGS_PANE_IDS: tuple[str, ...] = (
     "tab-project",
     "tab-network",
     "tab-privacy",
-    "tab-ai",
     "tab-license",
 )
 
@@ -215,35 +214,6 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
                         classes="settings-hint",
                     )
                     yield ToolbarButton("Save", "settings-save-privacy")
-
-            with TabPane("AI", id="tab-ai"):
-                with Vertical(classes="settings-pane"):
-                    yield Static("AI Assistant", classes="section-title")
-                    with Horizontal(classes="row"):
-                        yield Static("AI Assistant:", classes="row-label")
-                        yield Switch(id="set-ai-enabled", value=False)
-                    yield Static(
-                        "AI can help with scanning: picking checks, bypassing WAF, "
-                        "searching for non-obvious endpoints.\n"
-                        "Requires an installed LLM model. The AI backend is started "
-                        "separately from the Dashboard or `pentool ai start`.",
-                        classes="settings-hint",
-                    )
-                    yield Static("─" * 40, classes="license-sep")
-                    with Horizontal(classes="row"):
-                        yield Static("AI port:", classes="row-label")
-                        yield Input(placeholder="0 = stdio", id="set-ai-port", compact=True)
-                    with Horizontal(classes="row"):
-                        yield Static("Model:", classes="row-label")
-                        yield Input(id="set-ai-model-path", compact=True)
-                    yield Static(
-                        "Path to the model's GGUF file. If empty, ~/.pentool/ai/models/ is used.",
-                        classes="settings-hint",
-                    )
-                    # Commit 0f563b3 dropped this button when the enabled switch became
-                    # live-saving, but _save_ai_settings() stayed behind the selector:
-                    # AI port/model path loaded from config and never written back.
-                    yield ToolbarButton("Save", "settings-save-ai")
 
             with TabPane("License", id="tab-license"):
                 with Vertical(classes="settings-pane"):
@@ -497,19 +467,6 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
             # is a different one; without this log it looks like the setting reset itself.
             logger.warning("settings: theme cycler not prefilled", exc_info=True)
 
-        # ── AI settings load ────────────────────────────────────────────────────────────
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            self.query_one("#set-ai-enabled", Switch).value = getattr(cfg, "ai_enabled", False)
-            self.query_one("#set-ai-port", Input).value = str(getattr(cfg, "ai_mcp_port", 0) or 0)
-            model_path = getattr(cfg, "ai_mcp_model_path", "") or ""
-            if model_path:
-                self.query_one("#set-ai-model-path", Input).value = model_path
-        except Exception:
-            logger.warning("settings: AI fields not prefilled", exc_info=True)
-
     # ── License UI ─────────────────────────────────────────────────────────────
 
     def _refresh_license_ui(self) -> None:
@@ -585,10 +542,6 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
     @on(ToolbarButton.Pressed, "#settings-save-privacy")
     def on_btn_settings_save_privacy(self, _: ToolbarButton.Pressed) -> None:
         self._save_privacy_settings()
-
-    @on(ToolbarButton.Pressed, "#settings-save-ai")
-    def on_btn_settings_save_ai(self, _: ToolbarButton.Pressed) -> None:
-        self._save_ai_settings()
 
     @on(ToolbarButton.Pressed, "#btn-license-activate")
     def on_btn_license_activate(self, _: ToolbarButton.Pressed) -> None:
@@ -852,45 +805,6 @@ class SettingsScreen(ClipboardPasteMixin, ModuleScreen):
             from pentool.tui.screens.settings.fields import PRIVACY, collect_changes
 
             self._save_settings(collect_changes(self, PRIVACY), "Privacy settings saved")
-        except Exception as e:
-            err(e, "Save failed", self)
-
-    @on(Switch.Changed, "#set-ai-enabled")
-    def _on_ai_switch_changed(self, event: Switch.Changed) -> None:
-        """Live-save at switch toggle — persists only ai_enabled."""
-        changes = {"ai_enabled": event.switch.value}
-        self._save_settings(changes, "AI toggled")
-
-    def _save_ai_settings(self) -> None:
-        """Save the AI settings."""
-        try:
-            from pentool.services.ai.factory import AI_MODELS_DIR
-
-            cfg = getattr(self.app, "_cfg", None)
-            if cfg is None:
-                self.err(Exception("Config not loaded"), "Config not loaded")
-                return
-
-            changes: dict[str, object] = {}
-            try:
-                port_v = self.query_one("#set-ai-port", Input).value.strip()
-                changes["ai_mcp_port"] = int(port_v) if port_v else 0
-            except Exception:
-                # The port stays as before even though the user changed it: silence
-                # turns this into "the setting was not saved".
-                logger.warning("settings: ai_mcp_port not collected", exc_info=True)
-            try:
-                model_v = self.query_one("#set-ai-model-path", Input).value.strip()
-                if model_v:
-                    changes["ai_mcp_model_path"] = model_v
-                elif AI_MODELS_DIR.exists():
-                    models = list(AI_MODELS_DIR.iterdir())
-                    if models:
-                        changes["ai_mcp_model_path"] = str(models[0])
-            except Exception:
-                logger.warning("settings: ai_mcp_model_path not collected", exc_info=True)
-
-            self._save_settings(changes, "AI settings saved")
         except Exception as e:
             err(e, "Save failed", self)
 

@@ -18,7 +18,6 @@ from pentool.core.logging import get_logger
 from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import DASHBOARD_BINDINGS
 from pentool.tui.markup import esc
-from pentool.tui.mixins.ai_sync import AiModeSyncMixin
 from pentool.tui.screens.dashboard.live_dashboard import ResourceMonitor
 from pentool.tui.screens.module_screen import ModuleScreen
 from pentool.tui.widgets.gauge import hbar
@@ -364,7 +363,7 @@ class SeverityMatrix(Vertical):
             logger.debug("dashboard: severity matrix not refreshed: %s", exc)
 
 
-class DashboardScreen(AiModeSyncMixin, ModuleScreen):
+class DashboardScreen(ModuleScreen):
     """Dashboard — application start screen."""
 
     DEFAULT_CSS = _CSS
@@ -457,7 +456,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
                             id="led-spider-bar",
                             classes="led-item",
                         )
-                        yield Static("[dim]●[/dim] AI: [dim]OFF[/dim]", id="led-ai-bar", classes="led-item")
                         yield Static(
                             "[dim]●[/dim] Scan workers: [dim]—[/dim]",
                             id="led-threads-bar",
@@ -572,8 +570,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             logger.debug("dashboard: live feed greeting not written: %s", exc)
         self._load_stats_bg()
         self._populate_projects()
-        self._update_ai_status()
-        self._init_ai_sync()
         self._refresh_subscription()
         self._boot_animate()
         # Layout of the blocks above is not final yet at mount; decide about the
@@ -601,8 +597,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         return scanning, progress
 
     def on_show(self) -> None:
-        """On show — resync the AI status and the proxy state."""
-        self._update_ai_status()
+        """On show — resync the proxy state and repaint the live indicators."""
         self._refresh_subscription()
         self._fit_matrix()
         # The proxy may have been started/stopped while this screen was unmounted; both
@@ -627,10 +622,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             logger.debug("dashboard: matrix column not found: %s", exc)
             return
         column.display = self.app.size.height >= 46
-
-    def _sync_ai_ui(self) -> None:
-        """Re-render the AI status row (called by AiModeSyncMixin)."""
-        self._update_ai_status()
 
     @on(ToolbarButton.Pressed, "#btn-new-project")
     def on_btn_new_project(self, _: ToolbarButton.Pressed) -> None:
@@ -704,35 +695,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
         else:
             self.notify_user(f"Opened: {os.path.basename(path)}", timeout=3)
 
-    def _update_ai_status(self) -> None:
-        """Refresh the AI status row in the STATUS block."""
-        try:
-            from pentool.services.ai.factory import ai_setup_required
-
-            cfg = getattr(self.app, "_cfg", None)
-            ai_enabled = getattr(cfg, "ai_enabled", False) if cfg else False
-            needs_setup = ai_setup_required()
-            model_ready = not needs_setup  # AI enabled & model present
-
-            ai_running = False
-            try:
-                from pentool.services.ai import provider as ai_provider
-
-                check = getattr(ai_provider, "is_model_running", None) or getattr(ai_provider, "is_mcp_running", None)
-                ai_running = bool(check()) if callable(check) else False
-            except Exception as exc:
-                # Treated as "not running" — the safe outcome, but the indicator can
-                # lie towards "OFF" while the backend is alive.
-                logger.debug("dashboard: AI state unknown, showing OFF: %s", exc)
-            try:
-                self.update_ai_status(running=ai_running, ready=ai_enabled and model_ready)
-            except Exception as exc:
-                logger.debug("dashboard: AI status row not updated: %s", exc)
-        except Exception as exc:
-            # The whole block is the AI status. A failure means the dashboard
-            # no longer reflects reality; without this log it cannot be noticed.
-            logger.debug("dashboard: AI status block failed: %s", exc)
-
     @work(group="dashboard-boot")
     async def _boot_animate(self) -> None:
         """Type the welcome message into the feed gradually.
@@ -779,7 +741,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             # Tick once per second: a silently broken tick is "the chart is not
             # running", and it also zeroes the packet counter for good.
             logger.debug("dashboard: tick failed: %s", exc)
-        self._update_ai_status()
 
     @work(group="dashboard-stats", exclusive=True)
     async def _load_stats_bg(self) -> None:
@@ -879,7 +840,7 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             self.query_one(f"#{widget_id}", Static).update(f"[{color}]●[/{color}] {label}")
         except NoMatches as exc:
             # The indicator will keep its previous state (for example "OFF" while
-            # AI is enabled).
+            # traffic is running).
             logger.debug("dashboard: LED %s not set: %s", widget_id, exc)
 
     def push_request(self, method: str, url: str, status: int = 0) -> None:
@@ -984,20 +945,6 @@ class DashboardScreen(AiModeSyncMixin, ModuleScreen):
             )
         else:
             self._set_led_bar("led-spider-bar", "dim", "Spider: [dim]IDLE[/dim]")
-
-    def update_ai_status(self, running: bool, ready: bool = False) -> None:
-        """Update the AI LED. running=True → AI backend alive; otherwise
-        ready=True (AI enabled + model present) → READY (needs start), else OFF."""
-        if running:
-            self._set_led_bar("led-ai-bar", "bold green", "AI: [bold green]RUNNING[/bold green]")
-        elif ready:
-            self._set_led_bar("led-ai-bar", "cyan", "AI: [cyan]READY[/cyan]")
-        else:
-            self._set_led_bar("led-ai-bar", "dim", "AI: [dim]OFF[/dim]")
-
-    def update_mcp_status(self, running: bool, ready: bool = False) -> None:
-        """Backward-compatible alias for :meth:`update_ai_status`."""
-        self.update_ai_status(running=running, ready=ready)
 
     async def reload_from_project(self, db_path: str) -> None:
         """Recount findings and traffic for the project that is now open."""
