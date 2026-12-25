@@ -5,16 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pentool"
 version = "0.7.0"
-description = "Modern Web Pentesting TUI - Professional security testing tool"
+description = "Terminal web-pentesting suite: proxy, Repeater, Intruder, scanner and AI assistant, plus an MCP server for AI agents"
 authors = [
     {name = "Pentool Team", email = "support@pentool.pro"}
 ]
 readme = "README.md"
 license = {text = "AGPL-3.0"}
 requires-python = ">=3.10"
-keywords = ["pentesting", "security", "burp", "proxy", "scanner", "intruder"]
+keywords = [
+    "pentesting", "security", "burp", "proxy", "scanner", "intruder", "mcp", "ai", "ai-agents",
+    "model-context-protocol", "terminal", "tui", "security-tools", "pentest",
+]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "Topic :: Security",
@@ -59,7 +62,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/DrXOps/pentool"
+Homepage = "https://pentool.pro"
+Documentation = "https://pentool.pro"
 Repository = "https://github.com/DrXOps/pentool"
 Issues = "https://github.com/DrXOps/pentool/issues"
 Changelog = "https://github.com/DrXOps/pentool/blob/main/CHANGELOG.md"

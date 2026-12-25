@@ -128,10 +128,14 @@ installed or required at runtime.
 
 The Agent MCP server and skills live in the separate `pentool-mcp` package
 (`uv tool install pentool-mcp`; then `pentool-mcp install --harness claude-code --dir .`):
-native Linux/macOS (and core-only native Windows) run `pentool-mcp serve --project <abs path> --read-only`;
-Windows harnesses use `--mode wsl` (`wsl.exe -e bash -lc` with `/mnt/c/...` paths); Docker
-uses `docker run -i --rm` without `-t`, mounting the project as `/data` and the license
-file read-only (never keys in manifests).
+- **Harnesses (4)**: `claude-code`, `cursor`, `codex`, `dsh` (`--harness auto` detects the client).
+- **Skills (4)**: `pentool-recon`, `pentool-scan`, `pentool-proxy`, `pentool-report`; built-in
+  docs tools `docs_list`, `docs_search`, `docs_read`.
+- **Native Linux/macOS** (and core-only native Windows) run `pentool-mcp serve --project <abs path> --read-only`.
+- **Windows via WSL2** harnesses use `--mode wsl` (`wsl.exe -e bash -lc` with `/mnt/c/...` paths).
+- **Docker** uses `docker run -i --rm` without `-t`, mounting the project as `/data` and the license
+  file read-only (never keys in manifests); image tags `1.0.3`, `1`, `latest`
+  (`ghcr.io/drxops/pentool-mcp:1.0.3`).
 
 ---
 

@@ -214,20 +214,21 @@ docker compose up
 
 ### Agent MCP in Docker (stdio)
 
-The Agent MCP server ships as `pentool-mcp` and works as a Docker stdio transport.
-Use `-i` and **never** `-t` (a TTY corrupts JSON-RPC on stdout). Mount the project
-directory as `/data` and the license file read-only; never put a license key in a
+The Agent MCP server ships as `pentool-mcp` and works as a Docker stdio transport
+(tags: `1.0.3`, `1`, `latest`; 47 tools, 4 skills, 4 harnesses: `claude-code`, `cursor`,
+`codex`, `dsh`). Use `-i` and **never** `-t` (a TTY corrupts JSON-RPC on stdout). Mount the
+project directory as `/data` and the license file read-only; never put a license key in a
 manifest:
 
 ```bash
 docker run -i --rm \
   -v "$PWD/projects:/data" \
   -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
-  ghcr.io/drxops/pentool-mcp:1.0.0 \
+  ghcr.io/drxops/pentool-mcp:1.0.3 \
   serve --project /data/pentool.db --read-only --export-dir /data/exports
 ```
 
-For native or WSL2 harness installs use `pentool-mcp install --mode native|wsl|docker`.
+For native or WSL2 harness installs use `pentool-mcp install --harness claude-code|cursor|codex|dsh --mode native|wsl|docker`.
 Lightpanda JS rendering is Linux/WSL only (Windows/macOS fall back to plain HTTP);
 `pentool-ml` is the optional local AI sidecar and model weights are private.
 

@@ -130,10 +130,14 @@ pentool ai status   # показывает состояние ML-бэкенда,
 
 Сервер Agent MCP и навыки живут в отдельном пакете `pentool-mcp`
 (`uv tool install pentool-mcp`; затем `pentool-mcp install --harness claude-code --dir .`):
-нативно Linux/macOS (и core-only Windows) запускают `pentool-mcp serve --project <abs path> --read-only`;
-харнессы в Windows используют `--mode wsl` (`wsl.exe -e bash -lc` с путями `/mnt/c/...`); Docker
-использует `docker run -i --rm` без `-t`, монтируя проект как `/data` и файл лицензии
-только для чтения (ключи никогда не пишутся в манифесты).
+- **Харнессы (4)**: `claude-code`, `cursor`, `codex`, `dsh` (`--harness auto` определяет клиент).
+- **Навыки (4)**: `pentool-recon`, `pentool-scan`, `pentool-proxy`, `pentool-report`; встроенные
+  docs-инструменты `docs_list`, `docs_search`, `docs_read`.
+- **Нативно Linux/macOS** (и core-only Windows) запускают `pentool-mcp serve --project <abs path> --read-only`.
+- **Харнессы в Windows** используют `--mode wsl` (`wsl.exe -e bash -lc` с путями `/mnt/c/...`).
+- **Docker** использует `docker run -i --rm` без `-t`, монтируя проект как `/data` и файл лицензии
+  только для чтения (ключи никогда не пишутся в манифесты); теги образа `1.0.3`, `1`, `latest`
+  (`ghcr.io/drxops/pentool-mcp:1.0.3`).
 
 ---
 

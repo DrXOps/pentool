@@ -320,25 +320,32 @@ See [CI/CD Guide](CI_CD.md) for GitHub Actions and GitLab CI examples.
 
 ### Agent MCP: native / WSL2 / Docker
 
-The Agent MCP server and skills live in the separate `pentool-mcp` package:
+The Agent MCP server and skills live in the separate `pentool-mcp` package (47 tools over
+stdio, read-only by default):
 
 ```bash
 uv tool install pentool-mcp
-pentool-mcp install --harness claude-code --dir .
+pentool-mcp install --harness claude-code --dir .   # or: cursor | codex | dsh | auto
 ```
 
+- **Harnesses (4)**: `claude-code` (`.claude/skills/` + `.mcp.json`), `cursor`
+  (`.cursor/rules/*.mdc` + `.cursor/mcp.json`), `codex` (`AGENTS.md` block + `.codex/mcp.json`),
+  `dsh` (`pentool/skills/` + `.mcp.json`); `--harness auto` detects the client.
+- **Skills (4)**: `pentool-recon`, `pentool-scan`, `pentool-proxy`, `pentool-report`. Built-in
+  docs tools: `docs_list`, `docs_search`, `docs_read` (offline docs corpus).
 - **Native Linux/macOS** (and native Windows core-only, without JS rendering):
   `.mcp.json` uses `pentool-mcp serve --project <abs path> --read-only`.
 - **Windows via WSL2**: `pentool-mcp install --harness claude-code --dir <project> --mode wsl`
   (or `scripts/install.ps1 -Mode wsl -ProjectDir C:\\path`) writes a `wsl.exe -e bash -lc`
   command with `/mnt/c/...` paths.
-- **Docker** (stdio transport): run with `-i` and **without** `-t`:
+- **Docker** (stdio transport): run with `-i` and **without** `-t` (tags: `1.0.3`, `1`,
+  `latest`):
 
   ```bash
   docker run -i --rm \
     -v "$PWD/projects:/data" \
     -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
-    ghcr.io/drxops/pentool-mcp:1.0.0 \
+    ghcr.io/drxops/pentool-mcp:1.0.3 \
     serve --project /data/pentool.db --read-only --export-dir /data/exports
   ```
 

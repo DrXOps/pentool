@@ -117,7 +117,7 @@ def test_pentool_mcp_independent_version_pins_core() -> None:
     mcp_data = _load(mcp_pyproject)
     assert mcp_data["project"]["name"] == "pentool-mcp"
     mcp_version = mcp_data["project"]["version"]
-    assert mcp_version == "1.0.2"
+    assert mcp_version == "1.0.3"
     parsed = _parse_version(mcp_version)
     assert parsed is not None
     assert parsed[0][0] == 1, f"pentool-mcp uses its own 1.x version, got {mcp_version}"

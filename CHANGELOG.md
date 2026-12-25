@@ -7,6 +7,26 @@ All notable changes to Pentool are documented here. The format follows
 Earlier releases are available on the
 [GitHub releases page](https://github.com/DrXOps/pentool/releases).
 
+## [Unreleased]
+
+Presentation and machine-discoverability pass (no product code changes):
+
+- **README**: new "Agent MCP, core and the ecosystem" section (links to `pentool-mcp`,
+  `pentool-core`, `pentool-ml`, Docker image, one-command install, ecosystem diagram); honest
+  Lightpanda wording for Spider; OAST Collaborator (PRO) feature bullet.
+- **Docs site** (`pentool.pro`): new `#mcp` section (47 tools, 4 skills, 4 harnesses, install
+  commands), "Eleven tabs, eleven jobs" + Collab card, honest local-AI wording (weights
+  distributed separately), optional MCP Docker note next to the no-Docker TUI line;
+  `robots.txt`, `sitemap.xml` (en/ru/zh/hi with hreflang), 1200×630 OG image, `og:image`
+  dimensions, `twitter:image` and JSON-LD `SoftwareApplication`.
+- **Installation / CI docs** (en/ru): all 4 harnesses (`claude-code`, `cursor`, `codex`, `dsh`),
+  4 skills, GHCR tag `1.0.3` (`:1`, `:latest`), native/WSL2/Docker delivery modes.
+- **Package metadata** (`pyproject.toml`): description names the MCP server for agents,
+  keywords include `mcp`, `ai`, `ai-agents`, `model-context-protocol`, `terminal`, `tui`,
+  Homepage/Documentation point at `pentool.pro`, `Development Status :: 4 - Beta`.
+- **LICENSE**: canonical full GNU AGPL-3.0 text (GitHub license detection now reports AGPL-3.0).
+- **Version matrix**: expects `pentool-mcp` 1.0.3 (independent 1.0.x line).
+
 ## [0.7.0] - 2026-12-24
 
 The split release: the Agent MCP server moves out into its own package and repository

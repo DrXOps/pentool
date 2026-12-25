@@ -68,9 +68,13 @@ measured on — on every platform, including Windows through WSL.
 - **🔍 Scanner** — active and passive analysis: SQLi, XSS, SSTI, LFI, RCE, SSRF, XXE, CORS,
   JWT flaws and more; context-aware payloads, WAF bypass, time-based and boolean-blind
   techniques.
-- **🕷 Spider** — crawl pages, forms, API endpoints and JS files, with JavaScript rendering
-  (Lightpanda, built in).
+- **🕷 Spider** — crawl pages, forms, API endpoints and JS files, with optional JavaScript
+  rendering via Lightpanda (binary installed on consent; Linux/WSL only, plain HTTP fallback
+  elsewhere).
 - **🎯 Target / Site Map** — build a site map from proxy traffic, manage scope, filter hosts.
+- **🤝 OAST Collaborator (PRO)** — capture URL, Sent/Received counters and the Collab tab
+  (hotkey `L`); interactions received at the end of a scan become `oast` findings. Honest limit:
+  path-based capture URLs catch HTTP callbacks, not DNS-only lookups.
 - **🧭 Recon (PRO)** — subdomains via certificate transparency and AI, CDN detection, real
   IP discovery; findings land in Target with a `source=recon` marker.
 - **🔐 Decoder · Comparer · Sequencer** (Utils) — 19 encode/decode/hash operations with
@@ -82,6 +86,33 @@ measured on — on every platform, including Windows through WSL.
 - **📦 One-line install** — `uv tool install pentool` on Linux, macOS and Windows (WSL).
 - **🆓 Open source + PRO extensions** — the base is free and open; PRO unlocks advanced
   features and funds development.
+
+---
+
+## Agent MCP, core and the ecosystem
+
+- **🤖 Agent MCP — [`pentool-mcp`](https://github.com/DrXOps/pentool-mcp)** — the official MCP
+  server (47 tools over stdio: read findings and proxy history, run scoped scans, Repeater,
+  Intruder, Spider), 4 agent skills, harness adapters for Claude Code, Cursor, Codex and DSH,
+  and a one-command installer:
+  `uv tool install pentool-mcp && pentool-mcp install --harness claude-code`. Read-only by
+  default, project scope guard, JSONL audit log. `pentool-mcp` on PyPI ·
+  `ghcr.io/drxops/pentool-mcp` (Docker, stdio via `docker run -i`). `pentool mcp serve` in this
+  package is only a migration stub since 0.7.0 — the agent server lives in `pentool-mcp`.
+- **🧱 [`pentool-core`](https://github.com/DrXOps/pentool-core)** — shared core library (config,
+  storage, API, services, modules, proxy) without TUI dependencies; installed automatically as a
+  dependency of `pentool` and `pentool-mcp`.
+- **🧠 [`pentool-ml`](https://github.com/DrXOps/pentool-ml)** — optional local AI/ML backend
+  (HTTP on 127.0.0.1) behind the AI gateway. Code is public; pre-trained model weights and
+  datasets are distributed privately. Without model files AI degrades gracefully.
+- **📦 Docker** — `docker build -t pentool .` for the TUI/CLI, or the optional MCP image
+  `ghcr.io/drxops/pentool-mcp` (`docker run -i --rm`, no `-t`); the TUI itself needs no Docker.
+
+```
+pentool (TUI + CLI) ──┬─> pentool-core (shared core) <─ pentool-pro (private wheels)
+pentool-mcp (MCP) ────┘
+pentool-ml (optional local model sidecar) <─ pentool-core AI gateway
+```
 
 ---
 

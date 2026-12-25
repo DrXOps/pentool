@@ -101,6 +101,24 @@ pipeline {
 0 6 * * *  pentool --url https://example.com --headless --output /var/reports/$(date +%F).json
 ```
 
+## Agent MCP in Docker (stdio)
+
+The Agent MCP server ships as `pentool-mcp` (47 tools, 4 skills: `pentool-recon`, `pentool-scan`,
+`pentool-proxy`, `pentool-report`; 4 harnesses: `claude-code`, `cursor`, `codex`, `dsh`) and
+works as a Docker stdio transport (tags `1.0.3`, `1`, `latest`). Use `-i` and never `-t`:
+
+```bash
+docker run -i --rm \
+  -v "$PWD/projects:/data" \
+  -v "$HOME/.pentool/license.dat:/run/secrets/pentool-license:ro" \
+  ghcr.io/drxops/pentool-mcp:1.0.3 \
+  serve --project /data/pentool.db --read-only --export-dir /data/exports
+```
+
+For native or WSL2 installs use `pentool-mcp install --harness claude-code|cursor|codex|dsh --mode native|wsl|docker`.
+Lightpanda JS rendering is Linux/WSL only; `pentool-ml` is the optional local AI sidecar and
+model weights are private.
+
 ## Reading the report
 
 `result.json` lists findings with severity, name, and URL. Feed it into your
