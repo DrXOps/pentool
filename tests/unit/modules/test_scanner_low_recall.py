@@ -195,23 +195,61 @@ async def test_time_blind_requires_repeat_and_fresh_baseline(monkeypatch) -> Non
     slow = [0.0, 3.0, 0.0, 3.1, 0.0, 3.05]
     assert await run(monkeypatch, slow) is None
 
-    # Load-induced spike: payload looks slow but the fresh baseline samples are
+    # Load-induced spike: payload looks slow, but the fresh baseline samples are
     # just as slow, so the sweep aborts and the probe is NOT reported.
-    # calls: baseline x3, payload (5s), fresh baseline x2 (6s, 6s) -> abort
-    load = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.0, 20.0, 26.0, 30.0, 36.0]
+    # calls: baseline x3, payload (5s), control (0s), fresh baseline x2 (6s, 6s) -> abort
+    load = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.0, 16.0, 16.01, 20.0, 26.0, 30.0, 36.0]
     assert await run(monkeypatch, load) is None
 
-    # Genuine delay: payload is slow twice while fresh baseline samples are
-    # fast and the two delays are consistent.
-    real = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 15.1, 20.0, 20.01, 22.0, 22.02, 30.0, 35.2]
+    # Genuine delay: payload is slow three times (initial + two repeats), the
+    # same-length benign control is fast, fresh baseline samples are fast.
+    real = [
+        0.0,
+        0.01,
+        0.0,
+        0.02,
+        0.0,
+        0.01,  # baseline x3
+        10.0,
+        15.1,  # payload (5.1s)
+        16.0,
+        16.01,  # benign control (0.01s)
+        20.0,
+        20.01,
+        22.0,
+        22.02,  # fresh baseline x2
+        30.0,
+        35.2,  # repeat 1 (5.2s)
+        40.0,
+        45.3,  # repeat 2 (5.3s)
+    ]
     hit = await run(monkeypatch, real)
     assert hit is not None
     _mutated, payload, base_now, threshold, elapsed, _label, _resp = hit
     assert payload == "' AND SLEEP(5)--"
     assert elapsed >= 4.5 and base_now < 1.0 and threshold >= 4.5
 
-    # Inconsistent repeat (13s then 2s): a single spike is not confirmed.
-    flaky = [0.0, 0.01, 0.0, 0.02, 0.0, 0.01, 10.0, 23.0, 30.0, 30.01, 32.0, 32.02, 40.0, 42.0]
+    # Inconsistent repeat (13s then 2s, 3s): a single spike is not confirmed.
+    flaky = [
+        0.0,
+        0.01,
+        0.0,
+        0.02,
+        0.0,
+        0.01,
+        10.0,
+        23.0,
+        24.0,
+        24.01,
+        25.0,
+        25.01,
+        26.0,
+        26.02,
+        30.0,
+        32.0,
+        34.0,
+        37.0,
+    ]
     assert await run(monkeypatch, flaky) is None
 
 
