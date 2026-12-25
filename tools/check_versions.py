@@ -10,7 +10,7 @@ exist):
   agree with pentool-core/pyproject.toml.
 - pentool-core (CORE_ROOT): pyproject.toml version, which must equal the
   pentool package version on the shared release train (strict equality for the
-  0.7.0 release) and satisfy the `pentool-core` dependency pin in
+  0.7.x train) and satisfy the `pentool-core` dependency pin in
   pentool/pyproject.toml; must also equal the editable lock entry in uv.lock.
 - pentool-mcp (MCP_ROOT, skipped with a note if checkout is absent):
   independent version line (1.0.x) shared by pyproject.toml,

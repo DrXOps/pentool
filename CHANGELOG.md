@@ -7,9 +7,63 @@ All notable changes to Pentool are documented here. The format follows
 Earlier releases are available on the
 [GitHub releases page](https://github.com/DrXOps/pentool/releases).
 
-## [Unreleased]
+## [0.7.1] - 2026-12-25
 
-Presentation and machine-discoverability pass (no product code changes):
+Scanner recall/quality train, ML Phase 1 hooks (all default OFF until the after8 bench
+finalizes the values — see TBD note below) and the presentation pass.
+
+### Scanner (PRO)
+
+- **Auth/session & crawl**: verified session cookie for probes and real Set-Cookie
+  propagation; logout/static form actions and login endpoints skipped; POST form
+  extraction keeps real form actions and the final redirected URL; distinct path targets
+  kept (e.g. VAmPI `/users/v1/<name>` path point), reused SiteMap/cache POST forms
+  preserved.
+- **Recall fixes**: SQLi error/boolean/time-based neutral-control baselines plus
+  login-bypass / JSON login detection; XSS context sweep with payload cap and
+  PHP warning/include-error echo rejection; SSRF indicator payload/scheme-URL echo strip,
+  seed-internal control and local-fetch differential; RCE output-echo strip and
+  time-based confirmation (benign same-length control, two fresh fast baselines, two
+  consistent slow repeats, PHP-error page rejection); broken_auth stripped-auth/bypass/
+  verb probes opt out of shared extra headers (`skip_extra_headers`), login-redirect
+  treated as protected, same-page identity/state-delta guard; generic path points skip
+  page/script extensions so traversal payloads no longer leak into URL paths.
+- **Budget & performance**: request budget defaults 200k total / 100k per-target /
+  30k per-check with per-URL-prefix target buckets; `ScanConfig` overrides unchanged
+  (`0` = unlimited).
+- **ML Phase 1 hooks** (wired via `ScanConfig`: `early_stop_cap`, `payload_order`,
+  `ml_triage_mode`, `scan_stats_path`; all default OFF):
+  - per-task scan stats (`attempts_sent`, `hit_index`, `stop_reason`, `check`,
+    `primary_type`, `finding_count`, `elapsed_ms`; JSON at `scan_stats_path` and
+    `get_scan_stats()` on engine/orchestrator/ScannerAPI);
+  - AttemptGate early-stop with a login-bypass exemption floor (70 attempts) for SQLi
+    login/credential tasks so the structured login-bypass phase is not cut off;
+  - PayloadOrderer prior-family ordering (xss alert, lfi `/etc/passwd`, rce `id`,
+    sqli tautology/union/quote first; deterministic, no payload removed);
+  - FindingTriage proof-filter rules (`off` / `advisory` / `enforce`): drops residual
+    noise classes (`ssrf_indicator_echo`, `broken_auth_auth_page`, `xss_php_error_echo`,
+    `host_header_info`) only with weak evidence; advisory adds `ml_triage` marker + tag
+    without dropping; time-based findings are never rule-dropped.
+- **Phase 2 quick wins**:
+  - path-point static-extension gate (default ON): generic path-point mutations are
+    skipped for static file extensions (`.md`, `.bak`, `.old`, `.pyc`, `.gg`, images,
+    fonts, archives, `.pdf`, `.map`, `.json`, plus page/script extensions); extensionless
+    API path parameters (VAmPI `/users/v1/<name>`, Juice `/api/...`) keep their point
+    (after7: 16 632 requests / 10.6 % saved, 0 findings lost);
+  - template dedup (`dedup_tasks`, default OFF = dry-run counters): one task per
+    identical `(method, path, point_kind, point_name, check)` shape keeps the
+    lexicographically first URL representative; `scan_stats` exposes `duplicate_groups`,
+    `dedup_saved` and `dedup_applied` (after7: 157 147 → 114 006 attempts, −27.5 %, all
+    findings kept);
+  - login-bypass exemption verified live on Juice JSON login with `early_stop_cap=12` +
+    `payload_order=prior`: `email` finding at attempt 5 (hit_index 5), `password` task
+    capped at 70 (`early_stop`), expected after8 TP 35/35 at ~23.4k requests.
+- **TBD after after8 bench**: final default values for `early_stop_cap` (candidate 12),
+  `payload_order` (candidate `prior`), `ml_triage_mode` (candidate `advisory`) and
+  `dedup_tasks` (candidate off/true after dry-run check) — placeholders, to be finalized
+  from the after8 measurement.
+
+### Presentation and machine-discoverability pass (no product code changes)
 
 - **README**: new "Agent MCP, core and the ecosystem" section (links to `pentool-mcp`,
   `pentool-core`, `pentool-ml`, Docker image, one-command install, ecosystem diagram); honest

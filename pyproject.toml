@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pentool"
-version = "0.7.0"
+version = "0.7.1"
 description = "Terminal web-pentesting suite: proxy, Repeater, Intruder, scanner and AI assistant, plus an MCP server for AI agents"
 authors = [
     {name = "Pentool Team", email = "support@pentool.pro"}
