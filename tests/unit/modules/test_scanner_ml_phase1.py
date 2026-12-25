@@ -66,7 +66,11 @@ class _FakeClient:
         from urllib.parse import parse_qs, urlparse
 
         values = [v for vs in parse_qs(urlparse(request.url or "").query).values() for v in vs]
-        body = "<html>ok</html>" if (not values or any(v in {"test", "1", "x"} for v in values)) else "<html>mutated</html>"
+        body = (
+            "<html>ok</html>"
+            if (not values or any(v in {"test", "1", "x"} for v in values))
+            else "<html>mutated</html>"
+        )
         return ParsedResponse(200, "OK", {}, body)
 
     async def get(self, url, headers=None, **kwargs):
@@ -197,7 +201,15 @@ async def test_scan_stats_analyze_branch_and_file(tmp_path) -> None:
     assert stats_path.is_file()
     data = json.loads(stats_path.read_text(encoding="utf-8"))
     assert data["schema"] == "pentool.scan_stats.v1"
-    assert data["config"] == {"early_stop_cap": 0, "payload_order": "off", "ml_triage_mode": "off"}
+    assert data["config"] == {
+        "early_stop_cap": 0,
+        "payload_order": "off",
+        "ml_triage_mode": "off",
+        "dedup_tasks": False,
+    }
+    assert data["summary"]["duplicate_groups"] == 0
+    assert data["summary"]["dedup_saved"] == 0
+    assert data["summary"]["dedup_applied"] is False
     assert data["summary"]["tasks_total"] == 1
     assert data["summary"]["tasks_with_findings"] == 1
     task = data["tasks"][0]

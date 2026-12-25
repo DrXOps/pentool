@@ -13,8 +13,9 @@
 - mutator: generic string path points are skipped for server-side page/script
   extensions (.php/.phtml/.asp/.aspx/.jsp/.html/.htm/.xhtml/.yml/.yaml/.xml/
   .css/.js/.txt) so traversal payloads no longer leak into URL paths (DVWA
-  after5: 12,152 × 404); VAmPI /users/v1/<name> and Juice /ftp/*.md/.bak keep
-  their path points.
+  after5: 12,152 × 404). (Phase 2 extended the gate to static file extensions
+  .md/.bak/.pyc/.gg/... — see test_scanner_phase2_fixes.py; VAmPI
+  /users/v1/<name> extensionless path points are kept.)
 """
 
 from __future__ import annotations
@@ -225,10 +226,14 @@ def test_page_extension_segments_are_not_generic_path_points() -> None:
         pts = [p for p in mutator.extract_points(_req(url)) if p.kind == "path"]
         assert pts == [], f"{url} must not produce a generic path point (got {pts})"
 
-    # Parameter-like / file-payload path segments keep their points.
+    # Extensionless parameter-like segments keep their points; static file
+    # extensions (.md/.bak/...) are skipped by the Phase 2 static-ext gate.
     vampi = [p for p in mutator.extract_points(_req("http://v/users/v1/name1%27")) if p.kind == "path"]
     assert [p.name for p in vampi] == ["path[2]"]
-    juice = [p for p in mutator.extract_points(_req("http://shop/ftp/package.json.bak%2500.md")) if p.kind == "path"]
-    assert juice and juice[0].name == "path[1]"
-    juice_md = [p for p in mutator.extract_points(_req("http://shop/ftp/acquisitions.md")) if p.kind == "path"]
-    assert juice_md and juice_md[0].name == "path[1]"
+    for static_url in (
+        "http://shop/ftp/package.json.bak%2500.md",
+        "http://shop/ftp/acquisitions.md",
+        "http://shop/ftp/encrypt.pyc",
+        "http://shop/ftp/eastere.gg",
+    ):
+        assert [p for p in mutator.extract_points(_req(static_url)) if p.kind == "path"] == [], static_url

@@ -66,14 +66,19 @@ def test_vampi_generic_path_segment_is_a_point_and_mutates_encoded() -> None:
     assert "127.0.0.1:8088" in mutated.url
 
 
-def test_juice_ftp_file_is_a_path_point_and_query_is_preserved() -> None:
+def test_juice_extensionless_path_point_query_preserved_and_static_file_skipped() -> None:
     mutator = RequestMutator()
+    # Static file extensions (.md/.bak/.pyc/.gg/...) are not path points (Phase 2
+    # static-ext gate); extensionless API segments keep their point.
     ftp_req = _req("http://shop/ftp/package.json.bak%2500.md")
-    ftp_points = [p for p in mutator.extract_points(ftp_req) if p.kind == "path"]
-    assert ftp_points and ftp_points[0].name == "path[1]", ftp_points
-    assert ftp_points[0].original_value.startswith("package.json.bak")
-    mutated_ftp = mutator.mutate(ftp_req, ftp_points[0], "../../../../etc/passwd")
-    assert "/ftp/../../../../etc/passwd" in mutated_ftp.url, mutated_ftp.url
+    assert [p for p in mutator.extract_points(ftp_req) if p.kind == "path"] == []
+
+    api_req = _req("http://shop/api/Users")
+    api_points = [p for p in mutator.extract_points(api_req) if p.kind == "path"]
+    assert api_points and api_points[0].name == "path[1]", api_points
+    assert api_points[0].original_value == "Users"
+    mutated_api = mutator.mutate(api_req, api_points[0], "../../../../etc/passwd")
+    assert "/api/../../../../etc/passwd" in mutated_api.url, mutated_api.url
 
     # numeric segment keeps working and the query string survives mutation
     num_req = _req("https://example.test/api/123?q=hello")
