@@ -9,7 +9,6 @@
   "pentool/cli/scan.py": 96,
   "pentool/cli/scan_runner.py": 237,
   "pentool/plugins/example_plugin.py": 40,
-  "pentool/t.py": 273,
   "pentool/tui/__init__.py": 5,
   "pentool/tui/app.py": 2383,
   "pentool/tui/app_proxy_feed.py": 456,
