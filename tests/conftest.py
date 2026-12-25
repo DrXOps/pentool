@@ -32,17 +32,17 @@ TEST_HOME = Path(tempfile.gettempdir()) / "pentool-test-home"
 TEST_HOME.mkdir(parents=True, exist_ok=True)
 os.environ["HOME"] = str(TEST_HOME)
 os.environ["USERPROFILE"] = str(TEST_HOME)
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock  # noqa: E402
 
 # PRO package paths are now extended automatically by pentool/__init__.py
 # (_bootstrap_pro) for both dev checkout (pro/ submodule) and the installed
 # end-user package (~/.pentool/pro/). No manual __path__ manipulation needed here.
-import pytest
-import pytest_asyncio
+import pytest  # noqa: E402
+import pytest_asyncio  # noqa: E402
 
-from pentool.core.config import Config, override_config
-from pentool.core.db_schema import init_db
-from pentool.utils.parser import ParsedRequest, ParsedResponse
+from pentool.core.config import Config, override_config  # noqa: E402
+from pentool.core.db_schema import init_db  # noqa: E402
+from pentool.utils.parser import ParsedRequest, ParsedResponse  # noqa: E402
 
 
 @pytest.fixture(scope="session")

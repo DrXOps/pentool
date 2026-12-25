@@ -82,9 +82,7 @@ async def test_bind_failure_message_names_the_port(monkeypatch, capsys):
 
     out = capsys.readouterr()
     text = "\n".join([out.out, out.err, " ".join(captured)])
-    assert str(port) in text or "port" in text.lower(), (
-        f"failed-bind message should name port {port}; got: {text!r}"
-    )
+    assert str(port) in text or "port" in text.lower(), f"failed-bind message should name port {port}; got: {text!r}"
 
 
 async def test_free_port_after_failure_succeeds(monkeypatch):

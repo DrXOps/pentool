@@ -95,6 +95,10 @@ async def test_events_from_another_editor_are_ignored() -> None:
     app = _App()
     async with app.run_test(size=(200, 60)) as pilot:
         screen, _area = await _mounted(pilot)
+        # Drain any initial editor messages before installing the spy, so only
+        # the foreign-editor events can reach it.
+        await pilot.pause()
+        await pilot.pause()
         calls: list[int] = []
         screen._update_payload_select = lambda: calls.append(1)  # type: ignore[method-assign]
 

@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from textual.events import Key
+from textual.geometry import Size
 from textual.widgets import Static
 
 from pentool.tui.widgets.context_menu import ContextMenu
@@ -101,7 +102,23 @@ class TestDismiss:
 
 class TestFixPosition:
     def test_no_crash_on_bad_size(self, menu: ContextMenu) -> None:
-        menu._fix_position()
+        """A bad/zero menu size is clamped inside a tiny screen, not left off-screen."""
+        menu._menu_x = 18
+        menu._menu_y = 4
+        mock_app = MagicMock()
+        mock_app.size.width = 20
+        mock_app.size.height = 5
+        with (
+            patch("textual.widget.Widget.app", new=mock_app, create=True),
+            patch("textual.widget.Widget.size", new=Size(30, 0)),
+            patch("pentool.tui.widgets.context_menu.logger") as mock_logger,
+        ):
+            menu._fix_position()
+
+        # width 30 > screen 20 → x = max(0, 20-30) = 0; height 0 falls back to
+        # len(items)+2 = 4 → y = max(0, 5-4) = 1; no exception logged.
+        assert menu.styles.offset == (0, 1)
+        mock_logger.debug.assert_not_called()
 
 
 class TestKeyNavigation:

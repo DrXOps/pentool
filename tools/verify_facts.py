@@ -106,13 +106,22 @@ def license_trial() -> tuple[bool, str]:
 
 
 def license_cli() -> tuple[bool, str]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    core_root = ROOT.parent / "pentool-core"
+    if core_root.is_dir() and str(core_root) not in sys.path:
+        sys.path.insert(1, str(core_root))
     try:
         from pentool.cli.main import cli
     except Exception as exc:  # noqa: BLE001 - a missing CLI is the finding
         return False, f"CLI не импортируется: {exc}"
-    commands = sorted(getattr(cli, "commands", {}))
-    ok = commands == ["license"]
-    return ok, f"подключено к корню: {commands}"
+    root_commands = getattr(cli, "commands", {})
+    commands = sorted(root_commands)
+    group = root_commands.get("license")
+    subcommands = sorted(getattr(group, "commands", {})) if group is not None else []
+    expected = ["activate", "deactivate", "status", "trial"]
+    ok = "license" in commands and subcommands == expected
+    return ok, f"подключено к корню: {commands}; подкоманды license: {subcommands}"
 
 
 def license_texts() -> tuple[bool, str]:
@@ -253,36 +262,58 @@ def tui_dead_code() -> tuple[bool, str]:
 
 def recon_prompts() -> tuple[bool, str]:
     local_module = _exists("pro/pentool/modules/ai_discovery/prompts.py")
-    registry = _read("pentool/services/ai/prompts.py")
-    tasks = [name for name in ("discovery_subdomains", "discovery_endpoints", "discovery_params") if name in registry]
-    return not local_module and len(tasks) == 3, f"локальный prompts.py: {local_module}; задач в реестре: {tasks}"
+    registry_path = ROOT.parent / "pentool-core" / "pentool/services/ai/prompts.py"
+    registry = (
+        registry_path.read_text(encoding="utf-8")
+        if registry_path.is_file()
+        else _read("pentool/services/ai/prompts.py")
+    )
+    has_discovery = 'name="discovery"' in registry or "name='discovery'" in registry
+    return (
+        not local_module and has_discovery,
+        f"локальный prompts.py: {local_module}; discovery в реестре: {has_discovery}",
+    )
 
 
 def proxy_history_counter() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/proxy/history_view.py")
     screen = _read("pentool/tui/screens/proxy/screen.py")
-    # Step 6.2: the per-table state and both pipelines live in one object; the screen
-    # keeps thin delegations. So the "one implementation" checks now look at
-    # history_tab.py, and the screen must NOT contain a second copy of them.
+    view = _read("pentool/tui/screens/proxy/history_view.py") if module else ""
+    pipeline = _read("pentool/tui/screens/proxy/history_pipeline.py")
     tab_module = _exists("pentool/tui/screens/proxy/history_tab.py")
     tab = _read("pentool/tui/screens/proxy/history_tab.py") if tab_module else ""
-    two_counters = tab.count("HistoryCounter(") == 1
+    two_counters = tab.count("HistoryCounter(") == 1 and "class HistoryCounter" in view
     # No hand-rolled "Showing N of M" left anywhere in the two files.
     no_inline_text = "Showing {shown" not in screen + tab and 'f"Showing ' not in screen + tab
     delegates = tab.count("self.counter.update(") == 1
-    # Pagination window/prepend: one implementation, in the object, absent from the screen.
+    # Pagination window/prepend: one implementation, in the object, absent from the screen/pipeline.
     paging_shared = (
-        tab.count("page_window(") == 1 and tab.count("merge_older(") == 1 and screen.count("page_window(") == 0
+        tab.count("page_window(") == 1
+        and tab.count("merge_older(") == 1
+        and screen.count("page_window(") == 0
+        and pipeline.count("page_window(") == 0
     )
     # One reload pipeline and one older-page pipeline, both in the object.
     pipelines = tab.count("async def reload(") == 1 and tab.count("async def load_older(") == 1
     no_second_copy = (
         screen.count("async def _load_more_history(") == 1
-        and screen.count("_history_tab(kind).load_older(self)") == 1
-        and screen.count("_history_tab(kind).reload(self") == 1
+        and "history_pipeline.load_more_history(self, kind)" in screen
+        and "history_pipeline.reload_history(self, kind, filters, order_by, order_dir)" in screen
+        and "host._history_tab(kind).load_older(host)" in pipeline
+        and "host._history_tab(kind).reload(host" in pipeline
+        and "async def load_older(" not in screen
+        and "async def reload(" not in screen
     )
     # Row picking for both tables (step 6.3): bounds check and "same row" shortcut.
-    picking_shared = screen.count("pick_row(") >= 2
+    picking_shared = (
+        "def pick_row(" in view
+        and pipeline.count("pick_row(") >= 2
+        and screen.count("pick_row(") == 0
+        and pipeline.count("def select_row(") == 1
+        and pipeline.count("def select_ws_row(") == 1
+        and "history_pipeline.select_row(self, row_idx)" in screen
+        and "history_pipeline.select_ws_row(self, row_idx)" in screen
+    )
     # Both counters must say how to reach older pages (step 6.4).
     hint_shared = tab.count("more_available=") == 1
     ok = (
@@ -325,44 +356,103 @@ def intruder_attack_runner() -> tuple[bool, str]:
     )
 
 
+ACTIVE_TAB_FIELDS = (
+    "attack_type",
+    "payloads",
+    "active_set_idx",
+    "all_results",
+    "filtered_results",
+    "current_result",
+    "filter_spec",
+    "payload_load_in_progress",
+)
+
+
 def intruder_tab_fields() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/intruder/tab_fields.py")
     screen = _read("pentool/tui/screens/intruder/screen.py")
-    used = screen.count("_ActiveTabField(")
-    no_setters = ".setter" not in screen
-    ok = module and used >= 8 and no_setters
+    declared = [name for name in ACTIVE_TAB_FIELDS if re.search(rf"\b_{name}\s*=\s*_ActiveTabField\(", screen)]
+    setters = [name for name in ACTIVE_TAB_FIELDS if f"@_{name}.setter" in screen]
+    ok = module and len(declared) == len(ACTIVE_TAB_FIELDS) and not setters
     return (
         ok,
-        f"модуль: {module}; полей через дескриптор: {used}; пар property/setter осталось: {'нет' if no_setters else 'есть'}",
+        f"модуль: {module}; полей через дескриптор: {len(declared)}/{len(ACTIVE_TAB_FIELDS)}; "
+        f"пар property/setter у этих полей: {setters or 'нет'}",
     )
 
 
 def intruder_results_view() -> tuple[bool, str]:
     module = _exists("pentool/tui/screens/intruder/results_view.py")
+    pipeline_module = _exists("pentool/tui/screens/intruder/results_pipeline.py")
+    view = _read("pentool/tui/screens/intruder/results_view.py")
+    pipeline = _read("pentool/tui/screens/intruder/results_pipeline.py")
     screen = _read("pentool/tui/screens/intruder/screen.py")
-    delegates = "build_results_arrow(" in screen and "def _paint_results" in screen
-    single_mapper = "def _row_from_result" not in screen
-    no_inline_arrow = "pa.array(" not in screen
-    # The table repaint and the live result handler must share the visibility rule;
-    # a third inline copy in `_on_result` was found and removed in step 5.5.
-    shared_filter = screen.count("result_is_visible(") >= 2
-    # The worker prefix lives in attack_runner.py (fact `intruder.attack_runner`); the
-    # results view only needs to know that no second spelling crept into the screen.
-    single_prefix = '"intruder-attack-' not in screen
-    ok = module and delegates and single_mapper and no_inline_arrow and shared_filter and single_prefix
+    # Q4 moved the results lifecycle into ResultsPipeline: the screen keeps thin
+    # delegates to `_results()`, while results_view.py still owns the row mapper,
+    # the Arrow table builder and the visibility rule.
+    delegates = all(
+        marker in screen
+        for marker in (
+            "ResultsPipeline(self)",
+            "def _paint_results",
+            "self._results().handle_result(",
+            "self._results().apply_and_display(",
+            "self._results().paint_results(",
+            "self._results().redraw_results(",
+        )
+    )
+    pipeline_lifecycle = all(
+        marker in pipeline
+        for marker in (
+            "def handle_result(",
+            "def queue_result_row(",
+            "def flush_results(",
+            "def apply_and_display(",
+            "def paint_results(",
+            "def redraw_results(",
+        )
+    )
+    single_mapper = (
+        "def row_from_result(" in view
+        and "def row_from_result(" not in screen
+        and "def row_from_result(" not in pipeline
+    )
+    single_arrow = (
+        "def build_results_arrow(" in view
+        and "build_results_arrow(" in pipeline
+        and "pa.array(" not in screen
+        and "pa.array(" not in pipeline
+    )
+    # The live result handler and the table repaint must share the visibility rule:
+    # the pipeline calls result_is_visible() on both paths; the screen only re-exports
+    # it for existing tests and no longer filters results on its own.
+    shared_filter = pipeline.count("result_is_visible(") >= 2 and screen.count("result_is_visible(") == 0
+    # The worker prefix lives in attack_runner.py (fact `intruder.attack_runner`); no
+    # second spelling may creep into the screen or the extracted pipeline.
+    single_prefix = '"intruder-attack-' not in screen and '"intruder-attack-' not in pipeline
+    ok = (
+        module
+        and pipeline_module
+        and delegates
+        and pipeline_lifecycle
+        and single_mapper
+        and single_arrow
+        and shared_filter
+        and single_prefix
+    )
     return ok, (
-        f"модуль: {module}; экран делегирует: {delegates}; "
-        f"маппер один: {single_mapper}; Arrow в одном месте: {no_inline_arrow}; "
+        f"модуль: {module}; пайплайн: {pipeline_module}; экран делегирует: {delegates}; "
+        f"lifecycle в пайплайне: {pipeline_lifecycle}; маппер один: {single_mapper}; Arrow в одном месте: {single_arrow}; "
         f"фильтр общий: {shared_filter}; префикс воркера один: {single_prefix}"
     )
 
 
 def repo_branches() -> tuple[bool, str]:
-    """The repository has exactly one branch: ``main``.
+    """Origin has exactly two branches: ``main`` and ``develop``.
 
-    The project moved to a single-branch workflow; a leftover ``develop`` (or a
-    temporary fix branch) on origin is a regression, not a detail — it makes CI run
-    twice and lets the two branches drift apart.
+    ``develop`` is the active integration branch; ``main`` is the release branch.
+    A third branch on origin is a regression, not a detail — it makes CI run
+    twice and lets branches drift apart.
     """
     result = subprocess.run(
         ["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"],
@@ -376,7 +466,7 @@ def repo_branches() -> tuple[bool, str]:
         for name in result.stdout.split()
         if name.startswith("origin/") and not name.endswith("/HEAD")
     )
-    return heads == ["main"], f"origin heads={heads or '?'}"
+    return heads == ["develop", "main"], f"origin heads={heads or '?'}"
 
 
 def license_core() -> tuple[bool, str]:

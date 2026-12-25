@@ -83,7 +83,7 @@ class ToolbarButton(Static):
     @label.setter
     def label(self, value: str) -> None:
         if self._feedback_active and value != self._label:
-            # Start -> Pause, "AI: ON" -> "AI: OFF": the screen's new text must survive
+            # Start -> Pause: the screen's new text must survive the click.
             # the tick, so the feedback ends here instead of restoring the old label.
             self._cancel_press_feedback()
         self._label = value

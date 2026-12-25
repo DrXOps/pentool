@@ -467,10 +467,10 @@ Modules whose real state lives in SQLite (Repeater, Spider, Intruder tab state) 
 
 ## ReconAPI *(PRO)*
 
-**File:** `pro/pentool/modules/ai_discovery/runner.py` — lives in the `pentool-pro`
+**Module:** PRO Recon runner — lives in the `pentool-pro`
 package (obfuscated, license-gated), not in the FREE `pentool` distribution. The
 module screen is `pro/pentool/tui/screens/recon/screen.py`; access is guarded by the
-`ai_discovery` license feature (`PentoolApp._switch_to` closes the module without it).
+Recon license feature (`PentoolApp._switch_to` closes the module without it).
 
 Unlike the other APIs there is no `ReconAPI` facade class: the screen builds a
 `DiscoveryRunner` directly, because the runner needs the app (scope, site map) at
@@ -482,11 +482,9 @@ package is imported lazily inside the screen, never at module import time in FRE
 ```python
 runner = DiscoveryRunner(
     app=app,                    # PentoolApp — for target scope and the site map
-    ai_backend=None,            # PRO AI backend; None = no AI-generated guesses
-    http_client=None,           # shared aiohttp client (None = own)
+        http_client=None,           # shared aiohttp client (None = own)
     concurrency=10,             # parallel checks
-    enable_ai=True,             # use AI for subdomain/path guesses
-    auto_scope=True,            # add discovered hosts to Target scope
+        auto_scope=True,            # add discovered hosts to Target scope
     enable_fuzz=True,           # run parameter fuzzing
 )
 report: DiscoveryReport = await runner.run(
@@ -511,7 +509,7 @@ directly.
 class SubdomainResult:      # one checked host
     host: str; ip: str | None; cname: str | None; cdn: str | None
     alive: bool                       # resolved via DNS
-    found_by: str                     # "ai" | "crt.sh" | "dns"
+    found_by: str                     # "crt.sh" | "dns"
     in_scope: bool
 
 @dataclass

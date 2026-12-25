@@ -25,7 +25,7 @@ class GreetMixin:
         self.notify_user("hi")
 '''
 
-_HOST_OK_SRC = '''
+_HOST_OK_SRC = """
 from .greet import GreetMixin
 
 
@@ -37,16 +37,16 @@ class NotifyMixin:
 class Host(GreetMixin, NotifyMixin):
     def run(self):
         self.hello()
-'''
+"""
 
-_HOST_BAD_SRC = '''
+_HOST_BAD_SRC = """
 from .greet import GreetMixin
 
 
 class BrokenHost(GreetMixin):
     def run(self):
         self.hello()
-'''
+"""
 
 
 def _load_tool():
@@ -117,14 +117,14 @@ class GreetMixin:
         self.app.action_switch_module("scanner")
         self.notify_user("hodor")
 '''
-    src = '''
+    src = """
 from .greet import GreetMixin
 
 
 class Host(GreetMixin):
     def run(self):
         self.hello()
-'''
+"""
     root = _tree(tmp_path, src, mixin_src)
 
     findings = tool.scan(roots=[root])
@@ -161,9 +161,7 @@ def test_every_context_menu_host_provides_the_mixin_helpers() -> None:
 
     hosts = (ScannerScreen, ProxyScreen, RepeaterScreen, IntruderScreen)
     for host in hosts:
-        assert issubclass(host, RequestContextMenuMixin), (
-            f"{host.__name__} is expected to be a context-menu host"
-        )
+        assert issubclass(host, RequestContextMenuMixin), f"{host.__name__} is expected to be a context-menu host"
 
     import ast
 

@@ -97,9 +97,30 @@ Pentool auto-detects the binary on `PATH` (or via `~/.local/bin`, `/usr/local/bi
 does not execute JavaScript (falls back to plain HTTP).
 
 > **`--url` browser mode** (loading a page through the proxy) also uses Lightpanda
-> for headless browsing — no separate Playwright/Chromium installation needed.
+> for headless browsing — no separate full browser installation needed.
 > Lightpanda handles JS rendering for the `--url` built-in browser and the Spider module.
 > If it is missing, `pentool --url` asks before downloading it (about 150 MiB, one time). Non-interactive runs (CI) never download: use `--install-browser`, or skip the browser with `--no-browser` (`--url`) / plain HTTP fallback (`--headless` without `--crawl`).
+>
+> **Platform policy:** Lightpanda binaries are Linux-only. On Windows/macOS
+> `pentool-mcp browser status` reports `unavailable (platform)` and rendering falls
+> back to plain HTTP; use Linux, WSL2 or the Docker image for JS rendering.
+
+---
+
+---
+
+## Agent MCP delivery modes (native / WSL2 / Docker)
+
+The Agent MCP server and skills live in the separate `pentool-mcp` package
+(`uv tool install pentool-mcp`; then `pentool-mcp install --harness claude-code --dir .`):
+- **Harnesses (4)**: `claude-code`, `cursor`, `codex`, `dsh` (`--harness auto` detects the client).
+- **Skills (4)**: `pentool-recon`, `pentool-scan`, `pentool-proxy`, `pentool-report`; built-in
+  docs tools `docs_list`, `docs_search`, `docs_read`.
+- **Native Linux/macOS** (and core-only native Windows) run `pentool-mcp serve --project <abs path> --read-only`.
+- **Windows via WSL2** harnesses use `--mode wsl` (`wsl.exe -e bash -lc` with `/mnt/c/...` paths).
+- **Docker** uses `docker run -i --rm` without `-t`, mounting the project as `/data` and the license
+  file read-only (never keys in manifests); image tags `1.0.4`, `1`, `latest`
+  (`ghcr.io/drxops/pentool-mcp:1.0.4`).
 
 ---
 

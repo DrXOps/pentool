@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 import time
 from pathlib import Path
-from urllib.parse import urlparse
 
 from textual import on
 from textual.app import ComposeResult
@@ -22,14 +19,11 @@ from pentool.services.proxy_service import ProxyService
 from pentool.tui.header import HeaderAction, HeaderSpec, HeaderTab
 from pentool.tui.hotkeys.defaults import PROXY_BINDINGS
 from pentool.tui.markup import esc
-from pentool.tui.messages import SendToIntruder, SendToRepeater, SyncScopeToTarget
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.request_context_menu import RequestContextMenuMixin
 from pentool.tui.screens.module_screen import ModuleScreen
+from pentool.tui.screens.proxy import history_actions, history_pipeline
 from pentool.tui.screens.proxy.history_tab import HistoryTab
-from pentool.tui.screens.proxy.history_view import (
-    pick_row,
-)
 from pentool.tui.widgets.content_panel import ContentPanel
 from pentool.tui.widgets.context_menu import ContextMenu
 from pentool.tui.widgets.data_table_mixins import SortableTableMixin
@@ -56,14 +50,6 @@ _CSS = (Path(__file__).parent / "screen.tcss").read_text(encoding="utf-8")
 # TUI table/rows_cache at once.
 _HISTORY_PAGE_SIZE = 300
 
-# Minimum interval between full filtered reloads of the HTTP History table.
-# While a filter is active, every live request used to trigger a full reload
-# (COUNT + SELECT + Arrow rebuild + refresh) in the main loop — under dense
-# background traffic this starved the Textual renderer ("UI froze for tens of
-# seconds"). Coalescing to one reload per window keeps the list fresh without
-# drowning the renderer.
-_FILTER_RELOAD_DEBOUNCE_S = 0.6
-
 # HTTP-history table Arrow/row helpers (_make_empty_table, _rows_to_arrow,
 # _row_to_record, _COL_NAMES) moved to tui/widgets/proxy_helpers.py (Stage 6) —
 # imported at the top of this module under the same names.
@@ -89,27 +75,8 @@ class _LazyTabBody(Vertical):
 
 
 def _raw_request_from_entry(entry: dict) -> str:
-    """Rebuild a request line + headers + body from a stored history row.
-
-    Used when the detail panel is empty: the row is selected, the data is in the database,
-    and refusing to copy it because a widget has no text was the whole bug.
-    """
-    from urllib.parse import urlparse
-
-    method = str(entry.get("method") or "GET").upper()
-    parsed = urlparse(str(entry.get("url") or ""))
-    path = parsed.path or "/"
-    if parsed.query:
-        path = f"{path}?{parsed.query}"
-    headers = entry.get("request_headers") or {}
-    if not isinstance(headers, dict):
-        headers = {}
-    lines = [f"{method} {path} HTTP/1.1"]
-    if parsed.netloc and not any(name.lower() == "host" for name in headers):
-        lines.append(f"Host: {parsed.netloc}")
-    lines.extend(f"{name}: {value}" for name, value in headers.items())
-    body = entry.get("request_body") or ""
-    return "\r\n".join(lines) + "\r\n\r\n" + str(body)
+    """Rebuild a request line + headers + body from a stored history row."""
+    return history_actions.raw_request_from_entry(entry)
 
 
 class ProxyScreen(
@@ -160,6 +127,9 @@ class ProxyScreen(
         self._inspector_visible: bool = False
         self._pending_req_ids: dict[str, int] = {}
         self._pending_req_ids_ts: dict[str, float] = {}  # BUG-C: timestamps for periodic cleanup
+        #: Requests the user dropped whose capture row was not resolved yet; the
+        #: next _store_request deletes the row as soon as the INSERT returns.
+        self._dropped_req_ids: set[str] = set()
         self._intercept_req: InterceptedRequest | None = None
         self._intercept_pending: list[InterceptedRequest] = []
         #: Sub-tab whose body is currently mounted as the "spare" one (lazy
@@ -170,6 +140,14 @@ class ProxyScreen(
         self._proxy_transition: str = ""
         self._intercept_show_special_chars: bool = False
         self._intercept_raw_full: str = ""
+        #: Immutable raw of the displayed request — the baseline action_forward compares
+        #: against to tell an edited request from an untouched one (never touched by the
+        #: Special-chars toggle).
+        self._intercept_original_raw: str = ""
+        #: True only when the Intercept editor currently holds `_intercept_raw_full` for
+        #: the waiting request; the lazy Intercept body mounts after the first capture, so
+        #: until then the editor may hold the placeholder or a previous request.
+        self._intercept_editor_synced: bool = False
         # Adaptive debounce for live rows: under light traffic (≤5 rows/burst) the
         # table is repainted quickly; under heavy traffic the flush is postponed so
         # the main loop is not flooded with add_rows()/scroll_end(). The queue itself
@@ -329,6 +307,10 @@ class ProxyScreen(
         if pane.children:
             return
         builder = getattr(self, self._TAB_BUILDERS[tab_id])
+        if tab_id == "tab-intercept":
+            # A fresh Intercept body starts with the placeholder: the editor is no
+            # longer synced with any waiting request until the mount hook repaints it.
+            self._intercept_editor_synced = False
         try:
             # The builder is a `compose()`-style generator (`with Horizontal(...)`
             # blocks and all). It can only run inside a widget's own compose pass,
@@ -399,6 +381,11 @@ class ProxyScreen(
             self.query_one("#intercept-hint", Label).update(hint)
         except NoMatches as exc:
             logger.debug("proxy: intercept hint not restored: %s", exc)
+        # The body mounted after the request arrived (or after a Special toggle):
+        # paint the waiting request so the editor and the hint agree. A synced
+        # editor (the user may be typing an edit) is never overwritten.
+        if self._intercept_req is not None and not self._intercept_editor_synced:
+            self._paint_intercept_editor()
 
     @on(TabbedContent.TabActivated, "#proxy-subtabs")
     def _on_subtab_activated_lazy(self, event: TabbedContent.TabActivated) -> None:
@@ -440,6 +427,11 @@ class ProxyScreen(
             await pane.remove_children()
         except Exception:
             logger.debug("proxy: sub-tab %s body not unmounted", tab_id, exc_info=True)
+            return
+        if tab_id == "tab-intercept":
+            # The editor widget is gone; a rebuilt body starts with the placeholder,
+            # so the waiting request must be painted again by the mount hook.
+            self._intercept_editor_synced = False
 
     # ── Module header (see pentool/tui/header.py) ─────────────────────────
     def _subtab_ids(self) -> tuple[tuple[str, str], ...]:
@@ -652,87 +644,35 @@ class ProxyScreen(
             logger.exception("proxy: WS frame unsubscribe failed on unmount")
 
     async def _table_or_wait(self, selector: str, timeout: float = 2.0) -> DataTable | None:
-        """Return the table, waiting for it to mount (lazy sub-tabs mount a frame later).
+        """Return the table, waiting for it to mount (lazy sub-tabs mount a frame later)."""
+        return await history_pipeline.table_or_wait(self, selector, timeout=timeout)
 
-        Reloading history used to query the table directly: on a rebuilt sub-tab the widget was
-        not there yet, the query raised `NoMatches`, the rows were cached but never painted and
-        the user saw an empty history until a manual filter. Waiting is the honest fix — the
-        data is already fetched by then.
-        """
-        import asyncio
-
-        waited = 0.0
-        while waited <= timeout:
-            try:
-                return self.query_one(selector, DataTable)
-            except NoMatches:
-                await asyncio.sleep(0.02)
-                waited += 0.02
-        logger.warning("proxy: table %s did not mount in %.1fs — history not painted", selector, timeout)
-        return None
-
-    #: Everything that differs between the two history tables. They were two copies of one
-    #: pipeline and drifted (HTTP reversed the page for a log-tail view, WS did not; only WS
-    #: added the `is_websocket` predicate; HTTP repainted its counter inside one batch). The
-    #: differences are data here, the pipeline is one method.
-    #:
-    #: The newer-page pipeline is `_reload_history(kind)`; the older-page pipeline is
-    #: `_load_more_history(kind)`. Both read the same table, so a difference between the two
-    #: tables can only be expressed here — that is the point of the dict.
-    #: What differs between the two history tables — everything else (rows, paging,
-    #: counter, sort state, Arrow snapshot, the debounce buffer) lives in
-    #: `history_tab.HistoryTab`, one object per table. A third history table means one
-    #: entry here plus one `HistoryTab` instance.
-    _HISTORY_VIEWS: dict[str, dict[str, object]] = {
-        "http": {
-            "log_name": "http-history",
-            "table_id": "#request-list",
-            "count_id": "#history-count",
-            # HTTP History is a log tail: storage order reversed, cursor on the newest
-            # row, and the whole update painted inside one batch.
-            "reverse": True,
-            "cursor": "last",
-            "batch": True,
-            "only_websocket": False,
-        },
-        "ws": {
-            "log_name": "ws-history",
-            "table_id": "#ws-request-list",
-            "count_id": "#ws-history-count",
-            "reverse": False,
-            "cursor": "first",
-            "batch": False,
-            "only_websocket": True,
-        },
-    }
+    #: Differences between the two history tables (see `history_pipeline.py`).
+    _HISTORY_VIEWS: dict[str, dict[str, object]] = history_pipeline.HISTORY_VIEWS
 
     def _history_tab(self, kind: str) -> HistoryTab:
         """The state object of one history table (see `history_tab.py`)."""
-        return self._http if kind == "http" else self._ws
+        return history_pipeline.history_tab(self, kind)
 
     # ── HistoryTab host: the object reaches the widget tree only through these ────
 
     def history_service(self):
         """The proxy storage service, or None while it is not open yet."""
-        return self._proxy_service
+        return history_pipeline.history_service(self)
 
     async def history_table(self, selector: str, timeout: float = 2.0):
         """The mounted table, waiting up to *timeout*; None when it never appears."""
-        return await self._table_or_wait(selector, timeout=timeout)
+        return await history_pipeline.history_table(self, selector, timeout=timeout)
 
     def history_table_now(self, selector: str):
         """The mounted table right now, or None — never waits, never raises."""
-        try:
-            return self.query_one(selector, DataTable)
-        except NoMatches as exc:
-            logger.debug("proxy: history table %s is not mounted: %s", selector, exc)
-            return None
+        return history_pipeline.history_table_now(self, selector)
 
     def history_batch(self):
         """Context manager for one layout pass over several widget updates."""
-        return self.app.batch_update()
+        return history_pipeline.history_batch(self)
 
-    # ── pipelines: thin delegations, the work is in HistoryTab ───────────────────
+    # ── pipelines: thin delegations, the work is in HistoryTab / history_pipeline ──
 
     async def _reload_history(
         self,
@@ -742,7 +682,7 @@ class ProxyScreen(
         order_dir: str = "desc",
     ) -> None:
         """Load/reload the newest page of one history table from storage."""
-        await self._history_tab(kind).reload(self, filters, order_by, order_dir)
+        await history_pipeline.reload_history(self, kind, filters, order_by, order_dir)
 
     async def _reload_table(
         self,
@@ -751,7 +691,7 @@ class ProxyScreen(
         order_dir: str = "desc",
     ) -> None:
         """HTTP History: the shared pipeline with the HTTP view configuration."""
-        await self._reload_history("http", filters, order_by, order_dir)
+        await history_pipeline.reload_table(self, filters, order_by, order_dir)
 
     async def _reload_ws_table(
         self,
@@ -760,43 +700,31 @@ class ProxyScreen(
         order_dir: str = "desc",
     ) -> None:
         """WS History: the shared pipeline with the WS view configuration."""
-        await self._reload_history("ws", filters, order_by, order_dir)
+        await history_pipeline.reload_ws_table(self, filters, order_by, order_dir)
 
     async def _load_more_history(self, kind: str = "http") -> None:
         """Load one older page of one history table (see `HistoryTab.load_older`)."""
-        await self._history_tab(kind).load_older(self)
+        await history_pipeline.load_more_history(self, kind)
 
     async def _load_more_ws_history(self) -> None:
         """WS History: the shared older-page pipeline with the WS view configuration."""
-        await self._load_more_history("ws")
+        await history_pipeline.load_more_ws_history(self)
 
     def _update_history_count_label(self) -> None:
         """HTTP History counter ("Showing N of M")."""
-        self._http.update_counter(self)
+        history_pipeline.update_history_count_label(self)
 
     def _update_ws_history_count_label(self) -> None:
         """WS History counter — the same rule and the same text cache as HTTP."""
-        self._ws.update_counter(self)
+        history_pipeline.update_ws_history_count_label(self)
 
     def _invalidate_history_arrow(self, kind: str) -> None:
         """Forget the Arrow snapshot of *kind* — the table moved on without it."""
-        self._history_tab(kind).invalidate_arrow()
+        history_pipeline.invalidate_history_arrow(self, kind)
 
     def on_proxy_data_table_scrolled_to_top(self, event: ProxyDataTable.ScrolledToTop) -> None:
-        """Load one older page when a history table hits the top (infinite scroll).
-
-        The table id → history kind mapping is read from `_HISTORY_VIEWS`, so a third
-        history table only has to be added there. A table the views do not know is not
-        a history table: nothing to page in, hence the quiet return.
-        """
-        kind = next(
-            (name for name, view in self._HISTORY_VIEWS.items() if view["table_id"] == f"#{event.table_id}"),
-            None,
-        )
-        if kind is None:
-            logger.debug("proxy: scrolled-to-top from %s — not a history table", event.table_id)
-            return
-        self.run_worker(self._load_more_history(kind), group="proxy-history")
+        """Load one older page when a history table hits the top (infinite scroll)."""
+        history_pipeline.on_proxy_data_table_scrolled_to_top(self, event)
 
     def _setup_tooltips(self) -> None:
         # The module toolbar moved to the header (see header_spec): those buttons
@@ -815,68 +743,27 @@ class ProxyScreen(
 
     def load_from_project(self) -> None:
         """Called after a project switch — reloads the table from the (already switched) storage."""
-        self.run_worker(self._reload_from_storage())
+        history_pipeline.load_from_project(self)
 
     async def _reload_from_proxy(self) -> None:
         """Sync storage from the in-memory proxy (for history clear/reset)."""
-        if self._proxy_service is None:
-            return
-        for _ in range(50):
-            if self._proxy_service.is_storage_ready():
-                break
-            await asyncio.sleep(0.1)
-        if not self._proxy_service.is_storage_ready():
-            logger.error("_reload_from_proxy: storage not ready")
-            return
-        await self._proxy_service.reload_from_proxy(self._get_proxy_api())
-        await self._reload_table()
+        await history_pipeline.reload_from_proxy(self)
 
     async def reload_from_project(self, db_path: str) -> None:
         """Read the project that is now open (contract: ProjectReloadable)."""
-        await self._reload_from_storage(is_new=False)
+        await history_pipeline.reload_project(self, db_path)
 
     async def clear_view(self) -> None:
         """Empty the table and the detail panels — the project behind them changed."""
-        try:
-            await self._do_clear_table()
-        except Exception as exc:
-            # The table still shows the previous project's rows.
-            logger.debug("proxy: table not cleared for a new project: %s", exc)
-        try:
-            self.query_one("#req-editor").clear()
-            self.query_one("#resp-viewer").clear()
-        except NoMatches as exc:
-            # Panels keep the previous project's request — it reads as loaded.
-            logger.debug("proxy: detail panels not cleared: %s", exc)
-        self._selected_req_id = None
+        await history_pipeline.clear_view(self)
 
     async def reset_for_new_project(self) -> None:
         """A brand-new project starts with an empty scope, not the old one."""
-        await self._reload_from_storage(is_new=True)
+        await history_pipeline.reset_for_new_project(self)
 
     async def _reload_from_storage(self, is_new: bool = False) -> None:
         """Reload the table from current storage without clearing data."""
-        if self._proxy_service is None:
-            return
-        for _ in range(60):
-            if self._proxy_service.is_storage_ready():
-                break
-            await asyncio.sleep(0.1)
-        if not self._proxy_service.is_storage_ready():
-            logger.error("_reload_from_storage: storage not ready after 6s")
-            return
-        logger.info("PROXY SCREEN: _reload_from_storage: storage ready, loading tables")
-        await self._reload_table()
-        await self._reload_ws_table()
-        # Reload the per-project Scope host list AND "Skip out-of-scope" flag
-        # for the DB we just switched to — neither must leak from whatever
-        # project was open before (see _load_scope_setting docstring for the
-        # "★ Scope button stops working after reopening an older project"
-        # bug this fixes). is_new propagates so a brand-new project starts
-        # with an empty scope rather than inheriting the previous project's.
-        await self._load_scope_setting(is_new=is_new)
-        await self._load_enforce_scope_setting()
-        logger.info("PROXY SCREEN: _reload_from_storage: tables reloaded")
+        await history_pipeline.reload_from_storage(self, is_new=is_new)
 
     def add_request_row(self, req: object) -> None:
         """Called from app when a new request arrives (before a response)."""
@@ -901,13 +788,7 @@ class ProxyScreen(
 
     def _cleanup_pending_req_ids(self) -> None:
         """Periodic cleanup of stale _pending_req_ids (requests never completed)."""
-        cutoff = time.time() - 600  # 10 minutes
-        stale_ids = [req_id for req_id, ts in self._pending_req_ids_ts.items() if ts < cutoff]
-        for req_id in stale_ids:
-            self._pending_req_ids.pop(req_id, None)
-            self._pending_req_ids_ts.pop(req_id, None)
-        if stale_ids:
-            logger.debug("PROXY SCREEN: _cleanup_pending_req_ids: removed %d stale entries", len(stale_ids))
+        history_pipeline.cleanup_pending_req_ids(self)
 
     def update_request_row(self, req: object) -> None:
         """Called from app when a request is fully complete (with response)."""
@@ -929,306 +810,91 @@ class ProxyScreen(
             return
         row_id = await self._proxy_service.store_request(req)
         if row_id is not None:
+            if req.id in self._dropped_req_ids:
+                self._dropped_req_ids.discard(req.id)
+                self._pending_req_ids.pop(req.id, None)
+                self._pending_req_ids_ts.pop(req.id, None)
+                await self._proxy_service.delete_request(row_id)
+                return
             # Per-request line: DEBUG, otherwise the journal grows with traffic.
             logger.debug("PROXY SCREEN: _store_request: saved req.id=%s as row_id=%d", req.id, row_id)
             self._pending_req_ids[req.id] = row_id
 
     async def _wait_for_row_id(self, req: InterceptedRequest) -> int | None:
         """Wait until _store_request replaces the -1 sentinel with a real row_id."""
-        for _ in range(50):
-            row_id = self._pending_req_ids.get(req.id)
-            if row_id is not None and row_id != -1:
-                return row_id
-            if req.id not in self._pending_req_ids:
-                return None
-            await asyncio.sleep(0.1)
-        return self._pending_req_ids.get(req.id)
+        return await history_pipeline.wait_for_row_id(self, req)
 
     async def _update_and_reload(self, req: InterceptedRequest) -> None:
-        _t0 = time.monotonic()
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        await self._wait_for_row_id(req)
-        _t1 = time.monotonic()
-        actual_row_id = self._pending_req_ids.pop(req.id, None)
-        self._pending_req_ids_ts.pop(req.id, None)
-        if actual_row_id and actual_row_id != -1 and req.get_response() is not None:
-            await self._proxy_service.update_response(actual_row_id, req.get_response())
-        elif req.get_response() is not None:
-            # Either never stored (actual_row_id is None) or _wait_for_row_id
-            # timed out while _store_request was still in flight, leaving the
-            # -1 sentinel behind (actual_row_id == -1). In both cases the
-            # response would otherwise be silently dropped from HTTP History —
-            # store the full request+response now instead of losing it.
-            new_row_id = await self._proxy_service.store_request(req)
-            if new_row_id is not None:
-                actual_row_id = new_row_id
-        if req.is_websocket:
-            if actual_row_id and actual_row_id != -1:
-                if self._http.filters:
-                    # With filters active (including "Comments: ON") reload the
-                    # whole WS table from the DB, so the 💬 marker and the
-                    # filtering take effect immediately (same as HTTP).
-                    self._schedule_filter_reload()
-                else:
-                    self._append_ws_row_to_table(req, actual_row_id)
-            else:
-                # Never stored / id unknown — fall back to a full WS reload.
-                await self._reload_ws_table()
-        _t2 = time.monotonic()
-        if (_t2 - _t0) > 0.2:
-            logger.warning(
-                "PROXY SCREEN: _update_and_reload slow: wait_row_id=%.1fms update_resp=%.1fms total=%.1fms req=%s %s",
-                (_t1 - _t0) * 1000,
-                (_t2 - _t1) * 1000,
-                (_t2 - _t0) * 1000,
-                req.method,
-                req.url[:60],
-            )
-        elif self._http.filters:
-            self._schedule_filter_reload()
-        elif actual_row_id and actual_row_id != -1:
-            self._append_row_to_table(req, actual_row_id)
-        else:
-            await self._reload_table(None)
+        await history_pipeline.update_and_reload(self, req)
 
     def _schedule_filter_reload(self) -> None:
-        """Coalesce full filtered reloads while live traffic is streaming in.
-
-        See _FILTER_RELOAD_DEBOUNCE_S. The first pending request reloads
-        immediately-ish; any further requests within the window only mark it
-        pending, and one final reload fires after the window closes. This stops
-        the per-request full-table rebuild that froze the UI."""
-        self._filter_reload_pending = True
-        if self._filter_reload_timer is not None:
-            return  # already scheduled — later reload coalesces into it
-        self._filter_reload_timer = self.set_timer(
-            _FILTER_RELOAD_DEBOUNCE_S,
-            lambda: self.run_worker(self._flush_filter_reload()),
-        )
+        """Coalesce full filtered reloads while live traffic is streaming in."""
+        history_pipeline.schedule_filter_reload(self)
 
     async def _flush_filter_reload(self) -> None:
         """Fire one coalesced filtered reload (debounce window has closed)."""
-        self._filter_reload_timer = None
-        if not self._filter_reload_pending:
-            return
-        self._filter_reload_pending = False
-        await self._reload_table(self._http.filters)
-        await self._reload_ws_table(self._http.filters)
+        await history_pipeline.flush_filter_reload(self)
 
     def _append_row_to_table(self, req: InterceptedRequest, row_id: int) -> None:
-        """Incrementally add a single row — debounced at 150 ms.
-
-        Multiple rapid row arrivals (e.g. burst traffic) are batched into
-        one ArrowBackend rebuild, avoiding per-request redraws.
-        """
-        parsed = req.to_parsed_request()
-        url = parsed.url or ""
-        ts = time.time()
-        row: dict = {
-            "id": row_id,
-            "host": parsed.headers.get("Host", "").split(":")[0] or url.split("/")[2] if "://" in url else url,
-            "method": req.method or "",
-            "url": url,
-            "status_code": req.get_response().status if req.get_response() else None,
-            "length": len((req.get_response().body or "").encode("utf-8")) if req.get_response() else None,
-            "timestamp": ts,
-            "is_websocket": req.is_websocket,
-        }
-        # Adaptive debounce: if a burst just drained, start fast; if the burst count
-        # keeps growing, use the slow delay so the main loop does not drown in table
-        # rebuilds. The queue and its timer handle belong to the tab.
-        now = time.time()
-        if now - self._last_append_burst_ts < 0.5:
-            self._append_burst_count += 1
-        else:
-            self._append_burst_count = 0
-        self._last_append_burst_ts = now
-        delay = self._append_debounce_slow if self._append_burst_count > 10 else self._append_debounce_fast
-        self._http.add_pending(self, row, delay)
+        """Incrementally add a single row — debounced at 150 ms."""
+        history_pipeline.append_row_to_table(self, req, row_id)
 
     def _flush_pending_rows(self) -> None:
         """Append queued HTTP rows incrementally (see `HistoryTab.flush`)."""
-        self._http.flush(self)
+        history_pipeline.flush_pending_rows(self)
 
     def _append_ws_row_to_table(self, req: InterceptedRequest, row_id: int) -> None:
-        """Incrementally add a single WS row — debounced like HTTP.
-
-        Same tail-append as _append_row_to_table, but for the WS History table.
-        Using incremental add_rows() (instead of _reload_ws_table) keeps any
-        scroll-up pagination the user was navigating intact: a new live WS row
-        only touches the tail, it never resets the loaded-older-rows offset.
-        """
-        parsed = req.to_parsed_request()
-        url = parsed.url or ""
-        ts = time.time()
-        row: dict = {
-            "id": row_id,
-            "host": parsed.headers.get("Host", "").split(":")[0] or url.split("/")[2] if "://" in url else url,
-            "method": req.method or "",
-            "url": url,
-            "status_code": req.get_response().status if req.get_response() else None,
-            "length": len((req.response.body or "").encode("utf-8")) if req.response else None,
-            "timestamp": ts,
-            "is_websocket": True,
-        }
-        self._ws.add_pending(self, row, 0.15)
+        """Incrementally add a single WS row — debounced like HTTP."""
+        history_pipeline.append_ws_row_to_table(self, req, row_id)
 
     def _flush_pending_ws_rows(self) -> None:
-        """Append queued WS rows incrementally (see `HistoryTab.flush`).
-
-        A live WS row only touches the tail, so any scroll-up pagination the user
-        was navigating stays intact.
-        """
-        self._ws.flush(self)
+        """Append queued WS rows incrementally (see `HistoryTab.flush`)."""
+        history_pipeline.flush_pending_ws_rows(self)
 
     def _select_row(self, row_idx: int) -> None:
-        """Highlight of an HTTP History row → details, debounced by 0.25 s.
-
-        The debounce exists because the highlight event fires while the cursor moves
-        through rows; loading details for every passed row would flood the storage.
-        """
-        row = pick_row(self._http.rows, row_idx)
-        if row is None:
-            return
-        new_id = row.get("id")
-        if new_id is None or new_id == self._selected_req_id:
-            return
-        self._selected_req_id = new_id
-        if self._highlight_debounce_handle is not None:
-            self._highlight_debounce_handle.stop()
-        self._highlight_debounce_handle = self.set_timer(0.25, lambda: self._debounced_load(new_id))
+        """Highlight of an HTTP History row → details, debounced by 0.25 s."""
+        history_pipeline.select_row(self, row_idx)
 
     def _select_ws_row(self, row_idx: int) -> None:
         """Highlight of a WS History row → details, loaded at once (WS rows are few)."""
-        row = pick_row(self._ws.rows, row_idx)
-        if row is None:
-            return
-        row_id = row.get("id")
-        if row_id is None or row_id == self._selected_ws_req_id:
-            return
-        self._selected_ws_req_id = row_id
-        self.run_worker(self._load_ws_row_details(row_id))
+        history_pipeline.select_ws_row(self, row_idx)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.data_table.id == "ws-request-list":
-            self._select_ws_row(event.cursor_row)
-        else:
-            self._select_row(event.cursor_row)
+        history_pipeline.on_data_table_row_selected(self, event)
 
     def on_proxy_data_table_comment_icon_clicked(self, event: "ProxyDataTable.CommentIconClicked") -> None:
-        """Single left-click landing in the Host column opens the comment
-        dialog directly when that row has a comment (💬 marker) — this is
-        the explicit "click the icon" behavior requested, distinct from
-        Enter/double-click which just select the row as usual."""
-        if event.row_index < 0 or event.column_index != 1:  # column 1 = Host
-            return
-        if not (0 <= event.row_index < len(self._http.rows)):
-            return
-        row = self._http.rows[event.row_index]
-        comment = str(row.get("comment", "") or "")
-        if comment.strip():
-            self._comment_dialog(initial_comment=comment)
+        """Single left-click landing in the Host column opens the comment dialog when present."""
+        history_pipeline.on_comment_icon_clicked(self, event)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         """Row highlighted → load details with debounce."""
-        try:
-            if event.data_table.id == "ws-request-list":
-                self._select_ws_row(event.cursor_row)
-            else:
-                self._select_row(event.cursor_row)
-        except Exception:
-            logger.exception("PROXY SCREEN: on_data_table_row_highlighted crashed")
+        history_pipeline.on_data_table_row_highlighted(self, event)
 
     def on_data_table_cell_highlighted(self, event: DataTable.CellHighlighted) -> None:
         """Give focus to DataTable on any cursor movement — required for mouse scroll."""
-        try:
-            event.data_table.focus()
-        except Exception:
-            # Without focus the mouse wheel stops paging the table — which users
-            # read as "scrolling broke". Otherwise it looks like a Textual bug.
-            # A traceback, because focus in Textual can fail for various reasons
-            # and a single line cannot tell them apart.
-            logger.exception("proxy: table not focused on cell highlight")
+        history_pipeline.on_data_table_cell_highlighted(self, event)
 
     def _debounced_load(self, row_id: int | None) -> None:
         """Run _load_row_details with guard against widget-removed race."""
-        try:
-            app = self.app
-            if not app.is_running:
-                return
-        except Exception:
-            # The widget is already unmounted: `self.app` walks up the parent chain
-            # and finds no app (Textual raises `NoActiveAppError`, which lives in a
-            # private module — importing it for a single handler costs more than
-            # logging a traceback).
-            logger.exception("proxy: debounced load skipped, app not usable")
-            return
-        self.run_worker(self._load_row_details(row_id))
+        history_pipeline.debounced_load(self, row_id)
 
     async def _load_row_details(self, row_id: int | None) -> None:
-        if row_id is None or self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        entry = await self._proxy_service.get_full_entry(row_id)
-        if entry is None:
-            return
-        # Selection race guard: by the time get_full_entry() returns, the
-        # user may have clicked a different row — drawing the stale entry
-        # would make the request/response panels show a request that no
-        # longer matches the highlighted row. Drop it if the target id moved.
-        if self._selected_req_id is not None and row_id != self._selected_req_id:
-            return
-        self.call_after_refresh(self._render_entry_details, entry, "http")
+        await history_pipeline.load_row_details(self, row_id)
 
     async def _load_ws_row_details(self, row_id: int) -> None:
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return
-        entry = await self._proxy_service.get_full_entry(row_id)
-        if entry is None:
-            return
-        # Same selection race guard as _load_row_details — ignore stale loads,
-        # but keyed on the WS table's own selection (see _selected_ws_req_id).
-        if self._selected_ws_req_id is not None and row_id != self._selected_ws_req_id:
-            return
-        self.call_after_refresh(self._render_entry_details, entry, "ws")
+        await history_pipeline.load_ws_row_details(self, row_id)
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        """Sort one history table by clicking its header.
-
-        Each table carries its own `SortState` (in its `HistoryTab`): with one shared
-        state, clicking a header in WS History then in HTTP History treated the other
-        table's column index as "the same column" and flipped the wrong direction, so
-        the SQL `ORDER BY` did not match the arrow the user saw.
-        """
-        order_by_map = {
-            "ID": "id",
-            "Host": "host",
-            "Method": "method",
-            "URL": "url",
-            "Status": "status_code",
-            "Size": "length",
-            "Time": "timestamp",
-        }
-        tab = self._ws if event.data_table.id == "ws-request-list" else self._http
-        self._sort_table_sql(
-            event,
-            _COL_NAMES,
-            order_by_map=order_by_map,
-            reload_cb=lambda order_by, order_dir: tab.reload(self, tab.filters, order_by, order_dir),
-            state=tab.sort,
-        )
+        """Sort one history table by clicking its header."""
+        history_pipeline.on_data_table_header_selected(self, event)
 
     def on_proxy_filter_bar_filter_changed(self, event: FilterBar.FilterChanged) -> None:
         """HTTP History filter changed → reload."""
-        spec = event.spec if event.spec and not event.spec.is_empty else None
-        self._http.filters = spec
-        self.run_worker(self._reload_table(spec))
+        history_pipeline.on_http_filter_changed(self, event)
 
     def on_ws_filter_bar_filter_changed(self, event: WsFilterBar.FilterChanged) -> None:
         """WS History filter changed → reload."""
-        spec = event.spec if event.spec and not event.spec.is_empty else None
-        self._ws.filters = spec
-        self.run_worker(self._reload_ws_table(spec))
+        history_pipeline.on_ws_filter_changed(self, event)
 
     def action_toggle_inspector(self) -> None:
         self._inspector_visible = not self._inspector_visible
@@ -1311,302 +977,91 @@ class ProxyScreen(
         self._switch_proxy_tab("tab-ws-history")
 
     def _show_context_menu_at_cursor(self) -> None:
-        try:
-            table = self.query_one("#request-list", DataTable)
-            r = table.region
-            x = r.x + 2
-            y = r.y + 1 + table.cursor_row
-        except NoMatches as exc:
-            # The menu opens in the corner instead of at the row — noticeable, but
-            # without the log entry the cause cannot be reconstructed.
-            logger.debug("proxy: context menu position unknown, using default: %s", exc)
-            x, y = 10, 5
-        self._open_context_menu(x, y)
+        history_actions.show_context_menu_at_cursor(self)
 
     def action_send_to_repeater(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_send_to("repeater"))
+        history_actions.action_send_to_repeater(self)
 
     def action_copy_url(self) -> None:
         """Copy selected request URL to clipboard."""
-        self._copy_selected_url()
+        history_actions.action_copy_url(self)
 
     def action_open_in_browser(self) -> None:
         """Open selected URL in Lightpanda viewer."""
-        logger.info("action_open_in_browser: req_id=%s", self._selected_req_id)
-        try:
-            self._open_in_lightpanda()
-        except Exception as exc:
-            logger.error("action_open_in_browser crashed: %s", exc, exc_info=True)
+        history_actions.action_open_in_browser(self)
 
     def action_context_menu(self) -> None:
         """Show context menu for selected row."""
-        self._show_context_menu_at_cursor()
+        history_actions.action_context_menu(self)
 
     def action_send_to_scanner(self) -> None:
         """Send selected request to Scanner."""
-        host = self._get_selected_host_sync()
-        if host:
-            from pentool.tui.messages import SendHostToScanner
-
-            self.app.post_message(SendHostToScanner(host))
+        history_actions.action_send_to_scanner(self)
 
     def action_hide_detail(self) -> None:
         """Hide/close the request inspector detail panel."""
-        self.action_toggle_inspector()
+        history_actions.action_hide_detail(self)
 
     def _send_to_intruder(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_send_to("intruder"))
+        history_actions.send_to_intruder(self)
 
     async def _do_send_to(self, target: str) -> None:
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready() or self._selected_req_id is None:
-            return
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return
-        from pentool.utils.parser import ParsedRequest, build_http_request
-
-        parsed = ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=entry.get("request_headers") or {},
-            body=entry.get("request_body", "") or "",
-        )
-        raw = build_http_request(parsed)
-        self._auto_add_host_to_target(parsed.url)
-        if target == "repeater":
-            self.app.post_message(SendToRepeater(raw))
-        elif target == "intruder":
-            self.app.post_message(SendToIntruder(raw))
+        await history_actions.do_send_to(self, target)
 
     def _auto_add_host_to_target(self, url: str) -> None:
         """Automatically add the host from a URL to the Target sitemap."""
-        try:
-            from pentool.utils.parser import ParsedRequest
-
-            parsed = ParsedRequest(method="GET", url=url, headers={}, body="")
-            from pentool.tui.messages import SendToTarget
-
-            self.app.post_message(SendToTarget(parsed))  # type: ignore[attr-defined]
-        except Exception as exc:
-            # The host never reached the sitemap — the user does not expect it and
-            # will not see it either; the log entry explains why Target is empty.
-            logger.debug("proxy: host not auto-added to Target: %s", exc)
+        history_actions.auto_add_host_to_target(self, url)
 
     def _open_in_lightpanda(self) -> None:
         """Open selected URL in Lightpanda viewer modal."""
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_lightpanda())
+        history_actions.open_in_lightpanda(self)
 
     async def _do_lightpanda(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None or not parsed.url:
-            return
-        from pentool.tui.dialogs.lightpanda_viewer import LightpandaViewer
-
-        self.app.push_screen(LightpandaViewer(parsed.url))
+        await history_actions.do_lightpanda(self)
 
     def _copy_selected_url(self) -> None:
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_copy_url())
+        history_actions.copy_selected_url(self)
 
     async def _do_copy_url(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import copy_to_clipboard
-
-        ok = copy_to_clipboard(parsed.url)
-        if ok:
-            self.notify_user("URL copied", timeout=2)
-        else:
-            self.notify_user("Could not copy to clipboard", severity="warning", timeout=3)
+        await history_actions.do_copy_url(self)
 
     async def _get_selected_parsed(self):
-        if self._selected_req_id is None or self._proxy_service is None or not self._proxy_service.is_storage_ready():
-            return None
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return None
-        from pentool.utils.parser import ParsedRequest
-
-        return ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=entry.get("request_headers") or {},
-            body=entry.get("request_body", "") or "",
-        )
+        return await history_actions.get_selected_parsed(self)
 
     def _copy_as(self, action: str) -> None:
-        self.run_worker(self._do_copy_as(action))
+        history_actions.copy_as(self, action)
 
     async def _do_copy_as(self, action: str) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import (
-            copy_as_curl,
-            copy_as_fetch,
-            copy_as_ffuf,
-            copy_as_jwt_tool,
-            copy_as_nmap,
-            copy_as_sqlmap,
-            copy_to_clipboard,
-        )
-
-        if action == "copy_curl":
-            text, label = copy_as_curl(parsed), "curl"
-        elif action == "copy_fetch":
-            text, label = copy_as_fetch(parsed), "fetch()"
-        elif action == "copy_ffuf":
-            text, label = copy_as_ffuf(parsed), "ffuf"
-        elif action == "copy_sqlmap":
-            text, label = copy_as_sqlmap(parsed), "sqlmap"
-        elif action == "copy_nmap":
-            text, label = copy_as_nmap(parsed), "nmap"
-        elif action == "copy_jwt":
-            text, label = copy_as_jwt_tool(parsed), "jwt_tool"
-        else:
-            return
-        ok = copy_to_clipboard(text)
-        if ok:
-            self.notify_user(f"Copied as {label}", timeout=2)
-        else:
-            self.notify_user(f"Clipboard unavailable. {label}:\n{text[:80]}", severity="warning", timeout=5)
+        await history_actions.do_copy_as(self, action)
 
     def _open_in_browser(self) -> None:
-        self.run_worker(self._do_open_in_browser())
+        history_actions.open_in_browser(self)
 
     async def _do_open_in_browser(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            return
-        from pentool.utils.copy_as import open_in_browser
-
-        url = parsed.url
-        if url:
-            open_in_browser(url)
-            self.notify_user(f"Opening: {url[:60]}", timeout=2)
+        await history_actions.do_open_in_browser(self)
 
     def _save_request_txt(self) -> None:
-        self.run_worker(self._do_save_request_txt())
+        history_actions.save_request_txt(self)
 
     async def _do_save_request_txt(self) -> None:
-        parsed = await self._get_selected_parsed()
-        if parsed is None:
-            self.notify_user("No request selected", severity="warning", timeout=3)
-            return
-        from pentool.utils.copy_as import save_request_txt
-
-        path = os.path.expanduser("~/request.txt")
-        try:
-            save_request_txt(parsed, path)
-            self.notify_user(f"Saved to {path}", timeout=3)
-        except Exception as exc:
-            # The notification shows the reason to the user, but the journal never
-            # had it — and the journal is what people read to find "where did it save".
-            logger.warning("proxy: request not saved to file", exc_info=True)
-            self.notify_user(f"Save failed: {exc}", severity="error", timeout=4)
+        await history_actions.do_save_request_txt(self)
 
     def _delete_selected_request(self) -> None:
-        self.run_worker(self._do_delete_selected())
+        history_actions.delete_selected_request(self)
 
     async def _do_delete_selected(self) -> None:
-        if self._selected_req_id is None or self._proxy_service is None:
-            return
-        try:
-            await self._proxy_service.delete_request(self._selected_req_id)
-            self._selected_req_id = None
-            await self._reload_table(self._http.filters)
-        except Exception as exc:
-            logger.error("Delete failed: %s", exc)
+        await history_actions.do_delete_selected(self)
 
-    #: Detail panes per history kind: (request editor, response viewer, inspector or None).
-    _DETAIL_PANES: dict[str, tuple[str, str, str | None]] = {
-        "http": ("#req-editor", "#resp-viewer", "#inspector-panel"),
-        "ws": ("#ws-req-editor", "#ws-resp-viewer", None),
-    }
+    #: Detail panes per history kind (see `history_pipeline.py`).
+    _DETAIL_PANES: dict[str, tuple[str, str, str | None]] = history_pipeline.DETAIL_PANES
 
     def _selected_entry_id(self, kind: str) -> int | None:
         """The highlighted row id of that tab — the race guard is keyed per table."""
-        return self._selected_req_id if kind == "http" else self._selected_ws_req_id
+        return history_pipeline.selected_entry_id(self, kind)
 
     def _render_entry_details(self, entry: dict, kind: str = "http") -> None:
-        """Paint one history entry into the detail panes of its own tab.
-
-        HTTP History and WS History kept a copy of this each, and the copies drifted: the WS
-        one had no inspector, the comment was stashed at a different moment, and the log
-        messages described different symptoms. The panes differ only by ids, so the ids are
-        data (`_DETAIL_PANES`) and the painting is one function.
-        """
-        entry_id = entry.get("id")
-        selected = self._selected_entry_id(kind)
-        if selected is not None and entry_id is not None and entry_id != selected:
-            return
-        self._rendered_entry = entry
-        req_editor_id, resp_viewer_id, inspector_id = self._DETAIL_PANES[kind]
-
-        from pentool.utils.parser import ParsedRequest, ParsedResponse
-
-        req_headers = entry.get("request_headers") or {}
-        parsed_req = ParsedRequest(
-            method=entry.get("method", "GET"),
-            url=entry.get("url", ""),
-            headers=req_headers if isinstance(req_headers, dict) else {},
-            body=entry.get("request_body", "") or "",
-        )
-        try:
-            from pentool.utils.parser import build_http_request
-
-            raw_req = build_http_request(parsed_req)
-            self.query_one(req_editor_id, HttpView).load_raw_http(raw_req)
-        except Exception:
-            # The editor keeps the previous request — so under the selected row a foreign
-            # one is shown. The worst of the silent outcomes here.
-            logger.warning("proxy: %s request panel not filled for entry %s", kind, entry_id, exc_info=True)
-
-        # The comment is not a persistent field: stash it so the "View/Edit Comment" dialog
-        # has the current value without re-querying.
-        self._current_comment = entry.get("comment", "") or ""
-
-        resp_headers = entry.get("response_headers") or {}
-        status = entry.get("status_code")
-        resp_body = entry.get("response_body", "") or ""
-        try:
-            view = self.query_one(resp_viewer_id, HttpView)
-            if status is not None:
-                headers_text = "\r\n".join(
-                    f"{k}: {v}" for k, v in (resp_headers if isinstance(resp_headers, dict) else {}).items()
-                )
-                raw = f"HTTP/1.1 {status}\r\n{headers_text}\r\n\r\n{resp_body}"
-                view.load_raw_http(raw)
-            else:
-                view.load_raw_http("(no response)")
-        except Exception:
-            # Same asymmetry as with the request: the response panel keeps a foreign one.
-            logger.warning("proxy: %s response panel not filled for entry %s", kind, entry_id, exc_info=True)
-
-        if inspector_id is None:
-            return
-        try:
-            panel = self.query_one(inspector_id, InspectorPanel)
-            parsed_resp_for_inspector = None
-            if status is not None:
-                parsed_resp_for_inspector = ParsedResponse(
-                    status=status,
-                    headers=resp_headers if isinstance(resp_headers, dict) else {},
-                    body=resp_body,
-                )
-            panel.load(parsed_req, parsed_resp_for_inspector)
-        except Exception:
-            # The inspector shows the analysis of the previous row — with the panel open
-            # that is outright misleading.
-            logger.warning("proxy: inspector not loaded for entry %s", entry_id, exc_info=True)
+        """Paint one history entry into the detail panes of its own tab."""
+        history_pipeline.render_entry_details(self, entry, kind)
 
     def action_load_history(self) -> None:
         self.run_worker(self._reload_table(self._http.filters))
@@ -1835,382 +1290,72 @@ class ProxyScreen(
         self._sync_intercept_button()
 
     # IDs of containers belonging to text panels (Request/Response)
-    _TEXT_PANEL_IDS = frozenset(
-        {
-            "req-panel",
-            "resp-panel",
-            "ws-req-panel",
-            "ws-resp-panel",
-            "req-editor",
-            "resp-viewer",
-            "ws-req-editor",
-            "ws-resp-viewer",
-            "intercept-editor",
-            "intercept-sent-req",
-            "intercept-resp-viewer",
-            "intercept-req-area",
-            "intercept-sent-panel",
-            "intercept-resp-panel",
-            # internal HttpView widgets
-            "http-headers",
-            "http-body",
-        }
-    )
+    _TEXT_PANEL_IDS = history_actions.TEXT_PANEL_IDS
 
     def _is_in_text_panel(self, widget) -> bool:
         """Check whether the widget or one of its ancestors is a text panel."""
-        try:
-            from pentool.tui.widgets.request_editor import HttpView
-
-            node = widget
-            while node is not None and node is not self:
-                nid = getattr(node, "id", None) or ""
-                if nid in self._TEXT_PANEL_IDS:
-                    return True
-                # HttpView — always a text panel
-                if isinstance(node, HttpView):
-                    return True
-                node = getattr(node, "parent", None)
-        except Exception as exc:
-            # False means "not a text editor" — so the hotkey goes to the widget
-            # instead of typing a character.
-            logger.debug("proxy: _is_in_text_panel failed: %s", exc)
-        return False
+        return history_actions.is_in_text_panel(self, widget)
 
     def on_proxy_data_table_context_menu_request(self, event: ProxyDataTable.ContextMenuRequest) -> None:
         """Context menu for the HTTP History row under the pointer (Ctrl+click / right-click)."""
-        try:
-            table = self.query_one("#request-list", DataTable)
-            cursor_row = table.cursor_row
-            if 0 <= cursor_row < len(self._http.rows):
-                self._selected_req_id = self._http.rows[cursor_row].get("id")
-        except NoMatches as exc:
-            # The menu opens, but its actions will be applied to the wrong row —
-            # not the one the user clicked: the table is not in the tree (the
-            # history tab is not mounted).
-            logger.debug("proxy: cursor row not resolved for context menu: %s", exc)
-        self._open_context_menu(event.screen_x, event.screen_y)
+        history_actions.on_proxy_data_table_context_menu_request(self, event)
 
     def on__base_http_widget_context_menu_request(self, event) -> None:
         """Ctrl+click / right-click on any _BaseHttpWidget → context menu."""
-        self.cm_open_text_menu(event.screen_x, event.screen_y)
+        history_actions.on_base_http_widget_context_menu_request(self, event)
 
     def on_mouse_down(self, event) -> None:
-        # Right-click (button=3) or Ctrl+left — context menu
-        if not ((event.button == 3) or (event.button == 1 and event.ctrl)):
-            return
-
-        widget = event.widget
-
-        if self._is_in_text_panel(widget):
-            # Click in Request / Response area → text menu
-            self.cm_open_text_menu(event.screen_x, event.screen_y)
-            event.stop()
-            return
-
-        # Click in DataTable (#request-list) — handled via
-        # on_proxy_data_table_context_menu_request, so here
-        # we only open the menu if the event did NOT come from the table
-        try:
-            table = self.query_one("#request-list", DataTable)
-            node = widget
-            while node is not None:
-                if node is table:
-                    # This event is from DataTable — ignore it (ContextMenuRequest handles it)
-                    return
-                node = getattr(node, "parent", None)
-        except NoMatches as exc:
-            # Could not tell whose click this was — the menu opens as a table menu
-            # even over a text panel. `NoMatches` — the table is not in the tree.
-            logger.debug("proxy: click source not resolved: %s", exc)
-        # Click outside text panel and DataTable — open the table context menu
-        self._open_context_menu(event.screen_x, event.screen_y)
-        event.stop()
+        history_actions.on_mouse_down(self, event)
 
     def on_click(self, event) -> None:
-        # Double-click — load details into Request/Response panels
-        if event.chain == 2:
-            try:
-                table = self.query_one("#request-list", DataTable)
-                self._select_row(table.cursor_row)
-            except NoMatches as exc:
-                # Double-clicking a row opened nothing: the user will try again and
-                # it will look like a hang. The cause — the table is not in the tree,
-                # i.e. the History tab is not mounted.
-                logger.debug("proxy: double-click did not open row details: %s", exc)
+        history_actions.on_click(self, event)
 
     def _open_context_menu(self, x: int, y: int) -> None:
         """Context menu for a row in the HTTP History table."""
-        selected_host = self._get_selected_host_sync()
-        proxy = self._get_proxy()
-        in_scope = proxy.is_in_scope(selected_host) if (proxy and selected_host) else False
-        scope_is_empty = not bool(proxy.scope) if proxy else True
-
-        items = [
-            ("send_repeater", "Send to Repeater"),
-            ("send_intruder", "Send to Intruder"),
-            ("send_scanner", "Send to Scanner"),
-            ("-", ""),
-            ("mark_req", "Mark color"),
-            ("edit_comment", "View/Edit Comment"),
-            ("-", ""),
-        ]
-        if selected_host and not in_scope:
-            items.append(("add_scope", f"Add {selected_host} to Scope"))
-        elif selected_host and in_scope and not scope_is_empty:
-            items.append(("remove_scope", f"Remove {selected_host} from Scope"))
-        else:
-            items.append(("add_scope", "Add to Scope"))
-        items += [
-            ("-", ""),
-            ("delete_req", "Delete"),
-        ]
-
-        self.app.show_context_menu(items, x, y, callback=self._on_ctx_action)
+        history_actions.open_context_menu(self, x, y)
 
     # ── RequestContextMenuMixin impl ──────────────────────────────────────────
 
     def _cm_get_raw_request(self) -> str:
-        """Raw HTTP of the selected request, whichever history tab is in front.
-
-        Two sources, in order: the drawn panel (what the user sees) and the selected
-        entry's stored fields. The panel lookup used to go straight to `#http-body`, a
-        textarea id from before the cards refactor — it raised `NoMatches` for every row,
-        so "Copy as …" and "Send to …" answered **"No request"** on a perfectly good
-        selection. The panel's own `get_text()` is the supported way in.
-        """
-        for panel_id in ("#req-editor", "#ws-req-editor"):
-            try:
-                view = self.query_one(panel_id, HttpView)
-            except NoMatches as exc:
-                # That history tab was never opened in this run — the other one may be it.
-                logger.debug("proxy: detail panel %s not mounted: %s", panel_id, exc)
-                continue
-            if not view.content_mounted:
-                continue
-            text = view.get_text()
-            if text.strip():
-                return text
-        if self._rendered_entry:
-            return _raw_request_from_entry(self._rendered_entry)
-        return ""
+        """Raw HTTP of the selected request, whichever history tab is in front."""
+        return history_actions.cm_get_raw_request(self)
 
     def _get_selected_host_sync(self) -> str:
         """Synchronously get the host of the selected request from the cache."""
-        # First search by cursor_row (more up-to-date than _selected_req_id)
-        try:
-            table = self.query_one("#request-list", DataTable)
-            row_idx = table.cursor_row
-            if 0 <= row_idx < len(self._http.rows):
-                host = str(self._http.rows[row_idx].get("host", ""))
-                if host:
-                    return host
-        except Exception as exc:
-            # There is a fallback by _selected_req_id below — silence here would
-            # hide that the primary path stopped working.
-            logger.debug("proxy: host by cursor row unavailable: %s", exc)
-        # Fallback — look up by _selected_req_id
-        if self._selected_req_id is None or not self._http.rows:
-            return ""
-        for row in self._http.rows:
-            if row.get("id") == self._selected_req_id:
-                return str(row.get("host", ""))
-        return ""
+        return history_actions.get_selected_host_sync(self)
 
     def _on_ctx_action(self, action: str) -> None:
-        if action == "send_repeater":
-            self.action_send_to_repeater()
-        elif action == "send_intruder":
-            self._send_to_intruder()
-        elif action == "send_decoder":
-            self.app.action_switch_module("decoder")  # type: ignore[attr-defined]
-        elif action == "send_scanner":
-            host = self._get_selected_host_sync()
-            if host:
-                from pentool.tui.messages import SendHostToScanner
-
-                self.app.post_message(SendHostToScanner(host))
-        elif action == "mark_req":
-            self._mark_dialog()
-        elif action == "edit_comment":
-            self._comment_dialog()
-        elif action == "add_scope":
-            self._scope_action_for_selected(add=True)
-        elif action == "remove_scope":
-            self._scope_action_for_selected(add=False)
-        elif action in ("copy_curl", "copy_ffuf", "copy_sqlmap", "copy_nmap", "copy_jwt"):
-            self._copy_as(action)
-        elif action == "save_req_txt":
-            self._save_request_txt()
-        elif action == "delete_req":
-            self._delete_selected_request()
+        history_actions.on_ctx_action(self, action)
 
     def _scope_action_for_selected(self, add: bool) -> None:
         """Add or remove the selected request's host from scope."""
-        if self._selected_req_id is None:
-            return
-        self.run_worker(self._do_scope_action(add))
+        history_actions.scope_action_for_selected(self, add)
 
     async def _do_scope_action(self, add: bool) -> None:
-        if self._proxy_service is None or not self._proxy_service.is_storage_ready() or self._selected_req_id is None:
-            return
-        entry = await self._proxy_service.get_full_entry(self._selected_req_id)
-        if entry is None:
-            return
-        url = entry.get("url", "")
-        try:
-            host = urlparse(url).netloc or urlparse(url).path.split("/")[0]
-        except Exception:
-            host = url
-        if not host:
-            return
-        proxy = self._get_proxy()
-        if proxy is None:
-            return
-        scope = list(proxy.scope)
-        if add:
-            if host not in scope:
-                scope.append(host)
-                proxy.set_scope(scope)
-                self.notify_user(f"★ {host} added to scope", severity="information", timeout=2)
-                self._sync_target_host_scope(host, True)
-            else:
-                self.notify_user(f"{host} is already in scope", timeout=2)
-        else:
-            if host in scope:
-                scope.remove(host)
-                proxy.set_scope(scope)
-                self.notify_user(f"{host} removed from scope", severity="information", timeout=2)
-                self._sync_target_host_scope(host, False)
-            else:
-                self.notify_user(f"{host} is not in scope", timeout=2)
-        # Persist per-project (DB) so it survives a project switch, plus
-        # mirror into the global Config as the last-used fallback — same
-        # two writes as action_open_scope._apply.
-        await self._save_scope_setting(list(proxy.scope))
-        try:
-            from pentool.core.config import get_config
-
-            cfg = get_config()
-            cfg.scope = list(proxy.scope)
-            cfg.save()
-        except Exception as e:
-            logger.warning("_do_scope_action: failed to save scope to config: %s", e)
-        # Update ★ Scope button state in FilterBar
-        try:
-            from pentool.tui.widgets.proxy_filter_bar import ProxyFilterBar
-            from pentool.tui.widgets.toolbar_button import ToolbarButton
-
-            st = self.query_one("#filter-bar", ProxyFilterBar).query_one("#fb-scope", ToolbarButton)
-            if scope:
-                st.remove_class("disabled")
-            else:
-                st.add_class("disabled")
-        except Exception as exc:
-            # The Scope button will diverge from the real host list: the host was
-            # just added, yet the button still reads "unavailable".
-            logger.debug("proxy: scope button not synced after action: %s", exc)
+        await history_actions.do_scope_action(self, add)
 
     def _sync_target_host_scope(self, host: str, in_scope: bool) -> None:
-        self.app.post_message(SyncScopeToTarget(host, in_scope))  # type: ignore[attr-defined]
+        history_actions.sync_target_host_scope(self, host, in_scope)
 
     # ── Colors available for marking requests ─────────────────────────────────
 
-    _COLOR_OPTIONS: list[tuple[str, str]] = [
-        ("🔴 Red", "red"),
-        ("🟠 Orange", "orange"),
-        ("🟡 Yellow", "yellow"),
-        ("🟢 Green", "green"),
-        ("🔵 Blue", "blue"),
-        ("🟣 Purple", "purple"),
-        ("⬜ Clear", ""),
-    ]
+    _COLOR_OPTIONS: list[tuple[str, str]] = history_actions.COLOR_OPTIONS
 
     def _mark_dialog(self) -> None:
-        """Show color picker for the selected request.
-
-        Variant A: color IS the tag — picking a color writes both `color`
-        and `tags` (tag name == color name) in one action, so the mark can
-        be filtered on (ColorFilterDots in FilterBar) and shown as a dot.
-        """
-        req_id = self._selected_req_id
-        if not req_id:
-            return
-        from pentool.tui.dialogs.color_pick import ColorPickScreen
-
-        def _on_color(color: str | None) -> None:
-            if color is not None:
-                self.run_worker(self._mark_request(req_id, color))
-
-        self.app.push_screen(ColorPickScreen(), _on_color)
+        """Show color picker for the selected request."""
+        history_actions.mark_dialog(self)
 
     async def _mark_request(self, request_id: int, color: str) -> None:
-        """Set color mark for request — color is written to BOTH `color`
-        and `tags` columns so it doubles as a filterable tag (variant A).
-        """
-        try:
-            if self._proxy_service:
-                await self._proxy_service.update_color(request_id, color)
-                # Color IS the tag: replace any previous color-tag with the
-                # new one, keeping the color name as the sole tag value.
-                await self._proxy_service.update_tags(request_id, color)
-                label = next((name for name, value in self._COLOR_OPTIONS if value == color), color)
-                msg = f"Marked: {label}" if color else "Mark cleared"
-                self.notify(msg, timeout=2)
-                # Update cache
-                for row in self._http.rows:
-                    if row.get("id") == request_id:
-                        row["color"] = color
-                        row["tags"] = color
-                        break
-                # Visual update: rebuild table to show color dot in Host column
-                await self._reload_table(self._http.filters)
-        except Exception as exc:
-            logger.error("Failed to mark request: %s", exc)
+        """Set color mark for request — color is written to BOTH `color` and `tags` columns."""
+        await history_actions.mark_request(self, request_id, color)
 
     def _comment_dialog(self, initial_comment: str | None = None) -> None:
-        """Show comment edit modal (on-demand, context-menu or click).
-
-        Picks the correct req_id depending on the active tab:
-        - HTTP History tab → self._selected_req_id
-        - WS History tab   → self._selected_ws_req_id
-        """
-        from textual.widgets import TabbedContent
-
-        tabs = self.query_one(TabbedContent)
-        req_id = self._selected_ws_req_id if tabs.active == "tab-ws-history" else self._selected_req_id
-        if not req_id:
-            return
-        from pentool.tui.dialogs.comment_dialog import CommentDialog
-
-        initial_comment = initial_comment if initial_comment is not None else self._current_comment
-
-        def _on_comment(comment: str | None) -> None:
-            if comment is not None:
-                self.run_worker(self._save_comment(req_id, comment))
-
-        self.app.push_screen(CommentDialog(initial_comment), _on_comment)
+        """Show comment edit modal (on-demand, context-menu or click)."""
+        history_actions.comment_dialog(self, initial_comment)
 
     async def _save_comment(self, request_id: int, comment: str) -> None:
         """Save comment to database."""
-        try:
-            if self._proxy_service:
-                await self._proxy_service.update_comment(request_id, comment)
-            logger.info("PROXY: Comment saved for request %d", request_id)
-            if request_id == self._selected_req_id:
-                self._current_comment = comment
-            # Keep cache in sync so the list-row indicator (💬) updates
-            # immediately, same as _mark_request does for color/tags.
-            for row in self._http.rows:
-                if row.get("id") == request_id:
-                    row["comment"] = comment
-                    break
-            # Visual update: rebuild table so the 💬 marker in Host shows up
-            # right away instead of only after the next reload/restart.
-            await self._reload_table(self._http.filters)
-            self.notify_user("Comment saved" if comment else "Comment cleared", timeout=2)
-        except Exception:
-            logger.error("proxy: comment not saved", exc_info=True)
+        await history_actions.save_comment(self, request_id, comment)
 
     def on_context_menu_item_selected(self, event: ContextMenu.ItemSelected) -> None:
-        self._on_ctx_action(event.action)
+        history_actions.on_context_menu_item_selected(self, event)

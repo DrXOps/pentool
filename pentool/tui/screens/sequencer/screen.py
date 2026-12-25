@@ -238,9 +238,9 @@ class SequencerScreen(ContentClipboardMixin, ModuleScreen):
                         body = getattr(resp, "body", "") or ""
                     if body:
                         try:
-                            m = re.search(param, body)
-                            if m:
-                                token = m.group(1) if m.lastindex else m.group(0)
+                            if match := re.search(param, body):
+                                token = match.group(1) if match.lastindex else match.group(0)
+                                self._seq.add_token(token)
                         except re.error:
                             pass
 
@@ -505,7 +505,7 @@ class SequencerScreen(ContentClipboardMixin, ModuleScreen):
         self._seq.clear()
         try:
             self.query_one("#seq-token-area", TextArea).load_text("")
-            self.query_one("#seq-analysis-col", ContentPanel).clear_content()
+            self.query_one("#seq-analysis-log", ContentPanel).clear_content()
             self.query_one("#seq-counter", Static).update("Captured: 0")
             self.query_one("#seq-summary", Static).update(
                 "[dim]— Add tokens manually or capture from Proxy, then press Analyze —[/dim]"

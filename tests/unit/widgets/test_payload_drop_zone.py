@@ -45,14 +45,28 @@ class TestRender:
 
 class TestUpdateText:
     def test_update_text_accepts_count(self) -> None:
-        """update_text handles a count argument without error."""
+        """update_text is a compatibility no-op: count is accepted, nothing changes."""
         z = _make_zone()
+        before_render = z.render()
+        before_attrs = set(vars(z))
+        # Justification: payload_drop_zone.update_text is `pass` — the count argument
+        # is kept for backward API compatibility, so the contract is only that
+        # callers may pass a count (or none) without error or visible side effect.
         z.update_text(42)
         z.update_text()
+        assert z.render() == before_render
+        assert set(vars(z)) == before_attrs
 
     def test_update_text_is_noop(self) -> None:
+        """No-argument update_text leaves the zone state untouched."""
         z = _make_zone()
+        before_render = z.render()
+        before_attrs = set(vars(z))
+        # Justification: update_text is a deliberate no-op (backward API
+        # compatibility); assert that calling it changes no observable state.
         z.update_text()  # noop by design
+        assert z.render() == before_render
+        assert set(vars(z)) == before_attrs
 
 
 class TestPayloadsLoaded:
@@ -116,5 +130,11 @@ class TestOnClick:
         with (
             patch("pentool.tui.dialogs.file_selector.FileSelectorDialog"),
             patch("textual.widget.Widget.app", new=mock_app, create=True),
+            patch("pentool.tui.widgets.payload_drop_zone.logger") as mock_logger,
         ):
             z.on_click()
+
+        # The dialog push failed: nothing was opened and the failure is logged.
+        mock_app.push_screen.assert_called_once()
+        mock_logger.exception.assert_called_once_with("payload drop zone: file dialog not opened")
+        mock_logger.debug.assert_not_called()

@@ -13,6 +13,7 @@ The test does not mount Textual: it pins the call contract (arguments) and that
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -77,10 +78,17 @@ def test_auto_save_result_without_tab_still_works(bare_screen) -> None:
 
 def test_auto_save_result_survives_api_failure(bare_screen, monkeypatch) -> None:
     """A save failure is logged but does not escape."""
-    screen, _, _ = bare_screen
+    screen, _, saved = bare_screen
 
     def boom(*_a, **_kw):
         raise RuntimeError("db is gone")
 
     monkeypatch.setattr(screen, "_get_api", lambda: type("Api", (), {"save_result": boom})())
-    screen._auto_save_result("r", _FakeTab())  # must not raise
+    with patch("pentool.tui.screens.intruder.screen.logger") as mock_logger:
+        screen._auto_save_result("r", _FakeTab())  # must not raise
+
+    assert saved == [], "a failed save must not schedule a save worker"
+    mock_logger.error.assert_called_once()
+    err_args, err_kwargs = mock_logger.error.call_args
+    assert "result not saved" in err_args[0]
+    assert err_kwargs == {"exc_info": True}

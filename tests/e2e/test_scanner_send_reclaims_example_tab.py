@@ -74,9 +74,11 @@ async def test_send_to_scanner_through_the_app_handler_reclaims_the_example_tab(
         screen = app.module_screen("scanner")
         await _settle(
             pilot,
-            until=lambda: screen is not None
-            and screen._active_tab_id is not None
-            and _target_value(screen) == "https://target.example/login",
+            until=lambda: (
+                screen is not None
+                and screen._active_tab_id is not None
+                and _target_value(screen) == "https://target.example/login"
+            ),
         )
         assert screen is not None, "the handler did not mount the Scanner screen"
         assert len(screen._tabs) == 1, f"expected one scanner tab, got {len(screen._tabs)}"
@@ -96,9 +98,11 @@ async def test_send_host_to_scanner_through_the_app_handler_reclaims_the_example
         screen = app.module_screen("scanner")
         await _settle(
             pilot,
-            until=lambda: screen is not None
-            and screen._active_tab_id is not None
-            and _target_value(screen) == "https://host.example",
+            until=lambda: (
+                screen is not None
+                and screen._active_tab_id is not None
+                and _target_value(screen) == "https://host.example"
+            ),
         )
         assert screen is not None, "the handler did not mount the Scanner screen"
         assert len(screen._tabs) == 1, f"expected one scanner tab, got {len(screen._tabs)}"

@@ -110,9 +110,25 @@ class TestShowDiff:
 
     def test_handles_exception_gracefully(self) -> None:
         p = _make_panel()
-        p.query_one = MagicMock()  # type: ignore[method-assign]
-        with patch("pentool.api.comparer_api.compare", side_effect=ValueError("boom")):
+        log = MagicMock()
+        title = MagicMock()
+        p.query_one = lambda sel, cls=None: {  # type: ignore[method-assign, assignment]
+            "#diff-panel-log": log,
+            "#diff-panel-title": title,
+        }.get(sel)
+        with (
+            patch("pentool.api.comparer_api.compare", side_effect=ValueError("boom")),
+            patch("pentool.tui.widgets.diff_panel.logger") as mock_logger,
+        ):
             p.show_diff("old", "new")
+
+        assert log.clear.call_count == 1
+        # The failure is logged and the stale title is not overwritten with fake stats.
+        title.update.assert_not_called()
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "DiffPanel.show_sections: %s"
+        assert isinstance(mock_logger.debug.call_args[0][1], ValueError)
+        assert str(mock_logger.debug.call_args[0][1]) == "boom"
 
 
 class TestClear:
@@ -133,4 +149,9 @@ class TestClear:
         p = _make_panel()
         # No panels in the tree — exactly `NoMatches`, not any error (ADR-6 item 4).
         p.query_one = Mock(side_effect=NoMatches())  # type: ignore[method-assign]
-        p.clear()
+        with patch("pentool.tui.widgets.diff_panel.logger") as mock_logger:
+            p.clear()
+
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "DiffPanel.clear: %s"
+        assert isinstance(mock_logger.debug.call_args[0][1], NoMatches)

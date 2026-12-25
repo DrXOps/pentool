@@ -18,7 +18,6 @@ def run_headless_scan(
     concurrency: int = 10,
     delay: float = 0.0,
     max_rps: float = 0.0,
-    use_ai: bool = False,
     crawl: bool = False,
     crawl_depth: int = 3,
     max_pages: int = 100,
@@ -35,7 +34,6 @@ def run_headless_scan(
         concurrency: number of parallel scan threads (default 10).
         delay: delay between requests in seconds (default 0.0).
         max_rps: maximum requests per second for the whole scan (0 = unlimited).
-        use_ai: enable AI-assisted scanning (endpoint discovery, WAF bypass).
         crawl: crawl the target first before scanning.
         crawl_depth: max crawl depth (default 3).
         max_pages: max pages to crawl (default 100).
@@ -52,7 +50,6 @@ def run_headless_scan(
         concurrency=concurrency,
         delay=delay,
         max_rps=max_rps,
-        use_ai=use_ai,
         crawl=crawl,
         crawl_depth=crawl_depth,
         max_pages=max_pages,

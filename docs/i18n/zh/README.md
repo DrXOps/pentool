@@ -1,6 +1,6 @@
-# ⚡ Pentool — AI 驱动的终端渗透测试
+# ⚡ Pentool — 终端渗透测试
 
-> **快速、简单、不卡顿。** AI 助手在终端中驱动你的渗透测试 — 挑选合适的检测、
+> **快速、简单、不卡顿。** 终端内的确定性扫描智能 — 挑选合适的检测、
 > 绕过 WAF、发现隐藏端点。无需重型 IDE，不卡不拖。
 
 [![PyPI version](https://img.shields.io/pypi/v/pentool)](https://pypi.org/project/pentool/)
@@ -14,10 +14,10 @@
 ---
 
 **Pentool** 是一款基于终端界面（TUI）的 Web 安全测试工具，专为渗透测试人员和安全研究人员设计。  
-它将 HTTP 拦截、漏洞扫描、AI 助手、自动化攻击和数据分析集成于一个终端中。  
+它将 HTTP 拦截、漏洞扫描、自动化攻击和数据分析集成于一个终端中。  
 高效、透明、专为实战设计。
 
-**你的 AI 随时待命：** 只需指定一个 URL — Pentool 自动启动代理、生成并导入可信
+**一条命令即可开始：** 只需指定一个 URL — Pentool 自动启动代理、生成并导入可信
 CA 证书到无头浏览器、发送首个请求并填充项目，即可立即开始审计。快速、轻松。
 
 **CI/CD（无 TUI）：** `pentool --url https://example.com --headless --output result.json` —

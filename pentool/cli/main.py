@@ -52,13 +52,6 @@ from pentool.core.logging import setup_logging
     default=False,
     help="Download the Lightpanda JS browser (~150 MiB, one time) without asking.",
 )
-@click.option(
-    "--ai",
-    "cli_ai",
-    is_flag=True,
-    default=False,
-    help="Enable AI-assisted scanning (endpoint discovery, WAF bypass, payload gen).",
-)
 @click.option("--last", "cli_last", is_flag=True, default=False, help="Auto-open the most recent project on TUI start.")
 @click.option(
     "--crawl",
@@ -92,7 +85,6 @@ def cli(
     headless: bool,
     cli_no_browser: bool,
     cli_install_browser: bool,
-    cli_ai: bool,
     cli_last: bool,
     cli_output: str | None,
     cli_checks: str | None,
@@ -149,7 +141,6 @@ def cli(
                 concurrency=cli_threads,
                 delay=cli_delay,
                 max_rps=cli_max_rps,
-                use_ai=cli_ai,
                 crawl=cli_crawl,
                 crawl_depth=cli_depth,
                 max_pages=cli_max_pages,
@@ -185,7 +176,6 @@ def cli(
             app = PentoolApp()
             app._pending_start_urls = urls
             app._pending_start_browser = browser
-            app._pending_start_ai = cli_ai
             app.run()
     elif (cli_last or config_path) and not ctx.invoked_subcommand:
         # `--last` and `--config FILE` both mean "start the TUI"; `--config` used to
@@ -211,11 +201,7 @@ def cli(
 
 
 # ── Sub-commands ──────────────────────────────────────────────────────────────
-# `license` is the only group wired so far, and it is the one the interface, the site
-# and the docs kept pointing at while it did not exist (`pentool license trial` used to
-# answer "No such command"). The other modules in this package (`scan.py`, `proxy.py`,
-# `ai_cmd.py`, `project.py`) are still unreachable and are tracked for removal in
-# develop/DONE.md — mounting a command that half-works is worse than none.
+# `license` is the wired group; other cli modules stay unmounted.
 from pentool.cli.license_cmd import license as license_group  # noqa: E402
 
 cli.add_command(license_group)
@@ -223,95 +209,20 @@ cli.add_command(license_group)
 
 @click.group("mcp")
 def mcp_group() -> None:
-    """Agent MCP server (stdio JSON-RPC) — external agents → Pentool."""
+    """Agent integration moved to the separate `pentool-mcp` package."""
 
 
-@mcp_group.command("serve")
-@click.option("--project", "project_path", default=None, type=click.Path(), help="Project database path.")
-@click.option("--db", "db_path", default=None, type=click.Path(), help="Alias for --project.")
-@click.option("--read-only/--no-read-only", default=True, help="Block write tools (all current tools are read-only).")
-@click.option(
-    "--allow-active",
-    is_flag=True,
-    default=False,
-    help="Enable active tools (network requests, writes). Still subject to scope guard, limits and PRO gate.",
+@mcp_group.command(
+    "serve",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
 )
-@click.option(
-    "--unsafe-any-host",
-    is_flag=True,
-    default=False,
-    help="skip the host scope check; private/loopback/metadata IPs stay denied",
-)
-@click.option(
-    "--tool",
-    "tools",
-    multiple=True,
-    help="Restrict the server to these tools (repeatable, comma-separated).",
-)
-@click.option(
-    "--export-dir",
-    "export_dir",
-    default=None,
-    type=click.Path(),
-    help="Directory that file-writing tools may write into.",
-)
-@click.pass_context
-def mcp_serve(
-    ctx: click.Context,
-    project_path: str | None,
-    db_path: str | None,
-    read_only: bool,
-    allow_active: bool,
-    unsafe_any_host: bool,
-    tools: tuple[str, ...],
-    export_dir: str | None,
-) -> None:
-    """Run the Pentool Agent MCP server over stdio."""
-    from click.core import ParameterSource
-
-    from pentool.mcp.server import serve
-    from pentool.mcp.tools import TOOLS
-
-    # `--read-only` wins over `--allow-active` when the user asked for both, so an
-    # explicit "block writes" is never silently turned into "allow writes".
-    explicit_read_only = ctx.get_parameter_source("read_only") == ParameterSource.COMMANDLINE and read_only
-    if allow_active and explicit_read_only:
-        click.echo("mcp: --read-only and --allow-active both given; staying read-only", err=True)
-        allow_active = False
-    effective_read_only = read_only and not allow_active
-
-    all_names = [t["name"] for t in TOOLS]
-    allowlist: list[str] | None = None
-    if tools:
-        allowlist = []
-        for chunk in tools:
-            for name in chunk.split(","):
-                name = name.strip()
-                if name and name not in allowlist:
-                    allowlist.append(name)
-        unknown = [name for name in allowlist if name not in all_names]
-        if unknown:
-            click.echo(
-                f"mcp: unknown tool(s): {', '.join(unknown)} (use --tool with a name from tools/list)",
-                err=True,
-            )
-            raise SystemExit(2)
-
-    mode = "read-only" if effective_read_only else "active"
-    scope = "unsafe-any-host" if unsafe_any_host else "guarded"
-    tools_summary = (
-        f"{len(allowlist)}/{len(all_names)} ({','.join(allowlist)})" if allowlist is not None else str(len(all_names))
+def mcp_serve() -> None:
+    """Migration stub: Agent integration moved to `pentool-mcp`."""
+    click.echo(
+        "Agent integration moved to package `pentool-mcp`: pip install pentool-mcp; run: pentool-mcp serve ...",
+        err=True,
     )
-    click.echo(f"mcp: mode={mode} tools={tools_summary} scope={scope}", err=True)
-
-    serve(
-        db_path=db_path or project_path,
-        read_only=effective_read_only,
-        allow_active=allow_active,
-        unsafe_any_host=unsafe_any_host,
-        allowlist=allowlist,
-        export_dir=export_dir,
-    )
+    raise SystemExit(2)
 
 
 cli.add_command(mcp_group)

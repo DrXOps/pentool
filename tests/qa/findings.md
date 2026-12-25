@@ -398,3 +398,43 @@ test_xss_check 45, test_mixin_surface 6, test_qa_bug43_dialog_compact 1.
 сверки счётов через junit). Живая проверка TUI в этом цикле не выполнялась: задача
 ограничена регрессией целевых наборов.
 
+---
+
+## QA-P0-D1 — HIGH (found 2026-12-22 live P0-07; FIXED — live retest 2026-12-23 PASS) — Scanner target save crashed the TUI with `IntegrityError: UNIQUE constraint failed: scanner_tabs.tab_uid`
+
+- **Severity:** high — the whole TUI process died on entering a target URL in a restored project.
+- **User path:** open a project that already has a `scanner_tabs` row (restored Scanner tab), `S` → click Target field → enter `http://127.0.0.1:18999/` → Enter.
+- **Expected:** target is saved/updated in place; one `scanner_tabs` row per `tab_uid`; no exception.
+- **Actual (on `develop @ 1a628a4`, 2026-12-22):** `IntegrityError: UNIQUE constraint failed: scanner_tabs.tab_uid` — `pro/pentool/api/scanner_tab_repository.py:62` (`INSERT`) via `pro/pentool/api/scanner_api.py:288` (`save_tab`); Textual worker exception, screen froze, `PENTOOL_EXIT=0` (`develop/qa/e2e-refresh-2026-12-21.md` §2 P0-07, §3).
+- **Fix:** `pro/pentool/api/scanner_tab_repository.py:55-63` — single atomic `INSERT … ON CONFLICT(tab_uid) DO UPDATE SET tab_name = excluded.tab_name, target_url = excluded.target_url, updated_at = datetime('now')` (upsert); regression tests `tests/unit/api/test_scanner_tab_repository_upsert.py` (2 passed).
+- **Live retest (2026-12-23, `develop @ 995ebcd`, WSL, isolated profile `/tmp/ptqa-p0-07b/fresh`, PRO licence activated):**
+  - fresh profile: `S` → target `http://127.0.0.1:18999/` → Enter → screen alive, no `IntegrityError`/`Traceback`; `scanner_tabs` = `[('cff9f9099d7344e7bb21eaf8ec63d529', 'Scan 1', 'http://127.0.0.1:18999/')]` # pragma: allowlist secret
+  - restored project (same profile restarted; existing `scanner_tabs` row with the same `tab_uid`): `S` → restored tab `Scan 1` with target, `Loaded 10 findings from DB.`; target edited (`…/` → `…/x` → `…/`) and Enter → no exception; `scanner_tabs` still one row with the same `tab_uid` and `http://127.0.0.1:18999/`.
+  - scan ran in both: `START 1 target(s), 2 checks` → `DONE Scan complete. 110 requests sent.` → findings rows (10 fresh / 20 restored).
+  - `grep -c 'IntegrityError' pentool.log` = `0`; evidence: `develop/qa/2026-12-23-live-p0-07-scanner.md` §«Повторный live-прогон 2026-12-23».
+- **Status:** FIXED — QA-P0-D1 closed by QA after the live retest (2026-12-23). Not to be confused with the two separate defects found in the same retest below.
+
+## QA-SCAN-1 — MEDIUM (found 2026-12-23 live P0-07 retest; OPEN) — first `⚑ False+` click on a finding discovered in the current live scan is a silent no-op
+
+- **Severity:** medium — the user sees `Marked as false positive`, but the mark is not persisted (`vulnerabilities.false_positive` stays 0); it disappears on reload unless clicked again after the automatic DB reload.
+- **User path:** run a scan → click a finding row (twice/Enter) → `⚑ False+`.
+- **Expected:** `UPDATE vulnerabilities SET false_positive = 1 WHERE id = ?` hits the row; `[FP]` prefix and `fp_rows` in DB.
+- **Actual (live, `develop @ 995ebcd`):** toast shown, DB `fp_rows` unchanged (0 in fresh run); second click after the automatic reload persisted (`fp_rows: 1`, `fp_ids=[(10, 'open_redirect', 1)]`, `[FP]` in the table).
+- **Suspect:** live-discovered `Finding.id` is a UUID (`pro/pentool/modules/scanner/base.py:30`), while `vulnerabilities.id` is INTEGER; `save_findings` (`pro/pentool/modules/scanner/engine.py:850-900`) does not write the row id back to the `Finding`; `mark_false_positive` (`engine.py:962-970`) compares `id = ?` against the UUID → 0 rows; `_mark_fp_worker` (`pro/pentool/tui/screens/scanner/screen.py:3034-3063`) reports success regardless.
+- **Not verified:** behaviour for scanner findings imported/reloaded (`get_findings` sets numeric id — works, observed in the restored scenario). Production code not changed; report only.
+
+## QA-SCAN-2 — HIGH (found 2026-12-23 live P0-07 retest; OPEN) — `📥 Export ▼` → any format crashes the TUI (`AttributeError`, FATAL EXCEPTION), no report file on disk
+
+- **Severity:** high — the whole TUI process dies when exporting findings.
+- **User path:** Scanner with findings → `📥 Export ▼` → choose `📄 Markdown` (same path for `🌐 HTML` / PRO formats).
+- **Expected:** FileSelectorDialog opens; report written to disk; app alive.
+- **Actual (live, `develop @ 995ebcd`, both fresh and restored scenarios):**
+  `2026-12-23 00:40:55 [ERROR] pentool.tui.app: FATAL EXCEPTION: '_ScanTabState' object has no attribute 'targets'`;
+  `File ".../pro/pentool/tui/screens/scanner/screen.py", line 2894, in _on_select` → `self._export_findings(action)`;
+  `File ".../pro/pentool/tui/screens/scanner/screen.py", line 2913, in _export_findings` →
+  `target=self._active_tab.targets[0] if self._active_tab and self._active_tab.targets else ""` → `AttributeError: '_ScanTabState' object has no attribute 'targets'`;
+  terminal `PENTOOL_EXIT=0`; `ls /tmp/ptqa-p0-07b/fresh/*.md` → `No such file or directory`.
+- **Suspect:** `_ScanTabState` (`screen.py:50-94`) has `last_targets` / `last_crawled_targets`, no `targets`; the exception escapes the menu callback unguarded.
+- **Repro:** `develop/qa/2026-12-23-live-p0-07-scanner.md` §«Повторный live-прогон 2026-12-23», сценарии (a) шаг 8 и (b) шаг 8. Production code not changed; report only.
+
+

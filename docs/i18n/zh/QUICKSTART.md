@@ -133,7 +133,6 @@ pentool
 - 无独立标签页 — 爬取在 **Target** 模块中运行
 - 「🕷 Crawl Scope」按钮 — 爬取 scope 内所有主机
 - 「🕷 Crawl Host」按钮 — 爬取树中选择的主机
-- 「🤖 Use AI」复选框 — 爬取后 AI 补充不易发现的端点
 
 ---
 

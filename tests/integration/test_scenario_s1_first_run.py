@@ -118,6 +118,7 @@ class TestScenarioS1FirstRun:
             await pilot.pause()
             await pilot.press("ctrl+n")
             await pilot.pause(0.5)
+
             # FileSelectorDialog is a ModalScreen, so it lands on the screen
             # stack rather than in app.query's default scope.
             def _dialog_open() -> bool:

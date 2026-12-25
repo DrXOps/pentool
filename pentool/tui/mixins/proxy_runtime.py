@@ -129,10 +129,7 @@ class ProxyRuntimeMixin:
                 f"Proxy failed to start on port {port}: address already in use. "
                 "Change the port in Settings → Proxy or free the port."
             )
-        return (
-            f"Proxy failed to start on port {port}: {exc}. "
-            "Check the port in Settings → Proxy."
-        )
+        return f"Proxy failed to start on port {port}: {exc}. Check the port in Settings → Proxy."
 
     def _start_proxy_daemon(self, *, notify: bool = True) -> None:
         """Start daemon proxy (synchronous, events re-emitted to EventBus)."""

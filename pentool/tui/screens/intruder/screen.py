@@ -42,18 +42,19 @@ from pentool.tui.header import HeaderAction, HeaderSpec
 from pentool.tui.hotkeys.defaults import INTRUDER_BINDINGS
 from pentool.tui.markup import esc
 from pentool.tui.messages import SendToRepeater
-from pentool.tui.mixins.ai_sync import AiModeSyncMixin
 from pentool.tui.mixins.autosave import AutoSaveMixin
 from pentool.tui.mixins.content_clipboard_mixin import ContentClipboardMixin
 from pentool.tui.mixins.request_context_menu import RequestContextMenuMixin
+from pentool.tui.pro_gate import PRO_REQUIRED_TOOLTIP
 from pentool.tui.screens.base import BaseModuleScreen
 from pentool.tui.screens.intruder.attack_runner import AttackRunner
 from pentool.tui.screens.intruder.payload_sources import PayloadSources
+from pentool.tui.screens.intruder.results_pipeline import RESULT_COL_NAMES as _RESULTS_COL_NAMES
+from pentool.tui.screens.intruder.results_pipeline import ResultsPipeline
 from pentool.tui.screens.intruder.results_view import (
-    build_results_arrow,
     extract_grep_value,
-    result_is_visible,
-    row_from_result,
+    result_is_visible,  # noqa: F401 - tests monkeypatch this module attribute
+    row_from_result,  # noqa: F401 - tests monkeypatch this module attribute
 )
 from pentool.tui.screens.intruder.tab_fields import _ActiveTabField
 from pentool.tui.screens.module_screen import ModuleScreen
@@ -131,20 +132,11 @@ def mark_header_values(lines: list[str]) -> list[str]:
     return result
 
 
-_RESULTS_COL_NAMES = ["#", "Payload(s)", "Status", "Length", "Time(ms)", "Error"]
-
 #: The text a brand-new Intruder tab opens with - scaffolding, not user data.
 _EXAMPLE_REQUEST = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"
 
 _PAYLOAD_LIST_PREVIEW_LIMIT = 500
 
-#: How long result rows are collected before one batched append + save.
-#:
-#: Live attacks deliver 10-20 results/s; appending each row and saving it in its
-#: own worker made the UI repaint the whole results table per result (measured
-#: 24 ms/frame at 17 rows/s, ~1 s of repaint per second during an attack). One
-#: flush per 200 ms paints 4-5 frames/s instead and saves the batch in one worker.
-_RESULT_FLUSH_INTERVAL = 0.2
 _LAZY_SOURCE_TYPES = (
     FilePayloadSource,
     NumericPayloadSource,
@@ -243,7 +235,8 @@ class _IntruderTabState:
     active_set_idx: int = 0
     all_results: list = field(default_factory=list)
     filtered_results: list = field(default_factory=list)
-    result_count: int = 0
+    # `result_count` is derived from `all_results` (property below) — it used to be a plain
+    # field that nothing wrote, which kept Clear/Export disabled after an attack.
     current_result: "IntruderResult | None" = None
     filter_spec: "FilterSpec | None" = None
     grep_match_patterns: list = field(default_factory=list)
@@ -268,6 +261,11 @@ class _IntruderTabState:
     # attack_task — the asyncio.Task from run(); used for careful cancellation.
     attack: "IntruderAttack | None" = None
 
+    @property
+    def result_count(self) -> int:
+        """Number of results the tab currently holds."""
+        return len(self.all_results)
+
 
 class IntruderScreen(
     BaseModuleScreen,
@@ -276,7 +274,6 @@ class IntruderScreen(
     AutoSaveMixin,
     SortableTableMixin,
     RequestContextMenuMixin,
-    AiModeSyncMixin,
 ):
     """Intruder module screen — per-tab isolated full UI."""
 
@@ -336,6 +333,8 @@ class IntruderScreen(
         # Payload picking / reading / counting lives in its own module (step 5).
         self._payload_sources = PayloadSources(self)
         self._attack_runner = AttackRunner(self)
+        # Results intake/batching/painting/saving/detail/CSV live in their own module.
+        self._results_pipeline = ResultsPipeline(self)
         # Saved selection in template-editor (for ADD §§ after focus loss)
         self._last_editor_selection: tuple | None = None
         self._last_click_time: float = 0.0
@@ -597,9 +596,8 @@ class IntruderScreen(
         # No dividers: one flat row of payload actions, same look as the module
         # header and the Repeater toolbar. Short labels keep the row inside the
         # panel width.
-        # The brain icon is the same one the dialog title and the result toast use
-        # ("🧠 Smart Payload Generator"); the bare "Smart" label read like a plain
-        # generator next to "Generate" (owner report, bugs-tui BUG-42).
+        # Smart payloads is deterministic PRO functionality: the button stays
+        # visible and opens SmartPayloadsDialog when payloads_pro is licensed.
         payloads_toolbar = Toolbar(
             Label("Payload set:"),
             ToolbarButton("Set 1 ▼", self._wid(tab_id, _TabId.BTN_PAYLOAD_SET)),
@@ -609,10 +607,9 @@ class IntruderScreen(
             ToolbarButton("Load", self._wid(tab_id, _TabId.BTN_PAYLOAD_LOAD)),
             ToolbarButton("Generate", self._wid(tab_id, _TabId.BTN_PAYLOAD_GENERATE)),
             ToolbarButton(
-                "🧠 Smart",
+                "Smart payloads (PRO)",
                 self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART),
-                classes="pro-locked",
-                tooltip="Generate payloads with AI",
+                tooltip=PRO_REQUIRED_TOOLTIP,
             ),
             id=self._wid(tab_id, _TabId.PAYLOAD_BUTTONS_TOOLBAR),
         )
@@ -724,7 +721,7 @@ class IntruderScreen(
         results_col = Vertical(
             filter_bar,
             make_table(
-                _RESULTS_COL_NAMES,
+                list(_RESULTS_COL_NAMES),
                 table_id=self._wid(tab_id, _TabId.RESULTS_TABLE),
                 widths=[4, 28, 7, 9, 9, 14],
                 # The screen's table subclass adds the "extract column" action and
@@ -809,9 +806,9 @@ class IntruderScreen(
         except Exception as exc:
             logger.debug("_mount_tab_body: %s", exc)
             return
-        # New tabs start with their AI control visible; match the current mode
-        # right away instead of waiting for the next AiModeChanged (F-022).
-        self.call_after_refresh(self._apply_ai_visibility_after_mount, tab_id)
+        # New tabs start with the PRO gate applied; match the current licence
+        # right away instead of waiting for the next refresh.
+        self.call_after_refresh(self._apply_smart_gate_after_mount, tab_id)
         # Tooltips are set here: the tab buttons enter the DOM on this very line.
         self._apply_tab_tooltips(tab_id)
         # Tab content — right after mounting, without deferring to yet another
@@ -864,14 +861,12 @@ class IntruderScreen(
         except Exception:
             logger.debug("intruder: tab body layout settle failed for %s", tab_id, exc_info=True)
 
-    def _apply_ai_visibility_after_mount(self, tab_id: str) -> None:
-        """Re-apply AI visibility once a freshly mounted tab is in the DOM."""
+    def _apply_smart_gate_after_mount(self, tab_id: str) -> None:
+        """Re-apply the PRO gate once a freshly mounted tab is in the DOM."""
         try:
-            from pentool.core.config import get_config
-
-            self._sync_ai_ui_for_tab(tab_id, bool(get_config().ai_enabled))
+            self._sync_smart_gate_for_tab(tab_id)
         except Exception as exc:
-            logger.debug("_apply_ai_visibility_after_mount: %s", exc)
+            logger.debug("_apply_smart_gate_after_mount: %s", exc)
 
     # ── TabbedContentPanel message handlers ───────────────────────────────
     # When the user switches tabs, TabbedContentPanel posts
@@ -1121,9 +1116,12 @@ class IntruderScreen(
     }
 
     def _header_start_or_resume(self) -> None:
-        """One button for both: a paused attack resumes, anything else starts."""
+        """The tab's primary control: Start when idle, Pause while running, Resume when paused."""
         tab = self._active_tab
-        self.action_resume() if (tab and tab.paused) else self.action_start_attack()
+        if tab is not None and tab.running:
+            self.action_toggle_pause()  # pauses when running, resumes when paused (attack_runner.toggle_pause)
+            return
+        self.action_start_attack()
 
     def header_tab_selected(self, tab_id: str) -> None:
         """Sub-tabs belong to the tab body (Positions/Payloads/…), not the header."""
@@ -1152,6 +1150,9 @@ class IntruderScreen(
         pass
 
     def action_close_tab(self) -> None:
+        if not self._tc_panel.can_close_tab:
+            self.notify_user("Cannot close the last tab", severity="warning")
+            return
         self._tc_panel.action_close_tab()
 
     def _load_active_tab_content(self) -> None:
@@ -1464,11 +1465,11 @@ class IntruderScreen(
         self._load_tabs_from_db(pristine_tab_id)
         self._load_state_from_db()
         self._apply_license_limits()
-        self._init_ai_sync()
+        self._sync_smart_gates()
 
     def on_show(self) -> None:
         self._rebuild_table_data()
-        self._sync_ai_ui()
+        self._sync_smart_gates()
         # The screen is revealed only now: a tab body mounted while it was hidden
         # was laid out at a zero size, and without this nudge the first open
         # paints only the top of the tab (see `_settle_tab_body`).
@@ -1476,50 +1477,44 @@ class IntruderScreen(
         if active is not None:
             self.call_after_refresh(self._settle_tab_body, active.tab_id)
 
-    # ── AI sync ──────────────────────────────────────────────────────────
+    # ── Smart payloads PRO gate ────────────────────────────────────────────
 
-    def _sync_ai_ui(self) -> None:
-        """Show/hide the AI-gated controls according to ``Config.ai_enabled``.
-
-        The controls are addressed by id, one per tab, because every tab owns its
-        own toolbar: ``btn-payload-smart-<tab_id>``. A class query would work
-        too, but it would silently skip a tab whose UI is not mounted yet, and
-        the class name (``pro-locked``) does not say what the control gates
-        (REPORT.md F-022). Tabs still being built are skipped here and caught
-        by ``_sync_ai_ui_for_tab`` when their UI mounts.
-        """
+    def _smart_tab_ids(self) -> list[str]:
+        """Tab ids that own a Smart payloads control (live panel states, else legacy list)."""
         try:
-            from pentool.core.config import get_config
+            ids = [t.tab_id for t in self._tc_panel.all_states]
+        except Exception as exc:  # noqa: BLE001 - bare screens in unit tests have no panel
+            logger.debug("_sync_smart_gates: tab panel unavailable: %s", exc)
+            ids = []
+        return ids or [t.tab_id for t in getattr(self, "_tabs", [])]
 
-            ai_on = bool(get_config().ai_enabled)
-            for tab in self._tabs:
-                self._sync_ai_ui_for_tab(tab.tab_id, ai_on)
-        except Exception as exc:
-            logger.debug("_sync_ai_ui: %s", exc)
+    def _sync_smart_gates(self) -> None:
+        """Apply the PRO gate to every tab's Smart payloads button."""
+        for tab_id in self._smart_tab_ids():
+            self._sync_smart_gate_for_tab(tab_id)
 
-    def _sync_ai_ui_for_tab(self, tab_id: str, ai_on: bool) -> None:
-        """Apply the AI state to one tab's gated control, if it is mounted.
+    def _sync_smart_gate_for_tab(self, tab_id: str) -> None:
+        """Apply the PRO state to one tab's Smart payloads button, if it is mounted.
 
-        The Smart button stays **visible** in both modes: hiding it made the feature look
-        removed, and the user cannot discover what to enable. With AI off it is disabled and
-        its tooltip says where to turn AI on.
+        The button stays visible in both licence states (hiding it made the feature
+        look removed); without payloads_pro it is disabled and the tooltip says how
+        to activate PRO. Generation is deterministic from payloads_pro.generate_smart_payloads.
         """
         try:
             button = self.query_one(f"#{self._wid(tab_id, _TabId.BTN_PAYLOAD_SMART)}", ToolbarButton)
         except NoMatches:
-            return  # tab UI is being (re)built; on_mount will call back
+            return  # tab UI is being (re)built; mount will call back
         from pentool.core.license import get_session_license
-        from pentool.tui.pro_gate import apply_gates
+        from pentool.tui.pro_gate import apply_pro_gate
 
         try:
             pro_on = bool(get_session_license().has_feature("payloads_pro"))
         except Exception:
             pro_on = False
-        apply_gates(
+        apply_pro_gate(
             button,
-            ai_on=ai_on,
-            pro_on=pro_on,
-            on_tooltip="🧠 Generate payloads with AI",
+            pro_on,
+            on_tooltip="Generate context-aware payloads (PRO)",
         )
 
     def _sync_attack_type_ui(self, tab: _IntruderTabState) -> None:
@@ -1646,50 +1641,19 @@ class IntruderScreen(
 
     # ── Results loading ──────────────────────────────────────────────────
 
+    def _results(self) -> ResultsPipeline:
+        """Return the results-pipeline controller (bare screens in unit tests skip __init__)."""
+        pipeline = getattr(self, "_results_pipeline", None)
+        if pipeline is None:
+            pipeline = ResultsPipeline(self)
+            self._results_pipeline = pipeline
+        return pipeline
+
     def _load_results_from_db(self) -> None:
-        api = self._get_api()
-        if api is None:
-            return
-        self.run_worker(self._do_load_results(api), exclusive=False, exit_on_error=False)
+        self._results().load_results_from_db()
 
     async def _do_load_results(self, api: "IntruderAPI", order_by: str | None = None, order_dir: str = "desc") -> None:
-        """Load the results from SQL honouring FilterSpec and ORDER BY."""
-        try:
-            tab = self._active_tab
-            if tab is None:
-                return
-            sql_predicates: list[FilterPredicate] = []
-            fs = tab.filter_spec
-            if fs and not fs.is_empty:
-                for p in fs.predicates:
-                    if p.field in ("status", "length"):
-                        db_field = "response_status" if p.field == "status" else "response_length"
-                        sql_predicates.append(FilterPredicate(db_field, p.operator, p.value))
-            sql_filter = FilterSpec(predicates=sql_predicates) if sql_predicates else None
-            # Only this tab's results: without the uid every tab of the project
-            # showed the same (mixed) history, which read as "results are shared
-            # between tabs" and hid which attack produced a row.
-            results = await api.get_results_from_db(
-                limit=100000,
-                tab_uid=tab.tab_uid,
-                filters=sql_filter,
-                order_by=order_by,
-                desc=(order_dir == "desc"),
-            )
-        except Exception:
-            logger.error("intruder: results not loaded", exc_info=True)
-            return
-        if not results:
-            tab.all_results = []
-            tab.filtered_results = []
-            self._redraw_results()
-            return
-        if order_by:
-            tab.all_results = list(results)
-        else:
-            tab.all_results = list(reversed(results))
-        tab.filtered_results = list(tab.all_results)
-        self._redraw_results()
+        await self._results().do_load_results(api, order_by, order_dir)
 
     def _load_state_from_db(self) -> None:
         api = self._get_api()
@@ -2635,7 +2599,7 @@ class IntruderScreen(
         info = get_session_license()
         if not info.has_feature("payloads_pro"):
             self.notify_user(
-                "🔒 Smart Payloads requires PRO license — go to Settings → License",
+                "Smart payloads require a PRO license — go to Settings → License",
                 severity="warning",
                 timeout=4,
             )
@@ -2646,7 +2610,7 @@ class IntruderScreen(
         if payloads:
             added = self._append_to_active_set(payloads)
             self._refresh_payload_list()
-            self.notify_user(f"🧠 Smart: added {added:,} payloads", timeout=3)
+            self.notify_user(f"Smart payloads: added {added:,} payloads", timeout=3)
 
     # ── Attack start/stop/pause/resume ────────────────────────────────────
 
@@ -2686,203 +2650,43 @@ class IntruderScreen(
         """Textual handler: stays on the screen, the runner decides what to do."""
         self._attack_runner.handle_worker_state(event)
 
+    # ── Results pipeline (see intruder/results_pipeline.py) ──────────────────
+
     def _on_result(self, result: IntruderResult, tab: _IntruderTabState | None = None) -> None:
-        """A result from a tab's attack — written into that tab, not into the active one.
-
-        With parallel attacks the tab is captured at start and passed in here; without it
-        the result would land in whatever tab is open when the response arrives.
-
-        The row is queued rather than appended: at 10-20 results/s one append per
-        result repaints the whole table far more often than the terminal can show
-        (see `_RESULT_FLUSH_INTERVAL`). Rows for a tab that is not on screen are
-        not queued at all — its table is repainted from `filtered_results` when
-        the tab is activated.
-        """
-        if tab is None:
-            tab = self._active_tab
-        if tab is None:
-            return
-        tab.all_results.append(result)
-        tab.pending_saves.append(result)
-        if result_is_visible(
-            result,
-            filter_spec=tab.filter_spec,
-            grep_only_match=tab.grep_only_match,
-            grep_patterns=tab.grep_match_patterns,
-        ):
-            tab.filtered_results.append(result)
-            if tab is self._active_tab:
-                self._queue_result_row(result, tab)
-        self._schedule_result_flush(tab)
+        self._results().handle_result(result, tab)
 
     def _queue_result_row(self, result: IntruderResult, tab: _IntruderTabState) -> None:
-        """Build the table row now; it is painted on the next flush."""
-        try:
-            row = row_from_result(result)
-            if tab.grep_extract_patterns:
-                row.append(extract_grep_value(result, tab.grep_extract_patterns))
-            tab.pending_rows.append(tuple(row))
-        except Exception:
-            # One row failed to render: the attack continues, but this result is
-            # invisible to the user, so the traceback is worth keeping.
-            logger.warning("intruder: result row not rendered", exc_info=True)
+        self._results().queue_result_row(result, tab)
 
     def _schedule_result_flush(self, tab: _IntruderTabState) -> None:
-        """Arm one flush per window — a burst of results must not arm N timers."""
-        if tab.flush_timer is not None:
-            return
-        tab.flush_timer = self.set_timer(_RESULT_FLUSH_INTERVAL, lambda: self._flush_results(tab))
+        self._results().schedule_result_flush(tab)
 
     def _cancel_result_flush(self, tab: _IntruderTabState) -> None:
-        """Drop the armed flush and everything it was holding."""
-        timer, tab.flush_timer = tab.flush_timer, None
-        tab.pending_rows = []
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:  # noqa: BLE001  # logging-ok: a timer that already fired is not a failure
-                logger.debug("intruder: result flush timer already gone", exc_info=True)
+        self._results().cancel_result_flush(tab)
 
     def _flush_results(self, tab: _IntruderTabState) -> None:
-        """Paint queued rows in one append and save queued results in one worker."""
-        tab.flush_timer = None
-        rows, tab.pending_rows = tab.pending_rows, []
-        saves, tab.pending_saves = tab.pending_saves, []
-        # The user may have switched tabs since the flush was armed: its rows
-        # belong to *its* table, which is not on screen any more. They are in
-        # `filtered_results` and are painted when the tab is activated.
-        if rows and tab is self._active_tab:
-            table = self._results_table()
-            if table is not None:
-                try:
-                    table.add_rows(rows)
-                except Exception:
-                    logger.error("intruder: result rows not painted", exc_info=True)
-        if saves:
-            try:
-                self._start_save_worker(
-                    self._save_results_batch(saves, tab),
-                    f"intruder-save-results-{time.monotonic_ns()}",
-                )
-            except Exception:
-                logger.error("intruder: results not saved", exc_info=True)
+        self._results().flush_results(tab)
 
     async def _save_results_batch(self, results: list, tab: _IntruderTabState) -> None:
-        """Save a flush's worth of results sequentially in one worker."""
-        api = self._get_api()
-        if api is None:
-            return
-        project_id = getattr(self.app, "project_id", None)
-        tab_uid = getattr(tab, "tab_uid", "")
-        for result in results:
-            try:
-                await api.save_result(result, project_id=project_id, tab_uid=tab_uid)
-            except Exception:
-                # One result lost, the rest of the batch still goes in.
-                logger.error("intruder: result not saved", exc_info=True)
+        await self._results().save_results_batch(results, tab)
 
     def _add_result_row(self, result: IntruderResult, tab: _IntruderTabState | None = None) -> None:
-        """Paint one result row immediately (single result / tests).
-
-        The live attack path batches through `_queue_result_row` instead.
-        """
-        if tab is None:
-            tab = self._active_tab
-        if tab is None:
-            return
-        try:
-            row = row_from_result(result)
-            if tab.grep_extract_patterns:
-                row.append(extract_grep_value(result, tab.grep_extract_patterns))
-            table = self._results_table()
-            if table is None:
-                return
-            table.add_rows([tuple(row)])
-        except Exception:
-            # One row failed to render: the attack continues, but this result is
-            # invisible to the user, so the traceback is worth keeping.
-            logger.warning("intruder: result row not rendered", exc_info=True)
+        self._results().add_result_row(result, tab)
 
     def _clear_results(self) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        try:
-            table = self._results_table()
-            if table is None:
-                return
-            table.clear_data()
-        except Exception as exc:
-            logger.debug("_clear_results: %s", exc)
-        self._cancel_result_flush(tab)
-        tab.all_results = []
-        tab.filtered_results = []
-        tab.pending_saves = []
-        self._clear_limit_note(tab)
-        try:
-            self.query_one(f"#{self._wid(tab.tab_id, _TabId.PROGRESS_LABEL)}", Static).update("0/0")
-            self.query_one(f"#{self._wid(tab.tab_id, _TabId.ATTACK_PROGRESS)}", GaugeBar).reset(100)
-        except NoMatches as exc:
-            # The results are cleared but the progress and the "N/M" counter
-            # still show the previous attack — the screen claims data it lacks.
-            logger.debug("intruder: progress not reset with results: %s", exc)
+        self._results().clear_results()
 
     def _results_table(self) -> DataTable | None:
-        tab = self._active_tab
-        if tab is None:
-            return None
-        try:
-            return self.query_one(f"#{self._wid(tab.tab_id, _TabId.RESULTS_TABLE)}", DataTable)
-        except Exception:
-            return None
+        return self._results().results_table()
 
     def _rebuild_table_data(self) -> None:
-        """Repaint the table from the tab's current filter result.
-
-        A rebuild already contains every result, so a queued flush would paint
-        its rows twice — it is dropped here.
-        """
-        tab = self._active_tab
-        if tab is None:
-            return
-        self._cancel_result_flush(tab)
-        table = self._results_table()
-        if table is None:
-            return
-        self._paint_results(tab.all_results if not tab.filtered_results else tab.filtered_results, table, tab)
+        self._results().rebuild_table_data()
 
     def _apply_and_display(self, results: list[IntruderResult], table: DataTable) -> None:
-        """Filter the results, remember the survivors and paint them."""
-        tab = self._active_tab
-        if tab is None:
-            return
-        tab.filtered_results = [
-            result
-            for result in results
-            if result_is_visible(
-                result,
-                filter_spec=tab.filter_spec,
-                grep_only_match=tab.grep_only_match,
-                grep_patterns=tab.grep_match_patterns,
-            )
-        ]
-        self._paint_results(tab.filtered_results, table, tab)
+        self._results().apply_and_display(results, table)
 
     def _paint_results(self, results: list[IntruderResult], table: DataTable, tab: _IntruderTabState) -> None:
-        """One place that turns results into an Arrow table and shows it."""
-        try:
-            arrow = build_results_arrow(
-                results,
-                column_names=_RESULTS_COL_NAMES,
-                extract_patterns=tab.grep_extract_patterns,
-            )
-            if arrow is None:
-                table.clear_data()
-                return
-            table.set_data(arrow)
-        except Exception:
-            # The table shows stale or partial rows — the user reads them as current.
-            logger.warning("intruder: results table not repainted", exc_info=True)
+        self._results().paint_results(results, table, tab)
 
     @staticmethod
     def _extract_grep_value(result: IntruderResult, patterns: list[str] | None = None) -> str:
@@ -2890,131 +2694,28 @@ class IntruderScreen(
         return extract_grep_value(result, patterns)
 
     def _redraw_results(self) -> None:
-        self._rebuild_table_data()
+        self._results().redraw_results()
 
     def _result_at_row(self, table: DataTable, row_index: int) -> IntruderResult | None:
-        tab = self._active_tab
-        if tab is None:
-            return None
-        try:
-            from textual.coordinate import Coordinate
-
-            coord = Coordinate(row_index, 0)
-            cell = table.get_cell_at(coord)
-            row_number = int(str(cell))
-        except (ValueError, TypeError, IndexError):
-            row_number = -1
-        if row_number >= 0:
-            for r in tab.filtered_results:
-                if r.request_number == row_number:
-                    return r
-        if 0 <= row_index < len(tab.filtered_results):
-            return tab.filtered_results[row_index]
-        return None
+        return self._results().result_at_row(table, row_index)
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        table_id = self._wid(tab.tab_id, _TabId.RESULTS_TABLE)
-        if event.data_table.id != table_id:
-            return
-        self._sort_table_sql(
-            event,
-            _RESULTS_COL_NAMES,
-            order_by_map={
-                "#": "request_number",
-                "Payload(s)": "payload_values",
-                "Status": "response_status",
-                "Length": "response_length",
-                "Time(ms)": "response_time_ms",
-                "Error": "error",
-            },
-            reload_cb=lambda order_by, order_dir: (
-                self._do_load_results(self._get_api(), order_by=order_by, order_dir=order_dir)
-                if self._get_api()
-                else None
-            ),
-        )
+        self._results().handle_header_selected(event)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        table_id = self._wid(tab.tab_id, _TabId.RESULTS_TABLE)
-        if event.data_table.id != table_id:
-            return
-        result = self._result_at_row(event.data_table, event.cursor_row)
-        if result is None:
-            return
-        self._show_detail(result)
+        self._results().handle_row_selected(event)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        if not event.data_table.id:
-            return
-        # Check whether this belongs to our results-table (per-tab)
-        tab = self._active_tab
-        if tab is None:
-            return
-        table_id = self._wid(tab.tab_id, _TabId.RESULTS_TABLE)
-        if event.data_table.id != table_id:
-            return
-        result = self._result_at_row(event.data_table, event.cursor_row)
-        if result is None:
-            return
-        self._show_detail(result)
+        self._results().handle_row_highlighted(event)
 
     def _show_detail(self, result: IntruderResult) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        tab.current_result = result
-        req_raw = result.request_raw or ""
-        resp_raw = result.response_raw or ""
-        try:
-            panel = self.query_one(f"#{self._wid(tab.tab_id, _TabId.INTRUDER_DETAIL_PANEL)}")
-            panel.display = True
-        except Exception as exc:
-            logger.warning("INTRUDER: _show_detail panel query failed: %s", exc)
-        self.call_after_refresh(self._load_detail_content, req_raw, resp_raw)
+        self._results().show_detail(result)
 
     def _load_detail_content(self, req_raw: str, resp_raw: str) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        try:
-            req_view = self.query_one(f"#{self._wid(tab.tab_id, _TabId.DETAIL_REQUEST)}", HttpView)
-            req_view.load_raw_http(req_raw)
-        except Exception:
-            logger.warning("intruder: detail request view not filled", exc_info=True)
-        try:
-            resp_view = self.query_one(f"#{self._wid(tab.tab_id, _TabId.DETAIL_RESPONSE)}", HttpView)
-            if resp_raw:
-                # The payload marker is highlighted and the view jumps to the first
-                # occurrence: finding a reflection in a long body by eye is what
-                # makes Intruder slow to read (BUG-36).
-                prefix = self._payload_prefix()
-                resp_view.load_raw_http(resp_raw, highlight_terms=[prefix] if prefix else None)
-                if prefix:
-                    resp_view.scroll_to_match(prefix)
-            else:
-                resp_view.clear()
-        except Exception:
-            logger.warning("intruder: detail response view not filled", exc_info=True)
+        self._results().load_detail_content(req_raw, resp_raw)
 
     def action_hide_detail(self) -> None:
-        tab = self._active_tab
-        if tab is None:
-            return
-        try:
-            panel = self.query_one(f"#{self._wid(tab.tab_id, _TabId.INTRUDER_DETAIL_PANEL)}")
-            panel.display = False
-            tab.current_result = None
-        except NoMatches as exc:
-            # The detail panel is not in the tree (the tab is not mounted).
-            # `current_result` is reset in the same `try`, so the selected result
-            # stays alongside the panel — hence a log line, not silence.
-            logger.debug("intruder: detail panel not hidden: %s", exc)
+        self._results().hide_detail()
 
     # ── Context menu ───────────────────────────────────────────────────
 
@@ -3111,60 +2812,10 @@ class IntruderScreen(
             logger.warning("intruder: payload not copied to clipboard", exc_info=True)
 
     def _export_csv(self) -> None:
-        tab = self._active_tab
-        if not tab or not tab.all_results:
-            self.notify_user("No results to export", severity="warning", timeout=3)
-            return
-        from pentool.tui.dialogs.file_selector import FileSelectorDialog, FileSelectorMode
-
-        def _on_path(path: str | None) -> None:
-            if not path:
-                return
-            if not path.endswith(".csv"):
-                path += ".csv"
-            tab = self._active_tab
-            rows = (
-                [
-                    [
-                        r.request_number,
-                        " | ".join(r.payload_values),
-                        r.response_status or "",
-                        r.response_length or "",
-                        r.response_time_ms or "",
-                        r.error or "",
-                        r.timestamp.isoformat(),
-                    ]
-                    for r in tab.all_results
-                ]
-                if tab
-                else []
-            )
-            self.run_worker(self._write_csv(path, rows), exclusive=False, name="intruder-export-csv")
-
-        self.app.push_screen(
-            FileSelectorDialog(mode=FileSelectorMode.SAVE, title="Save CSV"),
-            _on_path,
-        )
+        self._results().export_csv()
 
     async def _write_csv(self, path: str, rows: list[list]) -> None:
-        """Write the CSV off the UI thread (a large attack can hold many rows)."""
-        import asyncio
-        import csv
-
-        def _write() -> None:
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["#", "Payloads", "Status", "Length", "Time(ms)", "Error", "Timestamp"])
-                writer.writerows(rows)
-
-        try:
-            await asyncio.to_thread(_write)
-        except OSError as exc:
-            from pentool.core.error_guard import err
-
-            err(exc, "Intruder export failed", self, severity="error")
-            return
-        self.notify_user(f"Exported to {path}", timeout=4)
+        await self._results().write_csv(path, rows)
 
     def _get_processing_ops(self) -> list[str]:
         tab = self._active_tab

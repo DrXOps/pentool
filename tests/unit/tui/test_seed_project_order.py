@@ -49,7 +49,6 @@ def _seeded_app(monkeypatch: pytest.MonkeyPatch, order: list[tuple[str, object]]
         lambda host, _app: order.append(("scope", host)),
     )
     app._pending_start_browser = True
-    app._pending_start_ai = False
     return app
 
 

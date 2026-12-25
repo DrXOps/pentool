@@ -9,7 +9,6 @@ Forbidden imports:
     - tui/ → storage/    (through services/)
     - tui/ → core/db_schema (schema belongs to services; `services/project_settings.py` is the door)
     - tui/ → services/* outside the façade allowlist below
-    - mcp/ → modules/, storage/, core/db_schema, tui/, cli/, services/* outside its allowlist
     - modules/ → tui/, api/, cli/
     - core/ → modules/, tui/, api/, cli/
     - utils/ → any other pentool layer
@@ -37,25 +36,7 @@ TUI_ALLOWED_SERVICES: tuple[str, ...] = (
     "pentool.services.proxy_service",
     "pentool.services.repeater_service",
     "pentool.services.project_settings",
-    "pentool.services.collab",  # collaborator client (room create/join, event publish, polling)
     "pentool.services.oast",  # OAST collaborator client (token + interactions polling)
-)
-
-#: Service modules the MCP layer may import directly. The MCP server is a front-end
-#: over the same façades the TUI uses: it calls a service through its public entry
-#: points and never reaches into `modules/`, `storage/` or the schema module.
-MCP_ALLOWED_SERVICES: tuple[str, ...] = (
-    "pentool.services.ai",
-    "pentool.services.ai_endpoints",
-    "pentool.services.ai_ranking",
-    "pentool.services.custom_header",
-    "pentool.services.host_limit",
-    "pentool.services.project_settings",
-    "pentool.services.proxy_service",
-    "pentool.services.repeater_service",
-    "pentool.services.scan_service",
-    "pentool.services.oast",
-    "pentool.services.tech_detector",
 )
 
 # Rules: (layer, forbidden imports from that layer)
@@ -64,10 +45,6 @@ FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
     # services/ (the screen talks to a service, the service owns the database). The schema
     # module is the data layer too — the service façade is `services/project_settings.py`.
     ("tui", ["pentool.modules", "pentool.storage", "pentool.core.db_schema"]),
-    # mcp/ is a front-end (stdio JSON-RPC): talks to the project database with
-    # sqlite3 directly; schema/services/modules are off limits. It is a separate
-    # process with no TUI or CLI of its own, so those layers are off limits too.
-    ("mcp", ["pentool.modules", "pentool.storage", "pentool.core.db_schema", "pentool.tui", "pentool.cli"]),
     # modules/ must not import tui/, api/, cli/
     ("modules", ["pentool.tui", "pentool.api", "pentool.cli"]),
     # core/ must not import modules/, tui/, api/
@@ -107,7 +84,7 @@ def check_imports(
 ) -> list[str]:
     """Pure rule: violations for forbidden prefixes and for service imports outside the list.
 
-    `allowed_services` is set for the `tui` and `mcp` layers; with it, any
+    `allowed_services` is set for the `tui` layer; with it, any
     `pentool.services.*` import not covered by the allowlist is a violation too.
     """
     violations: list[str] = []
@@ -147,8 +124,6 @@ def main() -> int:
             continue
         if layer == "tui":
             allowed_services: tuple[str, ...] | None = TUI_ALLOWED_SERVICES
-        elif layer == "mcp":
-            allowed_services = MCP_ALLOWED_SERVICES
         else:
             allowed_services = None
 

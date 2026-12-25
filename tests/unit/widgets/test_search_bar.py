@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, Mock, patch
 
 from textual.css.query import NoMatches
+from textual.widgets import Static
 
 from pentool.tui.widgets.search_bar import SearchBar
 
@@ -212,8 +213,20 @@ class TestSetCount:
     def test_set_count_tolerates_exception(self) -> None:
         b = _make_bar()
         # The counter isn't in the tree — exactly `NoMatches` (ADR-6 clause 4).
-        b.query_one = Mock(side_effect=NoMatches())
-        b.set_count(0, 0)
+        query = Mock(side_effect=NoMatches())
+        b.query_one = query
+        with patch("pentool.tui.widgets.search_bar.logger") as mock_logger:
+            result = b.set_count(0, 0)
+
+        query.assert_called_once_with("#search-count", Static)
+        assert result is None
+        mock_logger.debug.assert_called_once()
+        assert mock_logger.debug.call_args[0][0] == "search bar: count update failed"
+        assert mock_logger.debug.call_args[1] == {"exc_info": True}
+        # No search state was touched by the failed count update.
+        assert b._search_target == "request"
+        assert b._regex_enabled is False
+        assert b.display is False
 
 
 class TestMessages:

@@ -934,7 +934,7 @@ PAGES = {
                         "t": "p",
                         "text": (
                             "A PRO key grants a non-exclusive right to use the paid features on the number of "
-                            'machines (slots) bought with that key, for the paid term, one year by default.'
+                            "machines (slots) bought with that key, for the paid term, one year by default."
                         ),
                     },
                     {

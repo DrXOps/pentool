@@ -89,7 +89,7 @@ in_whitelist() {
   local p="$1"
   case "$p" in
     src/* | pentool/* | tests/* | test/* | develop/* | docs/* | wiki/* | prompts/* | scripts/* | \
-    templates/* | ai/* | \
+    templates/* | ai/* | posts/* | \
     tools/* | screens/* | config/* | configs/* | assets/* | infra/* | deploy/* | \
     migrations/* | .github/* | .gitlab/* | .devcontainer/* | \
     .claude/hooks/* | .claude/settings.json | .claude/commands/* | .claude/agents/*) return 0 ;;

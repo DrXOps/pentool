@@ -324,12 +324,28 @@ class TestComparerPublicAPI:
             assert _right_panel(app)._panel_title == "Right"
 
     async def test_action_compare_empty(self) -> None:
-        """Comparing empty fields does not crash."""
+        """Comparing empty fields yields an empty diff and zero stats (no crash)."""
         app = ComparerTestApp()
         async with app.run_test() as pilot:
             await pilot.pause()
-            _cmp_screen(app).action_compare()
+            screen = _cmp_screen(app)
+            assert screen._last_result is None
+            screen.action_compare()
             await pilot.pause()
+
+            result = screen._last_result
+            assert result is not None
+            assert result.lines == []
+            assert result.stats.added_lines == 0
+            assert result.stats.removed_lines == 0
+            assert result.stats.changed_lines == 0
+            assert result.stats.equal_lines == 0
+            assert result.stats.similarity_pct == 100
+            # The diff area stays empty and the stat bar shows the zero counts.
+            assert _diff_panel(app).get_text() == ""
+            stats_text = str(app.query_one("#cmp-stats").content)
+            assert "+0 added" in stats_text
+            assert "Similarity: 100%" in stats_text
 
 
 # =============================================================================

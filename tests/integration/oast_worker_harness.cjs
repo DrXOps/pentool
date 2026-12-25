@@ -334,9 +334,9 @@ async function main() {
   assert.equal(Number(count.n), 5000, "retention keeps exactly the last 5000 interactions");
   assert.equal(Number(count.low), firstOldId + 1, "the oldest interaction is the one dropped");
 
-  // 12. the existing collab router still handles /api/collab/* that is not oast.
+  // 12. the rejected team_collab rooms routes are gone: unknown /api/collab/* -> 404.
   res = await call(env, "/api/collab/rooms/abc/events");
-  assert.equal(res.status, 401, "/api/collab/rooms/* must still reach the collab router");
+  assert.equal(res.status, 404, "the rejected rooms routes must be gone (0.6.4)");
   res = await call({ LICENSE_KEYS: kv }, "/api/collab/oast/token", {
     method: "POST",
     headers: bearer(PRO_KEY),

@@ -30,7 +30,8 @@ class PayloadHost(Protocol):
 
     app: Any
 
-    def _active_tab(self) -> Any: ...
+    #: Read-only property on the screen: the active tab state (or None).
+    _active_tab: Any
 
     def _refresh_payload_list(self) -> None: ...
 
@@ -51,7 +52,7 @@ class PayloadSources:
 
     def pick_and_load(self) -> None:
         """Ask for a file and start loading it into the *currently active* set."""
-        tab = self._host._active_tab()
+        tab = self._host._active_tab
         if tab is None:
             return
         if tab.payload_load_in_progress:
@@ -71,20 +72,24 @@ class PayloadSources:
                     exit_on_error=False,
                 )
 
-        self._host.app.push_screen(
-            FileSelectorDialog(
-                mode=FileSelectorMode.OPEN,
-                filter_ext=["*.txt", "*.yaml", "*.yml"],
-                title="Select payload file",
-            ),
-            _on_file,
+        dialog = FileSelectorDialog(
+            mode=FileSelectorMode.OPEN,
+            filter_ext=["*.txt", "*.yaml", "*.yml"],
+            title="Select payload file",
         )
+        # Hosts may expose push_screen directly (PayloadHost doubles in tests) or
+        # only through the app (the real IntruderScreen widget).
+        push = getattr(self._host, "push_screen", None)
+        if callable(push):
+            push(dialog, _on_file)
+        else:
+            self._host.app.push_screen(dialog, _on_file)
 
     # ── Loading ─────────────────────────────────────────────────────────────
 
     async def load(self, path: str, target_idx: int) -> None:
         """Read *path* into the set at *target_idx*, eager or streamed by size."""
-        tab = self._host._active_tab()
+        tab = self._host._active_tab
         try:
             size = await asyncio.get_running_loop().run_in_executor(None, lambda: Path(path).stat().st_size)
         except Exception as exc:
@@ -103,7 +108,7 @@ class PayloadSources:
     async def load_eager(self, path: str, target_idx: int) -> None:
         from pentool.api.intruder_api import load_payloads_from_file
 
-        tab = self._host._active_tab()
+        tab = self._host._active_tab
         if tab is None:
             return
         try:
@@ -118,14 +123,15 @@ class PayloadSources:
             # A generated/file-backed set cannot be extended line by line — replace it.
             tab.payload_sources[target_idx] = payloads
         else:
-            existing.extend(payloads)
+            present = set(existing)
+            existing.extend(p for p in payloads if p not in present)
         if target_idx == tab.active_set_idx:
             self._host._refresh_payload_list()
         self._host.notify_user(f"Loaded {len(payloads)} payloads from {Path(path).name}", timeout=3)
         self._host._auto_save_state()
 
     async def load_streamed(self, path: str, target_idx: int, size_bytes: int) -> None:
-        tab = self._host._active_tab()
+        tab = self._host._active_tab
         if tab is None:
             return
         tab.payload_load_in_progress = True
@@ -160,7 +166,7 @@ class PayloadSources:
 
     def _show_count_progress(self, target_idx: int, count: int, bytes_read: int, total_bytes: int) -> None:
         """Show "N lines counted so far (42%)" while the counter works."""
-        tab = self._host._active_tab()
+        tab = self._host._active_tab
         if tab is None:
             return
         active = tab.payload_sources[target_idx] if target_idx < len(tab.payload_sources) else None

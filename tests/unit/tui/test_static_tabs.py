@@ -64,8 +64,19 @@ def test_remember_tab_keeps_other_modules() -> None:
 
 
 def test_remember_tab_never_raises() -> None:
-    with patch("pentool.core.config.get_config", side_effect=RuntimeError("broken")):
-        remember_tab(object(), "utils", "tabs-b")  # must not raise
+    with (
+        patch("pentool.core.config.get_config", side_effect=RuntimeError("broken")),
+        patch("pentool.tui.widgets.static_tabs.logger") as mock_logger,
+    ):
+        remember_tab(object(), "utils", "tabs-b")
+
+    # A broken config must not crash the screen: the failed remember is logged.
+    mock_logger.debug.assert_called_once()
+    log_args = mock_logger.debug.call_args.args
+    assert "could not remember pane" in log_args[0]
+    assert log_args[1] == "tabs-b"
+    assert log_args[2] == "utils"
+    assert isinstance(log_args[3], RuntimeError)
 
 
 def test_static_tabs_requires_at_least_one_pane() -> None:

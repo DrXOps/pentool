@@ -1,1 +1,0 @@
-"""Pentool plugin system."""

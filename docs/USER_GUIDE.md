@@ -437,9 +437,7 @@ crawling runs from the **Target** module's toolbar (`🕷 Crawl Scope` / `🕷 C
 
 1. In the Target module's Site Map tree, select a host for a single-target crawl,
    or rely on scope rules for a whole-scope crawl.
-2. (Optional) Tick **`🤖 Use AI`** in the toolbar — after the normal crawl, the AI
-   suggests likely-but-not-found endpoints and adds them to the Site Map.
-3. Click `🕷 Crawl Scope` (every in-scope host) or `🕷 Crawl Host` (the selected host).
+2. Click `🕷 Crawl Scope` (every in-scope host) or `🕷 Crawl Host` (the selected host).
 
 ### Discovered URLs
 

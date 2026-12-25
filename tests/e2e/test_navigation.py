@@ -7,11 +7,21 @@ from textual.widgets import ContentSwitcher
 
 from pentool.tui.app import PentoolApp
 
-# Scanner is PRO: the core CI job has no `pro/` checkout (same guard as the other Scanner tests).
-try:
-    from pentool.tui.screens.scanner.screen import ScannerScreen  # noqa: F401
-except ModuleNotFoundError:  # pragma: no cover - core CI only
-    pytest.skip("PRO tree not checked out", allow_module_level=True)
+
+def _require_scanner_screen() -> None:
+    """Skip only the Scanner navigation tests when the PRO tree is not checked out.
+
+    The import is deliberately per-test instead of module-level: a missing PRO
+    tree must not skip the 5 core navigation tests, and any real import error
+    (missing dependency, broken core module) propagates instead of turning into
+    a skip.
+    """
+    try:
+        from pentool.tui.screens.scanner.screen import ScannerScreen  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.startswith("pentool.tui.screens.scanner"):
+            pytest.skip("PRO tree not checked out")
+        raise
 
 
 @pytest.mark.e2e
@@ -93,6 +103,7 @@ class TestNavigation:
 
         from pentool.core.license import LicenseInfo
 
+        _require_scanner_screen()
         pro = LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
         app = PentoolApp()
         app._skip_project_guard = True
@@ -111,6 +122,7 @@ class TestNavigation:
 
         from pentool.core.license import LicenseInfo
 
+        _require_scanner_screen()
         free = LicenseInfo(valid=False)
         app = PentoolApp()
         app._skip_project_guard = True

@@ -122,7 +122,7 @@ def test_pristine_predicate_answers_from_real_state_fields() -> None:
     swallowed it and the example tab was never reclaimed.
     """
     state = _ScanTabState("scan-tab-1", "Scan 1")
-    assert state.req_sent == 0 and state.ai_actions == 0
+    assert state.req_sent == 0
     # A plain screen object is enough: only `_is_pristine_scan_tab` and its query are used.
     screen = ScannerScreen.__new__(ScannerScreen)
 
@@ -136,9 +136,6 @@ def test_pristine_predicate_answers_from_real_state_fields() -> None:
     state.req_sent = 1
     assert screen._is_pristine_scan_tab(state) is False, "a scanned tab is not scaffolding"
     state.req_sent = 0
-    state.ai_actions = 1
-    assert screen._is_pristine_scan_tab(state) is False
-    state.ai_actions = 0
     state.pending_target = "https://pending.example"
     assert screen._is_pristine_scan_tab(state) is False
     state.pending_target = ""

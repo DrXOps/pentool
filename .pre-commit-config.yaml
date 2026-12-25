@@ -166,6 +166,34 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Anti-slop: новые тест-функции без содержательного assert/raises/
+      # assert_* не проходят; существующие 86 заморожены в
+      # tools/no_assert_baseline.json (перегенерировать: --write).
+      - id: check-test-assertions
+        name: no new test without a meaningful assertion
+        entry: python tools/check_test_assertions.py
+        language: python
+        pass_filenames: false
+        always_run: true
+
+      # Единый источник версии: pyproject.toml; остальные носители обязаны
+      # совпадать (uv.lock, mcp/server.py, тест serverInfo, CHANGELOG).
+      - id: check-versions
+        name: version carriers agree with pyproject.toml
+        entry: python tools/check_versions.py
+        language: python
+        pass_filenames: false
+        always_run: true
+
+      # Test-lock: tests/sealed/** принадлежит team-test; коммит не может
+      # смешивать sealed-тесты и production-код; манифест хешей проверяется.
+      - id: check-sealed
+        name: sealed tests are locked and not mixed with production code
+        entry: python tools/check_sealed.py --staged
+        language: python
+        pass_filenames: false
+        always_run: true
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:

@@ -25,7 +25,9 @@ def test_free_license_refuses_scan(capsys):
 
 def test_pro_license_enters_the_scan():
     pro = LicenseInfo(valid=True, plan="pro", features=["scanner_pro"])
-    with patch("pentool.core.license.get_session_license", return_value=pro), \
-         patch("pentool.cli.scan_runner._import_scanner_api", side_effect=SystemExit(0)):
+    with (
+        patch("pentool.core.license.get_session_license", return_value=pro),
+        patch("pentool.cli.scan_runner._import_scanner_api", side_effect=SystemExit(0)),
+    ):
         with pytest.raises(SystemExit):
             _run_runner()

@@ -2,9 +2,15 @@ name: Tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop ]
+
+env:
+  # See ci.yml: pentool and pentool-core both ship the top-level `pentool`
+  # package, so CI installs both as wheels (--no-editable / UV_NO_EDITABLE) to
+  # merge their files in site-packages instead of shadowing core's __init__.py.
+  UV_NO_EDITABLE: "1"
 
 jobs:
   unit:
@@ -14,6 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -22,7 +36,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Check layer violations
         run: uv run python tools/check_layers.py
@@ -42,6 +56,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -50,8 +72,12 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
+      # BLOCKING (P0-4): integration is a required gate. The former QA-BUG-5
+      # quarantine (continue-on-error) was removed after the P0-5 fixture/skip
+      # work; CI runs on ubuntu-latest, so Windows-only failures (AF_UNIX,
+      # aiohttp) are tracked separately in P0-5 and must not hide Linux results.
       - name: Run integration tests (storage + services + events)
         run: |
           uv run pytest tests/integration/test_http_storage.py \
@@ -59,13 +85,6 @@ jobs:
                  tests/integration/test_event_bus.py \
                  tests/integration/test_repeater_service.py \
                  -v --tb=short
-        # QUARANTINED — QA-BUG-5 (named reason, not "may be flaky").
-        # The integration suite is red at f8f7ddb: 37 of 116 fail on stale fixtures
-        # (dict filters= vs FilterSpec, aiohttp 3.14 mock, lazy-mounted screens) and
-        # on the sandbox-only proxy daemon socket. Until that backlog is fixed a red
-        # integration run must not mask a real regression, so this step reports
-        # without blocking. Full classification: tests/qa/findings-2026-12-18.md §QA-BUG-5.
-        continue-on-error: true
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
@@ -77,11 +96,20 @@ jobs:
                  -v --tb=short
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        # QUARANTINED — QA-BUG-5: lazy-mounted screens broke these assertions
-        # (assert app.query(ProxyScreen) / #btn-start right after startup). Same
-        # reason and same pointer as the step above:
-        # tests/qa/findings-2026-12-18.md §QA-BUG-5 (items 2).
-        continue-on-error: true
+
+      # BLOCKING (E2E-COVERAGE B3): scenario/live integration files that landed
+      # after the original pin list. All pass locally at 4d86217 (22 tests in the
+      # six-file devops run incl. the QA bug9 guard); add new files here as they land.
+      - name: Run scenario and live integration tests
+        run: |
+          uv run pytest tests/integration/test_scenario_s1_first_run.py \
+                 tests/integration/test_intruder_adaptive_live.py \
+                 tests/integration/test_intercept_timing.py \
+                 tests/integration/test_mouse_smoke.py \
+                 tests/integration/test_scenario_s29_failures_service.py \
+                 -v --tb=short
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
 
   qa:
     name: QA Guard Tests (blocking)
@@ -89,6 +117,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
@@ -98,7 +134,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       # BLOCKING gate for the user-path regression guards from the 2026-12-18 QA
       # round (tests/qa/README.md §3-§4). A TUI regression that used to turn the
@@ -106,7 +142,7 @@ jobs:
       #
       # The files are pinned on purpose instead of running the whole tests/qa
       # directory: QA is still landing guards there, and an in-flight file must not
-      # turn main red. These three pass at f8f7ddb; add a line when a new guard is
+      # turn main red. These four pass at 4d86217; add a line when a new guard is
       # proven stable. A pinned file that does not exist yet is skipped (graceful
       # no-op while QA lands files) — any file that IS present must pass.
       - name: Run QA guard tests
@@ -116,6 +152,7 @@ jobs:
             tests/qa/test_qa_bug1_send_to_scanner_crash.py
             tests/qa/test_qa_s28_utils_hotkey.py
             tests/qa/test_qa_bug43_dialog_compact.py
+            tests/qa/test_qa_bug9_intruder_tab_buttons.py
           )
           present=()
           for f in "${pinned[@]}"; do
@@ -130,12 +167,32 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
-  e2e:
-    name: E2E Tests (Textual Pilot)
+  # BLOCKING (Q8): real security guardrail tests (tests/security, 3 tests) —
+  # export path safety, secret masking in MCP output/audit/logs, licence gate
+  # fails closed. Replaces the former empty `security` job (removed in P0-4).
+  security:
+    name: Security Guardrail Tests (blocking)
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
+      # MCP-SPLIT M5/Q8: tests/security exercises the moved Agent MCP package;
+      # check out pentool-mcp and put its src on PYTHONPATH for this job only.
+      - name: Check out pentool-mcp (workspace path pentool-mcp)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-mcp
+          ref: main
+          path: pentool-mcp
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
@@ -145,7 +202,38 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
+
+      - name: Run security guardrail tests
+        run: uv run python -m pytest tests/security -q --no-header
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: ${{ github.workspace }}/pentool-mcp/src
+
+  e2e:
+    name: E2E Tests (Textual Pilot)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --no-editable
 
       # BLOCKING. The e2e suite is the only gate that exercises the real Textual
       # app, so a TUI regression must be able to fail CI (QA-BUG-4: the job used to
@@ -160,52 +248,6 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
 
-  security:
-    name: Security Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run security tests
-        run: uv run pytest tests/security/ -v --tb=short
-        continue-on-error: true  # may be skipped if scanner module unavailable
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-
-  performance:
-    name: Performance Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run performance tests
-        run: uv run pytest tests/performance/ -v --tb=short -m "perf or slow"
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        continue-on-error: true  # performance bounds may vary on CI
-
   coverage:
     name: Coverage Report
     runs-on: ubuntu-latest
@@ -214,6 +256,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -222,7 +272,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: Run coverage
         run: |
@@ -232,7 +282,6 @@ jobs:
             tests/integration/test_proxy_service.py \
             tests/integration/test_event_bus.py \
             tests/integration/test_repeater_service.py \
-            tests/security/ \
             -q
           uv run coverage report
           uv run coverage xml
@@ -245,38 +294,6 @@ jobs:
           fail_ci_if_error: false
         continue-on-error: true
 
-  snapshot:
-    name: Snapshot Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-          python-version: '3.12'
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run snapshot tests
-        run: uv run pytest tests/snapshot/ -v --tb=short
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        continue-on-error: true
-
-      - name: Upload snapshot diffs (on failure)
-        uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: snapshot-diffs
-          path: |
-            tests/snapshot/**/*-diff.png
-            tests/snapshot/**/*.svg
-
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -284,6 +301,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v4
         with:
@@ -292,7 +317,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-editable
 
       - name: flake8
         run: uv run flake8 pentool/ --max-line-length=120 --extend-ignore=E203,W503,E221,E272,E402,W391

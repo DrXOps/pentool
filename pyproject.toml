@@ -4,17 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pentool"
-version = "0.6.3"
-description = "Modern Web Pentesting TUI - Professional security testing tool"
+version = "0.7.1"
+description = "Terminal web-pentesting suite: proxy, Repeater, Intruder, scanner and reconnaissance, plus an MCP server for AI agents"
 authors = [
     {name = "Pentool Team", email = "support@pentool.pro"}
 ]
 readme = "README.md"
 license = {text = "AGPL-3.0"}
 requires-python = ">=3.10"
-keywords = ["pentesting", "security", "burp", "proxy", "scanner", "intruder"]
+keywords = [
+    "pentesting", "security", "burp", "proxy", "scanner", "intruder", "mcp", "ai-agents",
+    "model-context-protocol", "terminal", "tui", "security-tools", "pentest",
+]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "Topic :: Security",
@@ -28,6 +31,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "pentool-core>=0.7,<0.8",
     "textual>=0.40.0",
     "textual-fastdatatable>=0.18.0,<0.20",
     "pyarrow>=10.0.0",
@@ -44,13 +48,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ai = [
-    "pentool-mcp-server>=0.1.0",
-    # Playwright: headless browser for --real capture, crawler js_render and
-    # future scanner JS support. Browser binary is installed separately:
-    #   uv tool run --with playwright python -m playwright install chromium
-    "playwright>=1.40.0",
-]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -62,7 +59,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/DrXOps/pentool"
+Homepage = "https://pentool.pro"
+Documentation = "https://pentool.pro"
 Repository = "https://github.com/DrXOps/pentool"
 Issues = "https://github.com/DrXOps/pentool/issues"
 Changelog = "https://github.com/DrXOps/pentool/blob/main/CHANGELOG.md"
@@ -131,6 +129,12 @@ target-version = "py310"
 select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]
 
+[tool.ruff.lint.isort]
+# MCP-SPLIT M2: the shared core (including pentool/__init__.py) moved to the
+# pentool-core distribution, so pentool/pentool has no __init__.py here and ruff
+# no longer auto-detects `pentool` as first-party — declare it explicitly.
+known-first-party = ["pentool"]
+
 [tool.ruff.lint.per-file-ignores]
 # В тестах часть приёмов — норма, а не долг:
 #   E731 — лямбда в parametrize читается лучше, чем def-обёртка;
@@ -163,4 +167,16 @@ dev = [
     "flake8>=6.1.0",
     "pre-commit>=3.4.0",
     "textual>=8.0.0",
+    "vulture>=2.11",
+    "radon>=6.0",
+    "codespell>=2.3",
+    "deptry>=0.16",
 ]
+
+[tool.uv.sources]
+# MCP-SPLIT §4.5.4: pentool-core is not on PyPI yet — while the split is in flight
+# the dependency resolves to the workspace checkout pentool-core/ (checked out
+# inside this repo's workspace by CI); replace with the PyPI requirement once
+# pentool-core is published.
+pentool-core = { path = "pentool-core", editable = true }
+

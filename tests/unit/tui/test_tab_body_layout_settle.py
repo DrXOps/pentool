@@ -70,15 +70,23 @@ def test_proxy_settles_a_fresh_sub_tab_body() -> None:
 
 def test_missing_body_is_not_an_error() -> None:
     """The pane may already be gone (tab closed during the mount) — stay quiet."""
+    from unittest.mock import Mock, patch
+
     from textual.css.query import NoMatches
 
     screen = object.__new__(IntruderScreen)
+    query = Mock(side_effect=NoMatches("no body"))
+    screen.query_one = query  # type: ignore[method-assign]
+    screen.call_after_refresh = Mock()  # type: ignore[attr-defined]
+    with patch("pentool.tui.screens.intruder.screen.logger") as mock_logger:
+        result = screen._settle_tab_body("gone")  # must not raise
 
-    def _raise(*_a, **_k):
-        raise NoMatches("no body")
-
-    screen.query_one = _raise  # type: ignore[method-assign]
-    screen._settle_tab_body("gone")  # must not raise
+    # The body lookup was attempted once; the missing body is a quiet no-op:
+    # no retry scheduled, no error logged, no exception escaped.
+    query.assert_called_once_with("#tab-body-gone")
+    assert result is None
+    screen.call_after_refresh.assert_not_called()
+    mock_logger.debug.assert_not_called()
 
 
 class _Size:

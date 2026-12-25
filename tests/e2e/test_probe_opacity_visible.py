@@ -72,9 +72,7 @@ class TestOpacityProbe:
         print("transparent widgets at 0.5:", empty05)
 
         backdrop = v05["background"]
-        expected = {
-            key: _blend_hex(v10[key], backdrop, 0.5) for key in ("surface", "panel", "boost")
-        }
+        expected = {key: _blend_hex(v10[key], backdrop, 0.5) for key in ("surface", "panel", "boost")}
         painted = {hex_: c05.get(hex_, 0) for hex_ in expected.values()}
         print("expected blended -> painted cells:", painted)
         blended_cells = sum(painted.values())

@@ -189,15 +189,39 @@ class TestIntruderButtons:
             called[0] = True
 
         screen.action_start_attack = track
-        _setup_screen(screen)
+        # Idle tab: no attack is running, so resume falls back to starting one.
+        with patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=None):
+            _setup_screen(screen)
+            try:
+                screen.action_resume()
+                assert called[0]
+            finally:
+                _teardown_screen(screen)
 
-        try:
-            screen.action_resume()
-            assert called[0]
-        finally:
-            _teardown_screen(screen)
+    def test_intruder_action_resume_resumes_paused_attack(self, mock_intruder_deps):
+        """D3: resume of a paused running attack goes through attack.resume(), not a new start."""
+        from pentool.tui.screens.intruder.screen import IntruderScreen
 
-    def test_intruder_worker_state_changed_resets_running(self, mock_intruder_deps):
+        screen = IntruderScreen()
+        attack = MagicMock()
+        tab = MagicMock()
+        tab.attack = attack
+        tab.running = True
+        tab.paused = True
+        started = [False]
+        screen.action_start_attack = lambda: started.__setitem__(0, True)
+        with patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=tab):
+            _setup_screen(screen)
+            try:
+                screen.action_resume()
+                attack.resume.assert_called_once()
+                assert tab.paused is False, "resume must clear tab.paused"
+                assert started[0] is False, "resume of a paused attack must not start a second attack"
+            finally:
+                _teardown_screen(screen)
+
+    @pytest.mark.asyncio
+    async def test_intruder_worker_state_changed_resets_running(self, mock_intruder_deps):
         from textual.worker import WorkerState
 
         from pentool.tui.screens.intruder.screen import IntruderScreen
@@ -206,19 +230,36 @@ class TestIntruderButtons:
         tab = MagicMock()
         tab.tab_id = "intruder-tab-1"
         tab.running = True
-        tab.paused = False
+        tab.paused = True
+        tab.attack = MagicMock()
         panel = MagicMock()
         panel.get_state.return_value = tab
+
+        class _FinishingAttack:
+            async def run(self, on_result, on_progress, on_limit_change=None):
+                return None
+
         with (
             patch.object(IntruderScreen, "_active_tab", new_callable=PropertyMock, return_value=tab),
             patch.object(IntruderScreen, "_tc_panel", new_callable=PropertyMock, return_value=panel),
         ):
             _setup_screen(screen)
             try:
+                # The attack worker runs to completion: `AttackRunner.run`'s finally
+                # must reset the tab so the UI no longer claims an attack is running.
+                screen._live_attacks[tab.tab_id] = tab.attack
+                await screen._attack_runner.run(tab, _FinishingAttack())
+                assert tab.running is False, "finished attack worker left the tab running"
+                assert tab.paused is False
+                assert tab.tab_id not in screen._live_attacks
+
+                # Then Textual delivers the SUCCESS worker-state event for that worker.
                 ev = MagicMock()
                 ev.worker.name = "intruder-attack-intruder-tab-1"
                 ev.state = WorkerState.SUCCESS
                 screen.on_worker_state_changed(ev)
+                assert tab.running is False
+                panel.get_state.assert_called_once_with("intruder-tab-1")
             finally:
                 _teardown_screen(screen)
 

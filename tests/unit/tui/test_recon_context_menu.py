@@ -182,7 +182,6 @@ def test_the_table_posts_the_menu_request_on_right_click(monkeypatch) -> None:  
     from unittest.mock import MagicMock
 
     from pentool.tui.screens.recon.screen import _ReconTable
-
     from pentool.tui.widgets.data_table import ArrowBackendDataTable
 
     async def _noop(_self, _event):  # noqa: ANN001

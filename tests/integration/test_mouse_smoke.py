@@ -60,7 +60,9 @@ class TestMouseSmoke:
 
             # 1. Mouse click on the "Repeater" module tab.
             await pilot.click("#tab-repeater")
-            assert await _wait_until(pilot, lambda: app._active_module == "repeater"), "module click: Repeater not active"
+            assert await _wait_until(pilot, lambda: app._active_module == "repeater"), (
+                "module click: Repeater not active"
+            )
             assert app._exception is None
 
             # 2. Mouse click back on the "Proxy" module tab.
@@ -72,7 +74,9 @@ class TestMouseSmoke:
             # 3. Mouse click the "Intercept" sub-tab chip in the module header.
             #    Header chips are ToolbarButtons #hdr-tab-1..5 with data_tab set:
             #    1 Intercept, 2 HTTP History, 3 WS History.
-            assert await _wait_until(pilot, lambda: app.query_one("#hdr-tab-1").region.width > 0), "header chips not drawn"
+            assert await _wait_until(pilot, lambda: app.query_one("#hdr-tab-1").region.width > 0), (
+                "header chips not drawn"
+            )
             await pilot.click("#hdr-tab-1")
             assert await _wait_until(pilot, lambda: app.query_one("#proxy-subtabs").active == "tab-intercept"), (
                 "click: Intercept subtab not active"
@@ -97,14 +101,18 @@ class TestMouseSmoke:
             await pilot.click("#tab-proxy")
             assert await _wait_until(pilot, lambda: len(app.query("#proxy-subtabs")) > 0), "Proxy module did not open"
             tabs = app.query_one("#proxy-subtabs", TabbedContent)
-            assert await _wait_until(pilot, lambda: app.query_one("#hdr-tab-3").region.width > 0), "header chips not drawn"
+            assert await _wait_until(pilot, lambda: app.query_one("#hdr-tab-3").region.width > 0), (
+                "header chips not drawn"
+            )
 
             await pilot.click("#hdr-tab-3")  # WS History
             assert await _wait_until(pilot, lambda: tabs.active == "tab-ws-history"), "WS History not active via click"
             assert app._exception is None
 
             await pilot.click("#hdr-tab-2")  # HTTP History
-            assert await _wait_until(pilot, lambda: tabs.active == "tab-http-history"), "HTTP History not active via click"
+            assert await _wait_until(pilot, lambda: tabs.active == "tab-http-history"), (
+                "HTTP History not active via click"
+            )
             assert await _wait_until(pilot, lambda: len(app.query("#request-list")) > 0), "history table not mounted"
             assert app._exception is None
 

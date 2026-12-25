@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import types
+from unittest.mock import patch
 
 import pytest
 from textual.css.query import NoMatches
@@ -59,8 +60,23 @@ class TestNotificationsMixin:
 
     def test_flash_swallows_unmounted(self):
         app = _FakeApp()
-        # query_one raises (unmounted) -> flash no-ops, does not raise.
-        app.flash("x")  # should not raise
+        queried: list[str] = []
+
+        def _query_one(selector, cls=None):
+            queried.append(selector)
+            raise NoMatches()
+
+        app.query_one = _query_one
+        with patch("pentool.tui.mixins.notifications.logger") as mock_logger:
+            app.flash("x")
+
+        # flash addressed the module-tabs widget, then logged the missing widget
+        # instead of raising: the message is dropped, not crashed on.
+        assert queried == ["#module-tabs"], "flash did not look up the module-tabs widget"
+        mock_logger.debug.assert_called_once()
+        log_args = mock_logger.debug.call_args.args
+        assert "module tabs unavailable" in log_args[0]
+        assert isinstance(log_args[1], NoMatches), "the swallowed error is logged for diagnosis"
 
     # ── "failed notification" regression guards ──────────────────────────────
     # notify() is called from many contexts (proxy threads, timers, near
@@ -69,10 +85,19 @@ class TestNotificationsMixin:
     # triggered it.
 
     def test_notify_does_not_raise_when_set_timer_missing(self):
-        """Host without set_timer (e.g. non-App, or winding down) -> no raise."""
+        """Host without set_timer (e.g. non-App, or winding down) -> toast shown, timer failure logged."""
         app = _FakeApp()
         app.set_timer = None  # type: ignore[assignment]
-        app.notify("x", timeout=2.0)  # should not raise
+        with patch("pentool.tui.mixins.notifications.logger") as mock_logger:
+            app.notify("x", timeout=2.0)
+
+        # The toast itself still reaches Textual; only the refresh timer fails.
+        assert app.super_notified == [("x", {"title": "", "severity": "information", "timeout": 2.0, "markup": False})]
+        assert app.timers == [], "no refresh timer can be scheduled without set_timer"
+        mock_logger.debug.assert_called_once()
+        log_args = mock_logger.debug.call_args.args
+        assert "could not schedule toast refresh timer" in log_args[0]
+        assert isinstance(log_args[1], TypeError), "the swallowed timer failure is logged"
 
     def test_notify_does_not_raise_when_refresh_missing(self):
         """Host without _refresh_notifications -> timer scheduling skipped, no raise."""

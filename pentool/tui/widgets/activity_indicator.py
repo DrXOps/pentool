@@ -11,11 +11,8 @@ now report transitions through `pentool.core.activity.get_activity_state()`, and
 widget repaints on the event only.
 
 Polling did not disappear: it slowed down to `_STATE_POLL_INTERVAL` (5 s) and became a
-fallback that
-
-* discovers state for sources with no event (AI-backend availability, config toggles), and
-* repairs a module that forgot to report (a `set()` that never ran still shows up within
-  a few seconds instead of showing "idle" for a running scan).
+fallback that repairs a module that forgot to report (a `set()` that never ran still
+shows up within a few seconds instead of showing "idle" for a running scan).
 
 Blinking stays: most terminals render emoji as fixed-colour glyphs, so a static bright/dim
 swap is easy to miss. Toggling the cell *background* reads as a blinking LED regardless,
@@ -46,8 +43,8 @@ _CSS = (Path(__file__).parent / "activity_indicator.tcss").read_text(encoding="u
 
 # How fast an active glyph blinks (full on/off cycles per second).
 _BLINK_HZ = 2.0
-# Fallback polling: state changes arrive by event, this only fills the gaps (AI backend,
-# config toggles) and repairs a producer that never reported.
+# Fallback polling: state changes arrive by event, this only fills the gaps and
+# repairs a producer that never reported.
 _STATE_POLL_INTERVAL = 5.0
 # How often the blink phase itself is re-applied — must be faster than the poll so the
 # glyph visibly flashes.
@@ -86,8 +83,6 @@ class ActivityIndicator(Widget):
         self._state: ActivityState = get_activity_state()
         #: Cached state from the registry; the blink tick reads this instead of querying.
         self._active_state: dict[str, bool] = self._state.snapshot()
-        #: Last AI-config value seen by `_poll_state`.
-        self._ai_cfg_on: bool = False
         #: True once the idle shortcut cleared the blink classes after activity stopped.
         self._blink_cleared: bool = True
         #: EventBus handler bound in on_mount, removed in on_unmount.
@@ -138,14 +133,6 @@ class ActivityIndicator(Widget):
             except Exception:
                 return None
 
-        def _ai_active() -> bool | None:
-            try:
-                from pentool.services.ai.provider import is_mcp_busy
-
-                return is_mcp_busy()
-            except Exception:
-                return None
-
         def _recon_active() -> bool | None:
             try:
                 from pentool.tui.screens.recon.screen import ReconScreen
@@ -160,14 +147,12 @@ class ActivityIndicator(Widget):
 
         return [
             # Only the two magnifiers were an issue: 🔍 and 🔎 are hard to tell apart and
-            # the microscope 🔬 was missing from the font, so Scanner is 🔍 and Recon a
-            # compass 🧭 (exploring terrain).
+            # the microscope 🔬 was missing from the font; Scanner is 🔍 and Recon a 🧭.
             _Tracked("proxy", "🌐", "Proxy", _proxy_active),
             _Tracked("spider", "🕷️", "Spider", _spider_active),
             _Tracked("scanner", "🔍", "Scanner", _scanner_active),
             _Tracked("intruder", "💥", "Intruder", _intruder_active),
             _Tracked("recon", "🧭", "Recon", _recon_active),
-            _Tracked("ai", "🤖", "AI MCP", _ai_active),
         ]
 
     # ── compose / lifecycle ─────────────────────────────────────────────────
@@ -219,9 +204,6 @@ class ActivityIndicator(Widget):
                 logger.debug("activity: glyph %s not found: %s", t.key, exc)
                 continue
             widget.tooltip = f"{t.label}: {'running' if active else 'idle'}"
-            if t.key == "ai":
-                widget.display = True
-                widget.set_class(not self._ai_cfg_on, "ai-disabled")
         if not any(self._active_state.values()):
             # Nothing runs: clear the blink classes once and stop touching the layout.
             self._blink_cleared = True
@@ -240,38 +222,11 @@ class ActivityIndicator(Widget):
     # ── fallback poll ───────────────────────────────────────────────────────
 
     def _poll_state(self) -> None:
-        """Slow sweep: feed AI/config state and repair a module that never reported."""
-        ai_cfg_on = False
-        try:
-            from pentool.core.config import get_config
-
-            ai_cfg_on = bool(getattr(get_config(), "ai_enabled", False))
-        except Exception as exc:
-            # Treat AI as disabled — the glyph gets dimmed. Runs every 5 s; log on
-            # failure only, otherwise the journal fills with repeats.
-            logger.debug("activity: ai_enabled not read, assuming off: %s", exc)
-
-        ai_cfg_changed = ai_cfg_on != self._ai_cfg_on
-        self._ai_cfg_on = ai_cfg_on
-
-        # AI has no event source: `is_mcp_busy()` is the only answer.
-        for tracked in self._checkers:
-            if tracked.key != "ai":
-                continue
-            try:
-                value = tracked.is_active()
-            except (AttributeError, ImportError, KeyError, TypeError, RuntimeError) as exc:
-                logger.debug("activity: state of %s not read: %s", tracked.key, exc)
-                continue
-            if value is not None:
-                self._state.set(tracked.key, bool(value))
-
+        """Slow sweep: repair a module that never reported its state."""
         # Repair pass for the modules that *do* publish: a missed `set()` (an old code
         # path, an exception between start and the report) would otherwise leave the
         # glyph dark while the module runs. `None` means "cannot tell" — leave it alone.
         for tracked in self._checkers:
-            if tracked.key in ("ai",):
-                continue
             try:
                 value = tracked.is_active()
             except (AttributeError, ImportError, KeyError, TypeError, RuntimeError) as exc:
@@ -287,9 +242,6 @@ class ActivityIndicator(Widget):
                     self._state.is_active(tracked.key),
                 )
                 self._state.set(tracked.key, bool(value))
-
-        if ai_cfg_changed:
-            self._apply_state()
 
     # ── blink ───────────────────────────────────────────────────────────────
 

@@ -2,14 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop ]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # pentool and pentool-core both ship the top-level `pentool` package.
+  # An editable install puts a path mapping for `pentool` ahead of site-packages
+  # and hides pentool-core's pentool/__init__.py (`from pentool import __version__`
+  # fails); installing both distributions as wheels merges their files in
+  # site-packages. UV_NO_EDITABLE keeps `uv run` on the same wheel strategy.
+  UV_NO_EDITABLE: "1"
 
 jobs:
   # Границы репозитория, независимые от машины разработчика:
@@ -23,6 +31,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # MCP-SPLIT M3: pentool depends on pentool-core via [tool.uv.sources]
+      # (path pentool-core, editable) until pentool-core is on PyPI — the repo is
+      # checked out inside this workspace before `uv sync --frozen`.
+      - name: Check out pentool-core (workspace path pentool-core)
+        uses: actions/checkout@v4
+        with:
+          repository: DrXOps/pentool-core
+          ref: main
+          path: pentool-core
 
       - name: Guard — в коммите только файлы проекта
         run: |
@@ -38,6 +56,34 @@ jobs:
             || git ls-files > /tmp/changed.txt
           wc -l < /tmp/changed.txt
           bash scripts/pre-commit-guard.sh --files-from /tmp/changed.txt
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --no-editable
+
+      - name: Anti-slop — no new test without a meaningful assertion
+        run: uv run python tools/check_test_assertions.py
+
+      - name: Version carriers agree with pyproject.toml
+        run: uv run python tools/check_versions.py
+
+      - name: Test-lock — manifest and commit rules
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          if [ -z "${base:-}" ]; then
+            base="${{ github.event.before }}"
+            case "$base" in
+              "" | 0000000000000000000000000000000000000000) base="HEAD~1" ;;
+            esac
+          fi
+          uv run python tools/check_sealed.py --check
+          uv run python tools/check_sealed.py --range "$base..HEAD"
 
   secrets:
     runs-on: ubuntu-latest
@@ -63,6 +109,14 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+    - name: Check out pentool-core (workspace path pentool-core)
+      uses: actions/checkout@v4
+      with:
+        repository: DrXOps/pentool-core
+        ref: main
+        path: pentool-core
+
     - name: Set up uv
       uses: astral-sh/setup-uv@v4
       with:
@@ -71,7 +125,7 @@ jobs:
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
 
     - name: Run linter
       run: uv run ruff check pentool/
@@ -136,6 +190,14 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+    - name: Check out pentool-core (workspace path pentool-core)
+      uses: actions/checkout@v4
+      with:
+        repository: DrXOps/pentool-core
+        ref: main
+        path: pentool-core
+
     - name: Set up uv
       uses: astral-sh/setup-uv@v4
       with:
@@ -144,7 +206,7 @@ jobs:
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
       shell: bash
 
     - name: Run unit tests
@@ -158,19 +220,30 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # MCP-SPLIT M3: pentool-core checkout inside the workspace for [tool.uv.sources] path pentool-core.
+    - name: Check out pentool-core (workspace path pentool-core)
+      uses: actions/checkout@v4
+      with:
+        repository: DrXOps/pentool-core
+        ref: main
+        path: pentool-core
+
     - name: Set up uv
       uses: astral-sh/setup-uv@v4
       with:
         version: "latest"
-        python-version: '3.11'
+        python-version: '3.12'
         enable-cache: true
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --no-editable
 
-    - name: Run mypy
-      run: uv run mypy pentool/ --ignore-missing-imports
-      continue-on-error: true  # ~159 pre-existing type errors, not blocking
+    # Блокирующая трещотка mypy (P0-4): scripts/gate.py stage typecheck сравнивает
+    # число ошибок `mypy pentool` с tools/mypy_baseline.json (551) и падает только
+    # при росте. Базовые 551 сняты на Python 3.12, поэтому job тоже на 3.12.
+    # Снижение baseline — отдельной задачей, не ослаблять.
+    - name: Run mypy ratchet
+      run: uv run python scripts/gate.py --only typecheck
 
   build:
     runs-on: ubuntu-latest
